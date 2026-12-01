@@ -7,8 +7,8 @@
     <dimen name="poem_widget_wide_vertical_padding">15dp</dimen>
     <dimen name="poem_widget_wide_bottom_padding">12dp</dimen>
     <dimen name="poem_widget_compact_vertical_padding">6dp</dimen>
-    <dimen name="poem_widget_wide_text_size">17sp</dimen>
-    <dimen name="poem_widget_compact_text_size">14sp</dimen>
+    <dimen name="poem_widget_wide_text_size">16sp</dimen>
+    <dimen name="poem_widget_compact_text_size">13sp</dimen>
     <dimen name="poem_widget_line_spacing">3.5dp</dimen>
     <dimen name="poem_widget_attribution_text_size">12.5sp</dimen>
     <dimen name="poem_widget_attribution_gap">10dp</dimen>
