@@ -2,8 +2,8 @@
     "name" : "poementer",
     "appid" : "__UNI__E0A1A41",
     "description" : "S",
-    "versionName" : "1.8.4",
-    "versionCode" : 184,
+    "versionName" : "1.8.5",
+    "versionCode" : 185,
     "transformPx" : false,
     "app-plus" : {
         "usingComponents" : true,
@@ -96,9 +96,8 @@
                 ],
                 "urlschemewhitelist" : [ "poementer" ],
                 "privacyDescription" : {
-                    "NSCameraUsageDescription" : "用于拍摄头像、诗图及拼贴素材",
-                    "NSPhotoLibraryAddUsageDescription" : "保存分享图片与诗卡到相册",
-                    "NSPhotoLibraryUsageDescription" : "用于选择相册图片上传头像、诗图及拼贴素材"
+                    "NSPhotoLibraryAddUsageDescription" : "保存分享图片到相册",
+                    "NSPhotoLibraryUsageDescription" : "保存分享图片到相册"
                 }
             },
             "sdkConfigs" : {

@@ -1,6 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const cloud = require('wx-server-sdk');
 const { memoryDb } = require('./helpers/posts-memory-db.cjs');
 const { load } = require('./test-splash-startup.cjs');
@@ -203,10 +205,38 @@ function verifyNavigation() {
   assert.equal(late.calls.length, 0, 'The legacy next link only changes the widget selection');
 }
 
+function verifyAndroidWidgetAssets() {
+  const root = path.resolve(__dirname, '..');
+  const androidDir = path.join(root, 'uni_modules/poem-widget/utssdk/app-android');
+  const fontFile = path.join(androidDir, 'res/font/huiwen_mincho.ttf');
+  const iconFile = path.join(androidDir, 'res/drawable-nodpi/poem_widget_icon.png');
+  const sourceIcon = path.join(root, 'pages-user/static/poem-widget-icon.png');
+  const nextIcon = path.join(androidDir, 'res/drawable/poem_widget_next_icon.xml');
+  const wideLayout = fs.readFileSync(path.join(androidDir, 'res/layout/poem_widget_wide.xml'), 'utf8');
+  const compactLayout = fs.readFileSync(path.join(androidDir, 'res/layout/poem_widget_compact.xml'), 'utf8');
+  const provider = fs.readFileSync(path.join(androidDir, 'PoemWidgetProvider.java'), 'utf8');
+  const graphics = fs.readFileSync(path.join(androidDir, 'PoemWidgetGraphics.java'), 'utf8');
+
+  assert.ok(fs.existsSync(fontFile), 'Android widget Huiwen-mincho font resource must exist');
+  const fontHeader = fs.readFileSync(fontFile).subarray(0, 4);
+  assert.ok(fontHeader.equals(Buffer.from([0x00, 0x01, 0x00, 0x00])) || fontHeader.toString('ascii') === 'OTTO',
+    'Android widget font must be a valid TTF/OTF file');
+  assert.ok(fs.readFileSync(iconFile).equals(fs.readFileSync(sourceIcon)),
+    'Android widget icon must stay in sync with pages-user/static/poem-widget-icon.png');
+  assert.match(fs.readFileSync(nextIcon, 'utf8'), /<vector\b/, 'Android next button icon must be a VectorDrawable');
+  assert.match(wideLayout, /<ImageButton[\s\S]*poem_widget_next_icon/, 'Android wide widget must use icon ImageButton');
+  assert.doesNotMatch(wideLayout, /<Button\b/, 'Android wide widget must not regress to text Button');
+  assert.match(compactLayout, /<ImageView[\s\S]*poem_widget_excerpt/, 'Android compact widget must render excerpt image');
+  assert.match(provider, /PoemWidgetGraphics\.brandIcon/, 'Android provider must render rounded brand icon');
+  assert.doesNotMatch(provider, /getApplicationInfo\(\)\.icon/, 'Android provider must not use launcher app icon');
+  assert.match(graphics, /R\.font\.huiwen_mincho/, 'Android graphics must load bundled Huiwen-mincho font');
+}
+
 verifyFeed().then(() => {
   verifySettings();
   verifyNavigation();
-  console.log('Poem widget tests passed: feed, settings, privacy, and cold and warm detail links');
+  verifyAndroidWidgetAssets();
+  console.log('Poem widget tests passed: feed, settings, privacy, cold/warm detail links, and Android widget parity');
 }).catch(error => {
   console.error(error);
   process.exitCode = 1;

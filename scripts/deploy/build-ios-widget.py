@@ -526,7 +526,7 @@ def main():
 
     try:
         if args.status:
-            print(json.dumps(read_local_widget_status(), ensure_ascii=False))
+            print(json.dumps(read_local_widget_status(), ensure_ascii=True))
             return 0
         if args.set_secrets:
             password = sys.stdin.read().strip()

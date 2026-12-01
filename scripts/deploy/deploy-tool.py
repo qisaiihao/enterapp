@@ -246,6 +246,7 @@ class DeployTool:
             proc = subprocess.run(
                 [str(PYTHON_EXE), str(IOS_WIDGET_SCRIPT), "--status"],
                 cwd=str(BASE),
+                env={**os.environ, "PYTHONIOENCODING": "utf-8"},
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -573,6 +574,12 @@ class DeployTool:
                 )
             p12_var.set(str(p12_default) if p12_default.is_file() else "")
             prof_var.set(str(prof_default) if prof_default.is_file() else "")
+            pwd_file = DEFAULT_IOS_CERT_DIR / "p12_password.txt"
+            if not pwd_var.get() and pwd_file.is_file():
+                try:
+                    pwd_var.set(pwd_file.read_text(encoding="utf-8").strip())
+                except OSError:
+                    pass
 
         ttk.Label(container, text="目标包类型：").grid(row=0, column=0, sticky="w", pady=(0, 8))
         radio_row = ttk.Frame(container)

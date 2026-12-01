@@ -1,16 +1,16 @@
 package uts.sdk.modules.poemWidget;
 
 import android.appwidget.AppWidgetManager;
+import android.content.Context;
 import android.content.res.Resources;
-import android.graphics.Paint;
+import android.graphics.Bitmap;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
-import android.text.Layout;
 import android.text.StaticLayout;
 import android.text.TextPaint;
 import android.util.SizeF;
-import android.util.TypedValue;
+import android.view.View;
 import android.widget.RemoteViews;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -20,33 +20,64 @@ import java.util.Map;
 final class PoemWidgetVerseViews {
     private static final float MINIMUM_TEXT_SCALE = 0.85f;
     private static final int MAX_SIZE_VARIANTS = 16;
+    private static final int MAX_TOTAL_PIXELS = 140_000;
 
     private final RemoteViews base;
+    private final String excerpt;
     private final PoemWidgetVerse verse;
+    private final String author;
+    private final boolean wide;
+    private final boolean canAdvance;
+    private final Typeface typeface;
+    private final int foreground;
     private final TextPaint preferredPaint;
+    private final TextPaint authorPaint;
     private final float density;
     private final float defaultWidth;
     private final float defaultHeight;
+    private final float lineSpacingAdd;
     private final int horizontalPadding;
     private final int heightWithoutPoem;
     private final int maxLines;
+    private final int iconAndGapWidth;
+    private final int nextReserveWidth;
+    private final int footerHeight;
 
-    PoemWidgetVerseViews(Resources resources, RemoteViews base, PoemWidgetVerse verse, boolean wide, String author) {
+    PoemWidgetVerseViews(Context context, RemoteViews base, String excerpt, PoemWidgetVerse verse,
+                         boolean wide, String author, boolean canAdvance, int foreground) {
+        Resources resources = context.getResources();
         this.base = base;
+        this.excerpt = excerpt == null ? "" : excerpt;
         this.verse = verse;
-        density = resources.getDisplayMetrics().density;
-        defaultWidth = resources.getDimension(R.dimen.poem_widget_min_width) / density;
-        defaultHeight = resources.getDimension(wide ? R.dimen.poem_widget_wide_min_height
+        this.author = author == null ? "" : author;
+        this.wide = wide;
+        this.canAdvance = canAdvance;
+        this.foreground = foreground;
+        this.typeface = PoemWidgetGraphics.font(context);
+        this.density = resources.getDisplayMetrics().density;
+        this.defaultWidth = resources.getDimension(R.dimen.poem_widget_min_width) / density;
+        this.defaultHeight = resources.getDimension(wide ? R.dimen.poem_widget_wide_min_height
             : R.dimen.poem_widget_compact_min_height) / density;
-        horizontalPadding = 2 * resources.getDimensionPixelSize(R.dimen.poem_widget_horizontal_padding);
-        int verticalPadding = 2 * resources.getDimensionPixelSize(wide ? R.dimen.poem_widget_wide_vertical_padding
+        this.lineSpacingAdd = resources.getDimension(R.dimen.poem_widget_line_spacing);
+        this.horizontalPadding = 2 * resources.getDimensionPixelSize(R.dimen.poem_widget_horizontal_padding);
+        int topPadding = resources.getDimensionPixelSize(wide ? R.dimen.poem_widget_wide_vertical_padding
             : R.dimen.poem_widget_compact_vertical_padding);
-        heightWithoutPoem = verticalPadding + (wide ? footerHeight(resources, author) : 0);
-        maxLines = wide ? 4 : 2;
-        preferredPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        preferredPaint.setTypeface(Typeface.create("serif", Typeface.NORMAL));
-        preferredPaint.setTextSize(resources.getDimensionPixelSize(wide ? R.dimen.poem_widget_wide_text_size
-            : R.dimen.poem_widget_compact_text_size));
+        int bottomPadding = resources.getDimensionPixelSize(wide ? R.dimen.poem_widget_wide_bottom_padding
+            : R.dimen.poem_widget_compact_vertical_padding);
+        this.footerHeight = wide ? resources.getDimensionPixelSize(R.dimen.poem_widget_footer_height) : 0;
+        int attributionGap = wide ? resources.getDimensionPixelSize(R.dimen.poem_widget_attribution_gap) : 0;
+        this.heightWithoutPoem = topPadding + bottomPadding + footerHeight + attributionGap;
+        this.maxLines = wide ? 4 : 2;
+        this.iconAndGapWidth = resources.getDimensionPixelSize(R.dimen.poem_widget_icon_size)
+            + Math.round(7f * density);
+        this.nextReserveWidth = resources.getDimensionPixelSize(R.dimen.poem_widget_next_button_width)
+            + Math.round(6f * density);
+
+        float preferredSize = resources.getDimensionPixelSize(wide ? R.dimen.poem_widget_wide_text_size
+            : R.dimen.poem_widget_compact_text_size);
+        this.preferredPaint = PoemWidgetGraphics.createTextPaint(typeface, preferredSize, foreground);
+        float authorSize = resources.getDimensionPixelSize(R.dimen.poem_widget_attribution_text_size);
+        this.authorPaint = PoemWidgetGraphics.createTextPaint(typeface, authorSize, foreground);
     }
 
     @SuppressWarnings("deprecation")
@@ -54,13 +85,20 @@ final class PoemWidgetVerseViews {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             ArrayList<SizeF> sizes = options.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES);
             if (sizes != null && !sizes.isEmpty() && sizes.size() <= MAX_SIZE_VARIANTS) {
-                Map<SizeF, RemoteViews> views = new LinkedHashMap<>();
+                List<SizeF> valid = new ArrayList<>();
                 for (SizeF size : sizes) {
                     if (size.getWidth() > 0 && size.getHeight() > 0) {
-                        views.put(size, atSize(size.getWidth(), size.getHeight()));
+                        valid.add(size);
                     }
                 }
-                if (!views.isEmpty()) return new RemoteViews(views);
+                if (!valid.isEmpty()) {
+                    int budget = Math.max(24_000, MAX_TOTAL_PIXELS / valid.size());
+                    Map<SizeF, RemoteViews> views = new LinkedHashMap<>();
+                    for (SizeF size : valid) {
+                        views.put(size, atSize(size.getWidth(), size.getHeight(), budget));
+                    }
+                    return new RemoteViews(views);
+                }
             }
         }
 
@@ -68,9 +106,10 @@ final class PoemWidgetVerseViews {
         float maxWidth = positiveSize(options, AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, minWidth);
         float minHeight = positiveSize(options, AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, defaultHeight);
         float maxHeight = positiveSize(options, AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, minHeight);
-        RemoteViews portrait = atSize(minWidth, maxHeight);
-        return minWidth == maxWidth && minHeight == maxHeight ? portrait
-            : new RemoteViews(atSize(maxWidth, minHeight), portrait);
+        boolean single = minWidth == maxWidth && minHeight == maxHeight;
+        int budget = single ? MAX_TOTAL_PIXELS : MAX_TOTAL_PIXELS / 2;
+        RemoteViews portrait = atSize(minWidth, maxHeight, budget);
+        return single ? portrait : new RemoteViews(atSize(maxWidth, minHeight, budget), portrait);
     }
 
     private static float positiveSize(Bundle options, String key, float fallback) {
@@ -78,49 +117,98 @@ final class PoemWidgetVerseViews {
         return value > 0 ? value : fallback;
     }
 
-    @SuppressWarnings("deprecation")
-    private RemoteViews atSize(float widthDp, float heightDp) {
+    private RemoteViews atSize(float widthDp, float heightDp, int pixelBudget) {
         int width = Math.max(1, (int) (widthDp * density) - horizontalPadding - (int) Math.ceil(density));
         int height = Math.max(1, (int) (heightDp * density) - heightWithoutPoem);
-        List<String> rows = verse.rows(width / MINIMUM_TEXT_SCALE, preferredPaint::measureText, maxLines);
-        float widest = 1;
-        for (String row : rows) widest = Math.max(widest, preferredPaint.measureText(row));
 
-        TextPaint paint = new TextPaint(preferredPaint);
-        float scale = Math.min(1, Math.min(width / widest, (float) height / paint.getFontMetricsInt(null)));
-        paint.setTextSize(Math.max(1, paint.getTextSize() * scale));
+        int excerptBudget = wide && !author.isEmpty() ? (int) (pixelBudget * 0.82f) : pixelBudget;
+        int authorBudget = Math.max(8_000, pixelBudget - excerptBudget);
 
-        String text = rows.get(0);
-        for (int i = 1; i < rows.size(); i++) {
-            String candidate = text + "\n" + rows.get(i);
-            StaticLayout measured = measure(candidate, paint, width);
-            if (measured.getHeight() > height || measured.getLineCount() != i + 1) break;
-            text = candidate;
-        }
+        StaticLayout excerptLayout = buildExcerptLayout(width, height);
+        Bitmap excerptBitmap = excerptLayout == null ? null
+            : PoemWidgetGraphics.renderLayout(excerptLayout, width, height, density, excerptBudget);
 
         RemoteViews views = base.clone();
-        views.setTextViewTextSize(R.id.poem_widget_excerpt, TypedValue.COMPLEX_UNIT_PX, paint.getTextSize());
-        views.setTextViewText(R.id.poem_widget_excerpt, text);
+        if (excerptBitmap != null) {
+            views.setImageViewBitmap(R.id.poem_widget_excerpt, excerptBitmap);
+            views.setViewVisibility(R.id.poem_widget_excerpt, View.VISIBLE);
+        } else {
+            views.setViewVisibility(R.id.poem_widget_excerpt, View.INVISIBLE);
+        }
+        views.setContentDescription(R.id.poem_widget_excerpt, excerpt);
+
+        if (wide) {
+            if (!author.isEmpty()) {
+                int trailing = canAdvance ? nextReserveWidth : 0;
+                int authorWidth = Math.max(1, width - iconAndGapWidth - trailing);
+                StaticLayout authorLayout = PoemWidgetGraphics.buildLayout(author, authorPaint, authorWidth, 1, 0f, true);
+                Bitmap authorBitmap = PoemWidgetGraphics.renderLayout(
+                    authorLayout, authorWidth, Math.max(1, footerHeight), density, authorBudget);
+                if (authorBitmap != null) {
+                    views.setImageViewBitmap(R.id.poem_widget_attribution, authorBitmap);
+                    views.setViewVisibility(R.id.poem_widget_attribution, View.VISIBLE);
+                } else {
+                    views.setViewVisibility(R.id.poem_widget_attribution, View.INVISIBLE);
+                }
+                views.setContentDescription(R.id.poem_widget_attribution, author);
+            } else {
+                views.setViewVisibility(R.id.poem_widget_attribution, View.INVISIBLE);
+                views.setContentDescription(R.id.poem_widget_attribution, "");
+            }
+        }
         return views;
     }
 
-    private static int footerHeight(Resources resources, String author) {
-        TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        paint.setTextSize(resources.getDimensionPixelSize(R.dimen.poem_widget_attribution_text_size));
-        int width = Math.max(1, (int) Math.ceil(paint.measureText(author)));
-        int authorHeight = measure(author, paint, width).getLineBottom(0);
-        return Math.max(authorHeight, resources.getDimensionPixelSize(R.dimen.poem_widget_icon_size))
-            + resources.getDimensionPixelSize(R.dimen.poem_widget_attribution_gap);
+    private StaticLayout buildExcerptLayout(int width, int height) {
+        if (excerpt.isEmpty()) return null;
+        if (verse != null) {
+            return buildVerseLayout(width, height);
+        }
+        return buildGeneralLayout(width, height);
     }
 
-    @SuppressWarnings("deprecation")
-    private static StaticLayout measure(String text, TextPaint paint, int width) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            StaticLayout.Builder builder = StaticLayout.Builder.obtain(text, 0, text.length(), paint, width)
-                .setIncludePad(false);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) builder.setUseLineSpacingFromFallbacks(true);
-            return builder.build();
+    private StaticLayout buildVerseLayout(int width, int height) {
+        List<String> rows = verse.rows(width / MINIMUM_TEXT_SCALE, preferredPaint::measureText, maxLines);
+        if (rows.isEmpty()) return buildGeneralLayout(width, height);
+        float widest = 1f;
+        for (String row : rows) widest = Math.max(widest, preferredPaint.measureText(row));
+
+        float lineHeight = Math.max(1f, preferredPaint.getFontMetricsInt(null));
+        float scale = Math.min(1f, Math.min(width / widest, height / lineHeight));
+        TextPaint paint = PoemWidgetGraphics.createTextPaint(
+            typeface, Math.max(1f, preferredPaint.getTextSize() * scale), foreground);
+
+        String text = rows.get(0);
+        StaticLayout best = PoemWidgetGraphics.buildLayout(text, paint, width, 1, lineSpacingAdd, true);
+        for (int i = 1; i < rows.size(); i++) {
+            String candidate = text + "\n" + rows.get(i);
+            StaticLayout measured = PoemWidgetGraphics.buildLayout(candidate, paint, width, i + 1, lineSpacingAdd, false);
+            if (measured.getHeight() > height || measured.getLineCount() != i + 1) break;
+            text = candidate;
+            best = measured;
         }
-        return new StaticLayout(text, paint, width, Layout.Alignment.ALIGN_NORMAL, 1f, 0f, false);
+        return best;
+    }
+
+    private StaticLayout buildGeneralLayout(int width, int height) {
+        TextPaint paint = preferredPaint;
+        StaticLayout layout = PoemWidgetGraphics.buildLayout(excerpt, paint, width, maxLines, lineSpacingAdd, true);
+        if (layout.getHeight() > height) {
+            float targetScale = Math.max(MINIMUM_TEXT_SCALE, (float) height / Math.max(1, layout.getHeight()));
+            paint = PoemWidgetGraphics.createTextPaint(
+                typeface, Math.max(1f, preferredPaint.getTextSize() * targetScale), foreground);
+            layout = PoemWidgetGraphics.buildLayout(excerpt, paint, width, maxLines, lineSpacingAdd, true);
+            if (layout.getHeight() > height && targetScale > MINIMUM_TEXT_SCALE) {
+                paint = PoemWidgetGraphics.createTextPaint(
+                    typeface, Math.max(1f, preferredPaint.getTextSize() * MINIMUM_TEXT_SCALE), foreground);
+                layout = PoemWidgetGraphics.buildLayout(excerpt, paint, width, maxLines, lineSpacingAdd, true);
+            }
+        }
+        int allowedLines = Math.min(maxLines, layout.getLineCount());
+        while (allowedLines > 1 && layout.getHeight() > height) {
+            allowedLines--;
+            layout = PoemWidgetGraphics.buildLayout(excerpt, paint, width, allowedLines, lineSpacingAdd, true);
+        }
+        return layout;
     }
 }

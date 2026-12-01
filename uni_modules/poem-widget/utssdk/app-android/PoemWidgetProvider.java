@@ -6,9 +6,9 @@ import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
-import android.util.TypedValue;
 import android.view.View;
 import android.widget.RemoteViews;
 import org.json.JSONObject;
@@ -79,33 +79,28 @@ public abstract class PoemWidgetProvider extends AppWidgetProvider {
             wide ? R.layout.poem_widget_wide : R.layout.poem_widget_compact);
         views.setOnClickPendingIntent(R.id.poem_widget_root, openPoemIntent(context, poem));
         views.setInt(R.id.poem_widget_surface, "setColorFilter", background);
-        views.setTextColor(R.id.poem_widget_excerpt, foreground);
         String excerpt = poem == null ? emptyText(source, state, now) : poem.optString("excerpt");
         String author = poem == null || !wide ? "" : attribution(poem);
+        boolean canAdvance = wide && PoemWidgetStore.canAdvance(state, now);
         if (wide) {
-            views.setImageViewResource(R.id.poem_widget_icon, context.getApplicationInfo().icon);
-            views.setTextColor(R.id.poem_widget_attribution, foreground);
-            views.setTextViewText(R.id.poem_widget_attribution, author);
-            views.setTextColor(R.id.poem_widget_next, foreground);
-            boolean canAdvance = PoemWidgetStore.canAdvance(state, now);
+            Bitmap icon = PoemWidgetGraphics.brandIcon(context);
+            if (icon != null) {
+                views.setImageViewBitmap(R.id.poem_widget_icon, icon);
+            } else {
+                views.setImageViewResource(R.id.poem_widget_icon, R.drawable.poem_widget_icon);
+            }
+            views.setInt(R.id.poem_widget_next, "setColorFilter", foreground);
             views.setViewVisibility(R.id.poem_widget_next, canAdvance ? View.VISIBLE : View.INVISIBLE);
             Intent intent = new Intent(context, Wide.class).setAction(NEXT).addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
             views.setOnClickPendingIntent(R.id.poem_widget_next, PendingIntent.getBroadcast(context, 0, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
         }
+
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         ComponentName provider = component(context, size);
         PoemWidgetVerse verse = poem == null ? null : PoemWidgetVerse.parse(excerpt);
-        if (verse == null) {
-            int textSize = context.getResources().getDimensionPixelSize(wide ? R.dimen.poem_widget_wide_text_size
-                : R.dimen.poem_widget_compact_text_size);
-            views.setTextViewTextSize(R.id.poem_widget_excerpt, TypedValue.COMPLEX_UNIT_PX, textSize);
-            views.setTextViewText(R.id.poem_widget_excerpt, excerpt);
-            manager.updateAppWidget(provider, views);
-            return;
-        }
-
-        PoemWidgetVerseViews sized = new PoemWidgetVerseViews(context.getResources(), views, verse, wide, author);
+        PoemWidgetVerseViews sized = new PoemWidgetVerseViews(
+            context, views, excerpt, verse, wide, author, canAdvance, foreground);
         for (int id : manager.getAppWidgetIds(provider)) {
             manager.updateAppWidget(id, sized.forOptions(manager.getAppWidgetOptions(id)));
         }

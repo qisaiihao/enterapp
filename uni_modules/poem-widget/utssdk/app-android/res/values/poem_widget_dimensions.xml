@@ -3,12 +3,18 @@
     <dimen name="poem_widget_min_width">250dp</dimen>
     <dimen name="poem_widget_wide_min_height">110dp</dimen>
     <dimen name="poem_widget_compact_min_height">40dp</dimen>
-    <dimen name="poem_widget_horizontal_padding">16dp</dimen>
-    <dimen name="poem_widget_wide_vertical_padding">16dp</dimen>
+    <dimen name="poem_widget_horizontal_padding">18dp</dimen>
+    <dimen name="poem_widget_wide_vertical_padding">15dp</dimen>
+    <dimen name="poem_widget_wide_bottom_padding">12dp</dimen>
     <dimen name="poem_widget_compact_vertical_padding">6dp</dimen>
-    <dimen name="poem_widget_wide_text_size">17sp</dimen>
-    <dimen name="poem_widget_compact_text_size">15sp</dimen>
-    <dimen name="poem_widget_attribution_text_size">12sp</dimen>
-    <dimen name="poem_widget_attribution_gap">8dp</dimen>
+    <dimen name="poem_widget_wide_text_size">19sp</dimen>
+    <dimen name="poem_widget_compact_text_size">16sp</dimen>
+    <dimen name="poem_widget_line_spacing">3.5dp</dimen>
+    <dimen name="poem_widget_attribution_text_size">12.5sp</dimen>
+    <dimen name="poem_widget_attribution_gap">10dp</dimen>
     <dimen name="poem_widget_icon_size">22dp</dimen>
+    <dimen name="poem_widget_icon_radius">5dp</dimen>
+    <dimen name="poem_widget_footer_height">28dp</dimen>
+    <dimen name="poem_widget_next_button_width">36dp</dimen>
+    <dimen name="poem_widget_next_button_height">28dp</dimen>
 </resources>

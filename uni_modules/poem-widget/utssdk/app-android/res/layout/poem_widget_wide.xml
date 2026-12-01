@@ -18,70 +18,59 @@
         android:paddingStart="@dimen/poem_widget_horizontal_padding"
         android:paddingTop="@dimen/poem_widget_wide_vertical_padding"
         android:paddingEnd="@dimen/poem_widget_horizontal_padding"
-        android:paddingBottom="@dimen/poem_widget_wide_vertical_padding">
-
-        <TextView
-            android:id="@+id/poem_widget_excerpt"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:layout_alignParentTop="true"
-            android:layout_above="@+id/poem_widget_attribution"
-            android:layout_marginBottom="@dimen/poem_widget_attribution_gap"
-            android:breakStrategy="simple"
-            android:ellipsize="end"
-            android:fallbackLineSpacing="true"
-            android:fontFamily="serif"
-            android:gravity="top|start"
-            android:includeFontPadding="false"
-            android:maxLines="4"
-            android:text="@string/poem_widget_waiting"
-            android:textColor="#302820"
-            android:textSize="@dimen/poem_widget_wide_text_size" />
+        android:paddingBottom="@dimen/poem_widget_wide_bottom_padding">
 
         <ImageView
-            android:id="@+id/poem_widget_icon"
-            android:layout_width="@dimen/poem_widget_icon_size"
-            android:layout_height="@dimen/poem_widget_icon_size"
-            android:layout_alignParentStart="true"
-            android:layout_alignBottom="@id/poem_widget_attribution"
-            android:importantForAccessibility="no"
-            android:scaleType="fitCenter" />
-
-        <TextView
-            android:id="@id/poem_widget_attribution"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_alignParentBottom="true"
-            android:layout_toEndOf="@id/poem_widget_icon"
-            android:layout_toStartOf="@+id/poem_widget_next"
-            android:layout_marginStart="7dp"
-            android:layout_marginEnd="6dp"
-            android:ellipsize="end"
-            android:gravity="bottom|start"
-            android:includeFontPadding="false"
-            android:maxLines="1"
-            android:minHeight="@dimen/poem_widget_icon_size"
-            android:textColor="#302820"
-            android:textSize="@dimen/poem_widget_attribution_text_size" />
-
-        <Button
-            android:id="@id/poem_widget_next"
-            style="?android:attr/borderlessButtonStyle"
+            android:id="@+id/poem_widget_excerpt"
             android:layout_width="wrap_content"
-            android:layout_height="48dp"
-            android:layout_alignParentEnd="true"
-            android:layout_alignBaseline="@id/poem_widget_attribution"
-            android:gravity="center"
-            android:includeFontPadding="false"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:paddingStart="12dp"
-            android:paddingTop="0dp"
-            android:paddingEnd="8dp"
-            android:paddingBottom="0dp"
-            android:text="@string/poem_widget_next"
-            android:textColor="#302820"
-            android:textSize="@dimen/poem_widget_attribution_text_size"
-            android:visibility="invisible" />
+            android:layout_height="wrap_content"
+            android:layout_alignParentStart="true"
+            android:layout_alignParentTop="true"
+            android:adjustViewBounds="true"
+            android:contentDescription="@string/poem_widget_waiting"
+            android:scaleType="fitStart" />
+
+        <RelativeLayout
+            android:id="@+id/poem_widget_footer"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/poem_widget_footer_height"
+            android:layout_alignParentBottom="true">
+
+            <ImageView
+                android:id="@+id/poem_widget_icon"
+                android:layout_width="@dimen/poem_widget_icon_size"
+                android:layout_height="@dimen/poem_widget_icon_size"
+                android:layout_alignParentStart="true"
+                android:layout_centerVertical="true"
+                android:importantForAccessibility="no"
+                android:scaleType="fitXY"
+                android:src="@drawable/poem_widget_icon" />
+
+            <ImageView
+                android:id="@+id/poem_widget_attribution"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_toEndOf="@id/poem_widget_icon"
+                android:layout_centerVertical="true"
+                android:layout_marginStart="7dp"
+                android:adjustViewBounds="true"
+                android:scaleType="fitStart" />
+
+            <ImageButton
+                android:id="@+id/poem_widget_next"
+                android:layout_width="@dimen/poem_widget_next_button_width"
+                android:layout_height="@dimen/poem_widget_next_button_height"
+                android:layout_alignParentEnd="true"
+                android:layout_centerVertical="true"
+                android:background="@android:color/transparent"
+                android:contentDescription="@string/poem_widget_next"
+                android:paddingStart="19dp"
+                android:paddingTop="0dp"
+                android:paddingEnd="0dp"
+                android:paddingBottom="0dp"
+                android:scaleType="center"
+                android:src="@drawable/poem_widget_next_icon"
+                android:visibility="invisible" />
+        </RelativeLayout>
     </RelativeLayout>
 </FrameLayout>
