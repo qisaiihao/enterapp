@@ -16,6 +16,7 @@
 		"postbuild:app": "node scripts/check-app-overlay-bundle.cjs",
 		"prebuild:app": "npm run test:app-font && node scripts/check-android-privacy.cjs",
 		"check:android-privacy": "node scripts/check-android-privacy.cjs",
+		"app:privacy:oppo-huawei": "node scripts/check-android-privacy.cjs --set oppo-huawei",
 		"app:privacy:huawei": "node scripts/check-android-privacy.cjs --set huawei",
 		"app:privacy:default": "node scripts/check-android-privacy.cjs --set default",
 		"test:app-font": "node scripts/test-app-font.cjs",

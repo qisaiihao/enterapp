@@ -113,6 +113,8 @@
                     <view class="signature-upload-btn" @tap="onChooseSignature">
                         <image class="upload-icon" src="/pages-user/static/images/upload.png" mode="aspectFit"></image>
                     </view>
+                    <button v-if="signatureUrl || signatureTempPath" class="signature-remove-btn"
+                        :disabled="isSaving || isProcessingSignature || !!signatureCandidate" @tap="onRemoveSignature">删除签名</button>
                 </view>
                 <view class="signature-container">
                     <image v-if="signaturePreview" class="signature-preview" :src="signaturePreview" mode="aspectFit"></image>
@@ -671,6 +673,22 @@ export default {
                     }
                 });
             }
+        },
+
+        onRemoveSignature() {
+            if (this.isSaving || this.isProcessingSignature || this.signatureCandidate || this._signatureDisposed) return;
+            if (!this.signatureUrl && !this.signatureTempPath) return;
+
+            this.signatureTaskId += 1;
+            this._signatureWorkSource = '';
+            this._signatureVariants = null;
+            this._signatureAcceptedVariants = null;
+            this.setData({
+                signatureUrl: '',
+                signaturePreview: '',
+                signatureTempPath: null,
+                signatureOriginalPath: ''
+            });
         },
 
         processSignatureImage(filePath, removeBackground = this.autoRemoveSignatureBg) {
@@ -1616,6 +1634,7 @@ export default {
 
 .signature-header {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-start;
     align-items: center;
     margin-bottom: 20rpx;
@@ -1672,6 +1691,25 @@ export default {
     height: 50rpx;
     box-shadow: none !important;
     outline: none !important;
+}
+
+.signature-remove-btn {
+    margin: 0 0 0 auto;
+    padding: 0 12rpx;
+    min-height: 64rpx;
+    line-height: 64rpx;
+    white-space: nowrap;
+    background: transparent;
+    font-size: 24rpx;
+    color: var(--app-danger-text, #c45a5a);
+}
+
+.signature-remove-btn::after {
+    border: none;
+}
+
+.signature-remove-btn[disabled] {
+    opacity: 0.5;
 }
 
 .upload-icon {

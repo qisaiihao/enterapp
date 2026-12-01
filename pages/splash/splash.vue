@@ -23,6 +23,10 @@
         <view class="loading-indicator" v-if="splashFlowStarted && (isPreloading || !loginStateReady)">
             {{ loginStateFailed ? '登录状态恢复失败，可点击进入' : (!loginStateReady ? '正在恢复登录状态...' : '正在加载内容...') }}
         </view>
+        <view class="privacy-declined-banner" v-if="privacyConsentDeclined && !showPrivacyConsent">
+            <text class="privacy-declined-text">需同意用户协议与隐私政策后才能继续使用</text>
+            <view class="privacy-reopen-btn" @tap="reopenPrivacyConsent">查看协议并继续</view>
+        </view>
     </view>
     <PrivacyConsentDialog
         :visible="showPrivacyConsent"
@@ -64,6 +68,7 @@ export default {
             isPreloading: true,
             fadeOut: false,
             showPrivacyConsent: false,
+            privacyConsentDeclined: false,
             splashFlowStarted: false
         };
     },
@@ -189,13 +194,14 @@ export default {
         },
         handlePrivacyConsentAgree() {
             acceptPrivacyConsent();
+            this.privacyConsentDeclined = false;
             this.showPrivacyConsent = false;
             this.startSplashFlow();
         },
         handlePrivacyConsentDecline() {
             this.showPrivacyConsent = false;
             if (this.exitForPrivacyConsent()) return;
-            this.reopenPrivacyConsent();
+            this.privacyConsentDeclined = true;
         },
         exitForPrivacyConsent() {
             // #ifdef APP-PLUS
@@ -207,7 +213,7 @@ export default {
             // #endif
             // #ifdef MP-WEIXIN
             if (typeof wx !== 'undefined' && typeof wx.exitMiniProgram === 'function') {
-                wx.exitMiniProgram({ fail: () => this.reopenPrivacyConsent() });
+                wx.exitMiniProgram({ fail: () => { this.privacyConsentDeclined = true; } });
                 return true;
             }
             // #endif
@@ -215,11 +221,8 @@ export default {
         },
         reopenPrivacyConsent() {
             if (this._splashDisposed) return;
-            uni.showToast({ title: '请同意用户协议与隐私政策后继续', icon: 'none' });
-            clearTimeout(this._privacyReopenTimer);
-            this._privacyReopenTimer = setTimeout(() => {
-                if (!this._splashDisposed) this.showPrivacyConsent = true;
-            }, 300);
+            this.privacyConsentDeclined = false;
+            this.showPrivacyConsent = true;
         },
         enterWhenReady() {
             if (this._splashDisposed || this._splashLeaving || !this._splashGate || !this.typingCompleted || !this.preloadCompleted || !this.isStartupLoginReady()) return;
@@ -529,6 +532,34 @@ page {
     color: #888;
     font-size: 28rpx;
     z-index: 10;
+}
+
+.privacy-declined-banner {
+    position: absolute;
+    left: 48rpx;
+    right: 48rpx;
+    bottom: calc(100rpx + env(safe-area-inset-bottom));
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 24rpx;
+    z-index: 10;
+}
+
+.privacy-declined-text {
+    color: #666;
+    font-size: 26rpx;
+    line-height: 1.5;
+    text-align: center;
+}
+
+.privacy-reopen-btn {
+    padding: 18rpx 44rpx;
+    border-radius: 999rpx;
+    background-color: #111;
+    color: #fff;
+    font-size: 28rpx;
+    line-height: 1.2;
 }
 
 .ek-layer { display: none !important; }

@@ -174,7 +174,8 @@ function loadPage(processor, ui, extras = {}) {
         getCurrentPlatform: () => 'app', getOpenid: () => 'signature-test-user', STICKER_AVATAR_PATHS: [], uni: ui, ...extras };
     vm.runInNewContext(source, sandbox);
     const definition = sandbox.module.exports;
-    return Object.assign(definition.data(), definition.methods, { onUnload: definition.onUnload, setData(values) { Object.assign(this, values); } });
+    const page = Object.assign(definition.data(), definition.methods, { onUnload: definition.onUnload, setData(values) { Object.assign(this, values); } });
+    return Object.defineProperty(page, 'hasChanges', { get: definition.computed.hasChanges });
 }
 
 async function lifecycleTests() {
@@ -186,7 +187,7 @@ async function lifecycleTests() {
         normalizeStickerAvatarPath: value => value, isStickerAvatar: () => false,
         uploadFile: async (cloudPath, filePath) => { uploads.push(filePath); return 'cloud://confirmed'; }
     });
-    Object.assign(page, { signaturePreview: 'saved.png', signatureUrl: 'cloud://saved', hasChanges: true });
+    Object.assign(page, { signaturePreview: 'saved.png', signatureUrl: 'cloud://saved' });
     page.originalData.signatureUrl = 'cloud://saved';
     page.moderateProfileContent = () => { throw new Error('must not moderate an unconfirmed candidate'); };
     const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -300,6 +301,52 @@ async function lifecycleTests() {
     assert.equal(calls.length, 7, 'late picker callbacks must not restart a closed page');
 }
 
+async function removeSignatureSaveTests() {
+    const writes = [], checkedImages = [], uploads = [];
+    let navigatedBack = false;
+    let finishReplacementModeration;
+    const ui = { showLoading() {}, hideLoading() {}, showToast() {}, setStorageSync() {}, navigateBack() { navigatedBack = true; } };
+    const page = loadPage(async () => ({ filePath: 'replacement.png' }), ui, {
+        normalizeStickerAvatarPath: value => value, isStickerAvatar: () => false,
+        async checkContentSafe({ images }) {
+            checkedImages.push(Array.from(images));
+            if (images.length) return new Promise(resolve => { finishReplacementModeration = resolve; });
+            return { passed: true };
+        },
+        uploadFile: async (path, file) => { uploads.push(file); return 'cloud://uploaded'; },
+        writeLocalGrowthStatsVisibility() {}, emitAvatarUpdated() {}, getCurrentPages: () => [],
+        setTimeout: callback => callback()
+    });
+    page.signaturePreview = 'saved.png';
+    page.signatureUrl = page.originalData.signatureUrl = 'cloud://saved';
+    page.callCloudFunction = async (name, data) => {
+        assert.equal(name, 'updateUserProfile');
+        writes.push(data.signatureUrl);
+        return { result: { success: writes.length > 1 } };
+    };
+
+    await page.processSignatureImage('replacement-original.png');
+    page.confirmSignaturePreview();
+    const savingReplacement = page.onSaveChanges();
+    page.onRemoveSignature();
+    finishReplacementModeration({ passed: true });
+    await savingReplacement;
+    assert.deepEqual(writes, [], 'deleting during moderation must prevent saving the old draft');
+    assert.equal(page.signaturePreview, '');
+    assert.equal(page.signatureTempPath, null);
+    assert.equal(page.signatureOriginalPath, '');
+    assert.equal(page.hasChanges, true);
+
+    await page.onSaveChanges();
+    assert.equal(navigatedBack, false);
+    assert.equal(page.hasChanges, true, 'failed saves keep the pending deletion for retry');
+    await page.onSaveChanges();
+    assert.equal(navigatedBack, true);
+    assert.deepEqual(writes, ['', '']);
+    assert.deepEqual(checkedImages, [['replacement.png'], [], []]);
+    assert.deepEqual(uploads, []);
+}
+
 async function shareTests() {
     const source = read('utils/shareCanvas.js').replace(/^import .*;\r?\n/gm, '')
         .replace(/^export \{[\s\S]*?\};\r?\n/gm, '').replace('export default shareCanvas;', 'module.exports = shareCanvas;');
@@ -321,6 +368,7 @@ async function shareTests() {
     pixelTests();
     await adapterTests();
     await lifecycleTests();
+    await removeSignatureSaveTests();
     await shareTests();
-    console.log('[test-signature-background] PASS (matting, native canvas, cancellation, original preservation, sharing)');
+    console.log('[test-signature-background] PASS (matting, native canvas, cancellation, original preservation, clearing, sharing)');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -166,8 +166,16 @@ async function performCheck(manual) {
   return { type: update.type };
 }
 
+function isIosPlatform() {
+  try {
+    return getDeviceInfoCompat().platform === 'ios';
+  } catch (_) {
+    return false;
+  }
+}
+
 export async function checkAndUpdate({ manual = false } = {}) {
-  if (!appRuntime()) return { type: 'skip' };
+  if (!appRuntime() || isIosPlatform()) return { type: 'skip' };
   if (!checkFlight) checkFlight = performCheck(manual).finally(() => { checkFlight = null; });
   try {
     const result = await checkFlight;
@@ -229,6 +237,9 @@ export function downloadAndInstallUpdate(info, onProgress, isCancelled = () => f
     const local = await getAppVersionInfo();
     info = validateUpdate(info, local);
     if (isCancelled()) throw new Error('已取消下载');
+    if (local.platform === 'ios' && info.type === 'wgt') {
+      throw new Error('iOS 端不支持应用内资源包更新');
+    }
     if (info.type === 'native_app' && local.platform === 'ios') {
       // openURL has an error callback only; successful dispatch isn't installation.
       runtime.runtime.openURL(info.url, () => uni.showToast({ title: '无法打开商店，请重试', icon: 'none' }));

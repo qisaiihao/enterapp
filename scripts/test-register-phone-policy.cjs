@@ -179,6 +179,15 @@ async function appRegistrationTests() {
   assert.equal(harmony.state.showBindPhoneModal, true, 'Harmony registration opens SMS binding when one-click is unsupported');
   assert.equal(harmony.oneClickCalls, 0);
   assert.equal(harmony.registrations.length, 0);
+  harmony.state.smsPhoneNumber = phone;
+  await harmony.state.sendBindSmsCodeForRegister();
+  harmony.state.smsCode = '123456';
+  await harmony.state.handleBindPhoneForRegister();
+  await settle();
+  assert.equal(harmony.authCalls, 1, 'Harmony registration authenticates with CloudBase after SMS verification');
+  assert.equal(harmony.registrations.length, 1);
+  assert.equal(harmony.registrations[0].data.phoneNumber, phone);
+  assert.equal(harmony.sessions.length, 1);
 
   const dismissed = runtime();
   Object.assign(dismissed.state, { showBindPhoneModal: true, smsPhoneNumber: phone, smsCode: '123456' });

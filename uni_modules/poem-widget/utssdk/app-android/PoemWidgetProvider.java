@@ -7,6 +7,8 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Bundle;
+import android.util.TypedValue;
 import android.view.View;
 import android.widget.RemoteViews;
 import org.json.JSONObject;
@@ -47,6 +49,11 @@ public abstract class PoemWidgetProvider extends AppWidgetProvider {
         refresh(context, size(), false);
     }
 
+    @Override
+    public void onAppWidgetOptionsChanged(Context context, AppWidgetManager manager, int id, Bundle options) {
+        render(context, size());
+    }
+
     static void refresh(Context context, String size, boolean sourceChanged) {
         if (!hasWidgets(context, size)) return;
         render(context, size);
@@ -73,11 +80,12 @@ public abstract class PoemWidgetProvider extends AppWidgetProvider {
         views.setOnClickPendingIntent(R.id.poem_widget_root, openPoemIntent(context, poem));
         views.setInt(R.id.poem_widget_surface, "setColorFilter", background);
         views.setTextColor(R.id.poem_widget_excerpt, foreground);
-        views.setTextViewText(R.id.poem_widget_excerpt, poem == null ? emptyText(source, state, now) : poem.optString("excerpt"));
+        String excerpt = poem == null ? emptyText(source, state, now) : poem.optString("excerpt");
+        String author = poem == null || !wide ? "" : attribution(poem);
         if (wide) {
             views.setImageViewResource(R.id.poem_widget_icon, context.getApplicationInfo().icon);
             views.setTextColor(R.id.poem_widget_attribution, foreground);
-            views.setTextViewText(R.id.poem_widget_attribution, poem == null ? "" : attribution(poem));
+            views.setTextViewText(R.id.poem_widget_attribution, author);
             views.setTextColor(R.id.poem_widget_next, foreground);
             boolean canAdvance = PoemWidgetStore.canAdvance(state, now);
             views.setViewVisibility(R.id.poem_widget_next, canAdvance ? View.VISIBLE : View.INVISIBLE);
@@ -85,7 +93,22 @@ public abstract class PoemWidgetProvider extends AppWidgetProvider {
             views.setOnClickPendingIntent(R.id.poem_widget_next, PendingIntent.getBroadcast(context, 0, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
         }
-        AppWidgetManager.getInstance(context).updateAppWidget(component(context, size), views);
+        AppWidgetManager manager = AppWidgetManager.getInstance(context);
+        ComponentName provider = component(context, size);
+        PoemWidgetVerse verse = poem == null ? null : PoemWidgetVerse.parse(excerpt);
+        if (verse == null) {
+            int textSize = context.getResources().getDimensionPixelSize(wide ? R.dimen.poem_widget_wide_text_size
+                : R.dimen.poem_widget_compact_text_size);
+            views.setTextViewTextSize(R.id.poem_widget_excerpt, TypedValue.COMPLEX_UNIT_PX, textSize);
+            views.setTextViewText(R.id.poem_widget_excerpt, excerpt);
+            manager.updateAppWidget(provider, views);
+            return;
+        }
+
+        PoemWidgetVerseViews sized = new PoemWidgetVerseViews(context.getResources(), views, verse, wide, author);
+        for (int id : manager.getAppWidgetIds(provider)) {
+            manager.updateAppWidget(id, sized.forOptions(manager.getAppWidgetOptions(id)));
+        }
     }
 
     private static PendingIntent openPoemIntent(Context context, JSONObject poem) {

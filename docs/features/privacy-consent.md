@@ -47,15 +47,18 @@
 - `pages-admin/activity-notice-management/notice-cropper.vue` 与 `pages-collage/collage-studio/collage-studio.vue` 的 `uni.getSystemInfoSync()` 改为 `getWindowInfoCompat()`，只读取窗口尺寸，不触碰设备标识。
 - 隐私政策新增“设备标识符”收集说明及 DCloud uni-app 运行框架条目；`PRIVACY_POLICY_VERSION` 升级到 `2026-11-23`，老用户会重新确认一次。
 
-## Android 打包与华为应用市场
+## Android 打包与 OPPO、华为应用市场
 
 - 普通 Android 包默认使用开屏页的自定义 `AppDialog`。`androidPrivacy.json` 的 `prompt` 为 `none`，以本地记录的协议版本判断是否需要确认。自定义弹窗同意时调用 `plus.runtime.agreePrivacy()`，拒绝退出时调用 `plus.runtime.disagreePrivacy()`。
-- 华为专属包使用 `prompt: template`。DCloud 原生提示框在应用启动前展示。原生同意后，`hasAcceptedPrivacyConsent()` 将同意状态同步到本地版本记录，开屏页直接放行。 [DCloud Android 隐私提示框文档](https://uniapp.dcloud.net.cn/tutorial/app-privacy-android.html)
-- 华为原生模板及二次确认框都保存在 `androidPrivacy.json`。两处协议链接使用 `hrefLoader: system` 打开 CloudBase H5 阅读页。 [隐私政策](https://cloud1-5gb0pbyl400845f5-1378788263.tcloudbaseapp.com/#/pages/privacy/privacy)
+- OPPO 和华为渠道包共用 `prompt: template`。DCloud 原生提示框在应用启动前展示。原生同意后，`hasAcceptedPrivacyConsent()` 将同意状态同步到本地版本记录，开屏页直接放行。 [DCloud Android 隐私提示框文档](https://uniapp.dcloud.net.cn/tutorial/app-privacy-android.html)
+- `androidPrivacy.json` 中的原生提示框和二次确认框都提供两个独立的协议入口，通过 `hrefLoader: system` 分别打开 CloudBase H5 全文页。 [用户协议](https://cloud1-5gb0pbyl400845f5-1378788263.tcloudbaseapp.com/#/pages/privacy/privacy?document=agreement) · [隐私政策](https://cloud1-5gb0pbyl400845f5-1378788263.tcloudbaseapp.com/#/pages/privacy/privacy)
+- 两级原生弹窗共用 `nativeResources/android/res/layout` 中的白色圆角卡片、横排按钮和 `#336ab6` 协议链接。调整布局时保留 DCloud 的控件 ID，供原生模板填充协议文案并绑定按钮。 [DCloud 原生资源配置](https://uniapp.dcloud.net.cn/tutorial/app-nativeresource-android.html)
 - 更新协议时，让 `androidPrivacy.json` 的 `version` 与 `utils/privacyConsent.js` 的 `PRIVACY_CONSENT_VERSION` 一致。
 
+双击项目根目录的 `启动部署工具.bat`，可在「Android 打包模式」切换渠道包和普通包，并查看当前配置。
+
 1. 打普通包时执行 `npm run app:privacy:default`，然后在 HBuilderX 云打包 Android。
-2. 打华为专属包时执行 `npm run app:privacy:huawei`，然后在 HBuilderX 使用原包名和签名证书云打包 Android。打包结束后执行 `npm run app:privacy:default`，恢复普通包配置。
+2. 打 OPPO 或华为渠道包时执行 `npm run app:privacy:oppo-huawei`，然后在 HBuilderX 使用原包名和签名证书云打包 Android。原命令 `npm run app:privacy:huawei` 也可启用同一配置。打包结束后执行 `npm run app:privacy:default`，恢复普通包配置。
 3. `npm run check:android-privacy` 会报告当前模式。弹窗模式随 Android 整包发行，切换后需重新云打包安装。
 
 ## 尚未覆盖
@@ -66,7 +69,7 @@
 
 ## 验证
 
-- `scripts/test-splash-startup.cjs` 的 `testPrivacyConsent` 覆盖普通 Android 包的首次启动、旧版同意记录、同意和拒绝的原生状态同步，以及华为包原生同意后直接进入。
+- `scripts/test-splash-startup.cjs` 的 `testPrivacyConsent` 覆盖普通 Android 包的首次启动、旧版同意记录、同意和拒绝的原生状态同步，以及渠道包使用原生模板同意后直接进入。
 - `scripts/test-dialog-motion.cjs` 覆盖文末可见性检测、10 秒解锁、手动确认、等待期间可拒绝，以及重开弹窗时重新计时。
 - 同文件的 `testAppPrivacyGate` 覆盖：未同意不启动引导、同意事件放行、重复同意不重复启动、已同意直接启动；`testRuntimeOpenidPrivacyGate` 覆盖 openid 门禁和已有 openid 复用。
 - 同文件的 `testH5DirectEntryPrivacyGate` 覆盖：未同意时业务直链转入开屏、开屏与政策页不重定向、已同意时保留目标页面、确认后启动登录。

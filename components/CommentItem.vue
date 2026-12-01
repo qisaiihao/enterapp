@@ -1,5 +1,5 @@
 <template>
-    <view :class="isReply ? 'reply-item' : 'comment-item'">
+    <view :class="isReply ? 'reply-item' : 'comment-item'" @longpress.stop="onLongPress">
         <image
             :class="isReply ? 'reply-avatar' : 'comment-avatar'"
             :src="avatarSrc"
@@ -64,6 +64,7 @@
                     @like="$emit('like', $event)"
                     @delete="$emit('delete', $event)"
                     @preview-image="$emit('preview-image', $event)"
+                    @longpress="$emit('longpress', $event)"
                 />
 
                 <view
@@ -91,7 +92,7 @@ import { resolveCommentAuthorAvatar } from '@/utils/defaultAvatar.js';
 
 export default {
     name: 'CommentItem',
-    emits: ['avatar-error', 'navigate-to-user', 'reply-click', 'like', 'delete', 'preview-image', 'image-error', 'image-load', 'toggle-replies'],
+    emits: ['avatar-error', 'navigate-to-user', 'reply-click', 'like', 'delete', 'preview-image', 'image-error', 'image-load', 'toggle-replies', 'longpress'],
     props: {
         item: {
             type: Object,
@@ -186,6 +187,16 @@ export default {
         onToggleReplies() {
             this.$emit('toggle-replies', {
                 commentId: this.item._id
+            });
+        },
+        onLongPress() {
+            this.$emit('longpress', {
+                commentId: this.isReply ? this.parentCommentId : this.item._id,
+                targetCommentId: this.item._id,
+                authorName: this.item.isAnonymous ? '匿名用户' : this.item.authorName,
+                replyId: this.isReply ? this.item._id : null,
+                content: this.item.content || '',
+                isReply: this.isReply
             });
         }
     }

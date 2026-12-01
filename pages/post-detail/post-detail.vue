@@ -186,6 +186,7 @@
                     @delete="handleCommentDelete"
                     @preview-image="handleCommentPreviewImage"
                     @toggle-replies="handleToggleReplies"
+                    @longpress="handleCommentLongPress"
                 />
                 <view v-if="isSplitDetailLayout" class="bottom-spacer bottom-spacer--split"></view>
                 </view>
@@ -285,6 +286,9 @@
 
         <AppActionSheet :visible="showPostActionSheet" title="帖子操作" :items="postMenuItems" variant="plain"
             @cancel="hidePostMenu" @select="onPostMenuSelect" />
+
+        <AppActionSheet :visible="showCommentActionSheet" title="评论操作" :items="commentMenuItems" variant="plain"
+            @cancel="hideCommentMenu" @select="onCommentMenuSelect" />
 
         <DeleteModal
             :visible="showDeleteModal"
@@ -570,6 +574,9 @@ export default {
             showFavoriteModal: false,
             showPortfolioModal: false,
             showPostActionSheet: false,
+            showCommentActionSheet: false,
+            activeCommentActionTarget: null,
+            commentMenuItems: ['回复', '复制', '举报'],
             showDeleteModal: false,
             showShareModal: false,
             shareImageUrl: '',
@@ -3025,6 +3032,52 @@ export default {
                 }
             };
             this.toggleShowAllReplies(fakeEvent);
+        },
+
+        handleCommentLongPress: function (data) {
+            if (!data) return;
+            this.activeCommentActionTarget = data;
+            this.showCommentActionSheet = true;
+        },
+
+        hideCommentMenu: function () {
+            this.showCommentActionSheet = false;
+        },
+
+        onCommentMenuSelect: function (index) {
+            const target = this.activeCommentActionTarget;
+            this.hideCommentMenu();
+            this.activeCommentActionTarget = null;
+            if (!target) return;
+
+            if (index === 0) {
+                this.handleReplyClick(target);
+                return;
+            }
+            if (index === 1) {
+                const text = String(target.content || '').trim();
+                if (!text) {
+                    uni.showToast({ title: '该评论暂无文字可复制', icon: 'none' });
+                    return;
+                }
+                uni.setClipboardData({
+                    data: text,
+                    success: () => {
+                        uni.showToast({ title: '已复制', icon: 'none' });
+                    }
+                });
+                return;
+            }
+            if (index === 2) {
+                const postId = this.post && this.post._id;
+                if (!postId) {
+                    uni.showToast({ title: '帖子无效', icon: 'none' });
+                    return;
+                }
+                uni.navigateTo({
+                    url: `/pages-tools/post-report/post-report?id=${encodeURIComponent(postId)}`
+                });
+            }
         },
 
         formatTime: function (dateString) {

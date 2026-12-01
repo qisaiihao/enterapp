@@ -221,7 +221,10 @@ class VersionManager(tk.Tk):
             if artifact['type'] == 'native_app':
                 self.platform.set('Android')
             self.show_artifact()
-            self.status.set('上传和 CDN 下载校验完成。请填写说明并保存草稿；新文件需等待约 3 分钟后才能发布。')
+            if artifact.get('protectionReadyAt'):
+                self.status.set('上传和 CDN 下载校验完成。请填写说明并保存草稿；写保护规则刚更新，需等待约 3 分钟后才能发布。')
+            else:
+                self.status.set('上传和 CDN 下载校验完成。请填写说明并保存草稿，之后即可发布。')
         self.call({'action': 'upload', 'file': file}, done, '正在检查包版本与签名、上传文件并校验完整下载，请稍候…')
 
     def record(self):

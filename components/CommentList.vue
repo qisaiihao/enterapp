@@ -28,6 +28,7 @@
                     @delete="$emit('delete', $event)"
                     @preview-image="$emit('preview-image', $event)"
                     @toggle-replies="$emit('toggle-replies', $event)"
+                    @longpress="$emit('longpress', $event)"
                 />
             </block>
             <block v-else>
@@ -47,7 +48,7 @@ export default {
     components: {
         CommentItem
     },
-    emits: ['avatar-error', 'navigate-to-user', 'reply-click', 'like', 'delete', 'preview-image', 'toggle-replies'],
+    emits: ['avatar-error', 'navigate-to-user', 'reply-click', 'like', 'delete', 'preview-image', 'toggle-replies', 'longpress'],
     props: {
         comments: {
             type: Array,

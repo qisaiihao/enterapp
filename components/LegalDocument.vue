@@ -19,20 +19,30 @@
     <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">请您在使用本应用前，仔细阅读并充分理解本隐私政策。本政策将帮助您了解以下内容：我们如何收集和使用您的个人信息、系统权限的调用、信息的共享与披露、信息的存储与保护、您的权利、未成年人保护、第三方服务以及本政策的更新方式。</text>
 
     <text class="legal-heading" :selectable="selectable" :user-select="selectable">一、我们如何收集和使用您的个人信息</text>
-    <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">1. 账号注册与登录：您使用手机号注册、登录、找回密码时，我们会收集您的手机号；您使用账号密码登录时，我们会收集您的账号标识；您使用第三方登录时，微信会向我们提供您的用户标识（openid），GitHub 会向我们提供您的用户名、头像及公开邮箱等授权信息。上述信息用于完成登录与账号绑定。</text>
+    <text v-if="isIosApp" class="legal-paragraph" :selectable="selectable" :user-select="selectable">1. 账号注册与登录：您使用手机号注册、登录、找回密码时，我们会收集您的手机号；您使用账号密码登录时，我们会收集您的账号标识。上述信息用于完成登录与账号绑定。</text>
+    <text v-else class="legal-paragraph" :selectable="selectable" :user-select="selectable">1. 账号注册与登录：您使用手机号注册、登录、找回密码时，我们会收集您的手机号；您使用账号密码登录时，我们会收集您的账号标识；您使用第三方登录时，微信会向我们提供您的用户标识（openid），GitHub 会向我们提供您的用户名、头像及公开邮箱等授权信息。上述信息用于完成登录与账号绑定。</text>
     <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">2. 个人资料：您可主动填写昵称、头像、生日、个人简介、签名图片等信息，用于展示您的个人主页。</text>
     <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">3. 创作内容：您发布的诗歌、讨论、评论、回复、图片、标签，以及作品集、收藏夹等信息，将存储在我们的服务器中，用于向您及平台其他用户展示。</text>
     <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">4. 设备与日志信息：为保障服务正常运行与账号安全，我们可能收集设备型号、操作系统版本、网络状态、应用版本号、异常日志等信息。登录成功时，我们会记录账号标识、登录时间、登录方式、使用端、设备和版本信息、浏览器用户代理，以及云平台能够提供的 IP 地址和源端口，用于账号安全、安全审计和网安备案。具体字段以设备环境和云平台实际提供的信息为准。</text>
-    <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">5. 设备标识符：本应用使用 DCloud uni-app 运行框架。为区分设备、保障账号安全、排查崩溃与兼容性问题，框架在获取设备信息时可能读取设备标识符（HarmonyOS 上为 OAID，审核报告中可能表述为 IMEI）。我们不会将其用于广告追踪，也不会将其与您的真实身份直接关联；该类标识符仅在您同意本政策后读取，您拒绝同意时我们不会读取。</text>
+    <text v-if="isIosApp" class="legal-paragraph" :selectable="selectable" :user-select="selectable">5. 设备与运行标识：本应用使用 DCloud uni-app 运行框架。为保障应用正常运行、账号安全及排查崩溃与兼容性问题，框架可能读取基础设备与应用运行信息。我们不会将其用于跨应用广告追踪，也不会将其与您的真实身份直接关联；相关信息仅在您同意本政策后读取。</text>
+    <text v-else class="legal-paragraph" :selectable="selectable" :user-select="selectable">5. 设备标识符：本应用使用 DCloud uni-app 运行框架。为区分设备、保障账号安全、排查崩溃与兼容性问题，框架在获取设备信息时可能读取设备标识符（HarmonyOS 上为 OAID，审核报告中可能表述为 IMEI）。我们不会将其用于广告追踪，也不会将其与您的真实身份直接关联；该类标识符仅在您同意本政策后读取，您拒绝同意时我们不会读取。</text>
 
     <text class="legal-heading" :selectable="selectable" :user-select="selectable">二、系统权限的调用</text>
     <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">在您使用相关功能时，我们可能向您申请以下权限：</text>
-    <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">1. 相机：用于拍摄头像、诗图或拼贴素材；</text>
-    <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">2. 相册与存储：用于选择图片上传，以及保存图片、诗卡到相册；</text>
-    <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">3. 电话状态：用于运营商一键登录时的本机号码认证；</text>
-    <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">4. 网络与 Wi-Fi 状态：用于判断网络情况并加载内容；</text>
-    <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">5. 震动：用于部分操作的触感反馈；</text>
-    <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">6. 应用安装：用于 Android 端应用内版本更新安装。</text>
+    <template v-if="isIosApp">
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">1. 相机：用于拍摄头像、诗图或拼贴素材；</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">2. 相册：用于选择图片上传，以及保存图片、诗卡到相册；</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">3. 无线数据与网络：用于加载内容、同步数据及支持运营商本机号码认证；</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">4. 触感反馈：用于部分操作的震动反馈。</text>
+    </template>
+    <template v-else>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">1. 相机：用于拍摄头像、诗图或拼贴素材；</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">2. 相册与存储：用于选择图片上传，以及保存图片、诗卡到相册；</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">3. 电话状态：用于运营商一键登录时的本机号码认证；</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">4. 网络与 Wi-Fi 状态：用于判断网络情况并加载内容；</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">5. 震动：用于部分操作的触感反馈；</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">6. 应用安装：用于 Android 端应用内版本更新安装。</text>
+    </template>
     <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">您可以在系统设置中随时关闭上述权限；关闭后对应的功能可能无法使用，但不影响其他功能的正常使用。</text>
 
     <text class="legal-heading" :selectable="selectable" :user-select="selectable">三、我们如何使用您的个人信息</text>
@@ -65,12 +75,21 @@
 
     <text class="legal-heading" :selectable="selectable" :user-select="selectable">八、第三方服务</text>
     <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">本应用接入了以下第三方服务，其个人信息处理行为适用各自的隐私政策：</text>
-    <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">1. 腾讯云开发（CloudBase）：提供云函数、云数据库、云存储服务；</text>
-    <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">2. 微信开放平台：提供微信登录及内容安全能力；</text>
-    <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">3. 运营商一键登录服务：提供手机号一键登录及号码认证；</text>
-    <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">4. GitHub：提供第三方账号登录（可选）；</text>
-    <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">5. 短信服务商：用于向您发送验证码短信。</text>
-    <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">6. DCloud uni-app 运行框架：提供跨端运行环境；为区分设备与排查兼容性问题，可能读取设备标识符（HarmonyOS 上为 OAID），其处理目的与方式见本政策第一条。</text>
+    <template v-if="isIosApp">
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">1. 腾讯云开发（CloudBase）：提供云函数、云数据库、云存储服务；</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">2. 运营商一键登录服务：提供本机号码认证与手机号绑定；</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">3. 短信服务商：用于向您发送验证码短信；</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">4. 内容安全审核服务：用于对用户发布的文本和图片进行合规检测；</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">5. DCloud uni-app 运行框架：提供应用运行环境，用于保障应用稳定性与兼容性。</text>
+    </template>
+    <template v-else>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">1. 腾讯云开发（CloudBase）：提供云函数、云数据库、云存储服务；</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">2. 微信开放平台：提供微信登录及内容安全能力；</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">3. 运营商一键登录服务：提供手机号一键登录及号码认证；</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">4. GitHub：提供第三方账号登录（可选）；</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">5. 短信服务商：用于向您发送验证码短信。</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">6. DCloud uni-app 运行框架：提供跨端运行环境；为区分设备与排查兼容性问题，可能读取设备标识符（HarmonyOS 上为 OAID），其处理目的与方式见本政策第一条。</text>
+    </template>
     <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">我们仅会出于本政策所述目的，与上述服务商共享必要的信息。</text>
 
     <text class="legal-heading" :selectable="selectable" :user-select="selectable">九、本政策的更新</text>
@@ -86,6 +105,20 @@
 
 <script>
 import userAgreement from '@/pages/privacy/user-agreement.js';
+// #ifdef APP-PLUS
+import { getDeviceInfoCompat } from '@/utils/system-info.js';
+// #endif
+
+function detectIosApp() {
+  // #ifdef APP-PLUS
+  try {
+    return getDeviceInfoCompat().platform === 'ios';
+  } catch (_) {
+    return false;
+  }
+  // #endif
+  return false;
+}
 
 export default {
   name: 'LegalDocument',
@@ -94,7 +127,10 @@ export default {
     selectable: { type: Boolean, default: true }
   },
   data() {
-    return { userAgreement };
+    return {
+      userAgreement,
+      isIosApp: detectIosApp()
+    };
   }
 };
 </script>

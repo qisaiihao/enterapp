@@ -4,6 +4,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
 const { createRequire } = require('node:module');
+const { parse } = require('acorn');
 
 const root = path.resolve(__dirname, '..');
 const quiet = { log() {}, warn() {}, error() {} };
@@ -315,6 +316,13 @@ async function packagingTests() {
     }
     assert.equal(fs.readFileSync(path.join(root, '回车键新网站/cloudfunctions/webReader/_lib', `${helper}.js`), 'utf8'), source,
       `webReader must package the canonical ${helper} helper`);
+  }
+  for (const name of ['registerUser', 'loginWithWechat']) {
+    for (const file of ['index.js', '_lib/poem-id.js']) {
+      const source = fs.readFileSync(path.join(root, 'functions', name, file), 'utf8');
+      assert.doesNotThrow(() => parse(source, { ecmaVersion: 2018 }),
+        `${name}/${file} must parse on the Node.js 10.15 cloud runtime`);
+    }
   }
 }
 

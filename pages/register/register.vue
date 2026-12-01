@@ -348,8 +348,8 @@ export default {
             return new Promise((resolve, reject) => {
                 const platform = getCurrentPlatform();
                 
-                if (platform === 'h5' || platform === 'app') {
-                    // H5和App环境使用TCB认证
+                if (platform === 'h5' || platform === 'app' || platform === 'app-harmony') {
+                    // H5 和 App 使用 CloudBase 认证
                     if (this.$tcb && this.$tcb.auth) {
                         const authEnsurer = this.$ensureTcbAuthenticated || this.$tcb.$ensureTcbAuthenticated || uni.$ensureTcbAuthenticated;
                         if (typeof authEnsurer === 'function') {

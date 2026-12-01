@@ -11,8 +11,19 @@ const puppeteer = require('puppeteer-core');
     try {
         const page = await browser.newPage();
         await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
-        await page.goto((process.env.H5_URL || 'http://127.0.0.1:8081/') + '#/pages/login/login', { waitUntil: 'networkidle2' });
+        const appUrl = new URL(process.env.H5_URL || 'http://127.0.0.1:8081/');
+        await page.setRequestInterception(true);
+        page.on('request', request => {
+            const url = new URL(request.url());
+            return url.origin === appUrl.origin || ['data:', 'blob:'].includes(url.protocol) ? request.continue() : request.abort();
+        });
+        await page.goto(`${appUrl.href}#/pages/login/login`, { waitUntil: 'networkidle2' });
         await page.waitForFunction(() => typeof getCurrentPages === 'function' && getCurrentPages().at(-1)?.$vm);
+        await page.evaluate(async () => {
+            (await import('/utils/privacyConsent.js')).acceptPrivacyConsent();
+            await new Promise((resolve, reject) => uni.reLaunch({ url: '/pages/login/login', success: resolve, fail: reject }));
+        });
+        await page.waitForFunction(() => getCurrentPages().at(-1)?.route === 'pages/login/login' && getCurrentPages().at(-1)?.$vm);
         await page.evaluate(async () => {
             const source = await (await fetch('/components/overlay/AppDialog.vue')).text();
             const { h, render, nextTick } = await import(source.match(/from "([^"\n]*vue\.runtime\.esm\.js[^"\n]*)"/)[1]);
@@ -25,6 +36,7 @@ const puppeteer = require('puppeteer-core');
                     async callCloudFunction() { review.remoteCalls += 1; throw new Error('unexpected remote request'); }
                 }
             };
+            document.querySelector('uni-app').style.display = 'none';
             const container = document.createElement('div');
             container.id = 'signature-preview-review';
             document.body.appendChild(container);
@@ -124,8 +136,31 @@ const puppeteer = require('puppeteer-core');
         });
         assert.match(await page.$eval(dialog, el => el.textContent), /处理未成功/);
         await page.click(dialog + ' .app-dialog-button:first-child');
+
+        await page.waitForSelector(dialog, { hidden: true });
+        await page.setViewport({ width: 320, height: 720, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+        await page.evaluate(() => {
+            const { instance, source } = window.__signaturePreviewReview;
+            Object.assign(instance, {
+                nickName: instance.originalData.nickName,
+                signaturePreview: source,
+                signatureUrl: instance.originalData.signatureUrl,
+                signatureTempPath: null,
+                signatureOriginalPath: ''
+            });
+        });
+        const remove = '#signature-preview-review .signature-remove-btn';
+        const save = '#signature-preview-review .enter-key-btn';
+        await page.waitForSelector(remove, { visible: true });
+        assert.equal(await page.$eval(remove, el => el.textContent.trim()), '删除签名');
+        assert.equal(await page.$eval(save, el => el.classList.contains('disabled')), true);
+        await page.waitForSelector('uni-toast .uni-mask', { hidden: true });
+        await page.click(remove);
+        await page.waitForSelector(remove, { hidden: true });
+        assert.equal(await page.$('#signature-preview-review .signature-preview'), null);
+        assert.equal(await page.$eval(save, el => el.classList.contains('disabled')), false);
         assert.equal(await page.evaluate(() => window.__signaturePreviewReview.remoteCalls), 0);
-        console.log('[test-signature-preview-h5] PASS (real page processing, comparison, confirm/cancel/back, themes, upload gate)');
+        console.log('[test-signature-preview-h5] PASS (real page processing, comparison, confirm/cancel/back, themes, upload gate, clearing)');
     } finally {
         await browser.close();
     }

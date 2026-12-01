@@ -73,7 +73,7 @@
             <text class="settings-row-value">{{ appVersion }}</text>
           </view>
           <!-- #ifdef APP-PLUS -->
-          <view class="settings-row" @tap="checkUpdate">
+          <view class="settings-row" v-if="showCheckUpdate" @tap="checkUpdate">
             <text class="settings-row-label">检查更新</text>
             <text class="settings-row-value">{{ checkingUpdate ? '正在检查…' : '›' }}</text>
           </view>
@@ -168,6 +168,7 @@ export default {
   data() {
     return {
       appVersion: versionName,
+      showCheckUpdate: true,
       checkingUpdate: false,
       pageInlineStyle: {},
       isLoggedIn: false,
@@ -187,6 +188,7 @@ export default {
   onLoad() {
     this.setupHeaderLayout();
     // #ifdef APP-PLUS
+    this.showCheckUpdate = getSystemInfoCompat().platform !== 'ios';
     getAppVersionInfo().then(info => { this.appVersion = info.wgtVersion; }).catch(() => {});
     // #endif
   },
@@ -267,7 +269,7 @@ export default {
 
     async checkUpdate() {
       // #ifdef APP-PLUS
-      if (this.checkingUpdate) return;
+      if (!this.showCheckUpdate || this.checkingUpdate) return;
       this.checkingUpdate = true;
       try { await checkAndUpdate({ manual: true }); }
       catch (_) { /* The update module displays the error. */ }

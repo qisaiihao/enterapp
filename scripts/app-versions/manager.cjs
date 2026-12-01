@@ -91,10 +91,9 @@ async function upload(manager, filename) {
     artifact.filename = path.basename(filename);
     const cloudPath = `${packageDirectory}${config.appid}/${artifact.type}/${artifact.version}/${artifact.sha256}${suffix}`;
     assert(/^[A-Za-z0-9_./-]+$/.test(cloudPath), '安装包存储路径无效');
-    await uploadStep('配置云存储写保护', () => ensurePackageProtection(manager));
-    // Another window may have just installed the rule. Keep the publish wait
-    // even if the rule was already visible to the management API.
-    const protectionReadyAt = Date.now() + 185000;
+    const protection = await uploadStep('配置云存储写保护', () => ensurePackageProtection(manager));
+    // Only wait for rule propagation when this upload actually modified the storage rule.
+    const protectionReadyAt = protection?.updated ? Date.now() + 185000 : 0;
     await uploadStep('上传安装包到云存储', () => manager.storage.uploadFile({ localPath: snapshot, cloudPath }));
     const url = `${config.downloadBase.replace(/\/$/, '')}/${cloudPath}`;
     await verifyDownload(url, artifact);

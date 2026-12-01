@@ -27,14 +27,17 @@ async function assertAvailable(db, poemId, ownUserId) {
 }
 
 function isDuplicateKey(error) {
-  const details = [error?.code, error?.errCode, error?.message, error?.errMsg].join(' ');
-  return [error?.code, error?.errCode].some(code => String(code) === '11000') ||
+  if (!error) return false;
+  const codes = [error.code, error.errCode];
+  const details = [...codes, error.message, error.errMsg].join(' ');
+  return codes.some(code => String(code) === '11000') ||
     /E11000|duplicate[_\s]*key/i.test(details);
 }
 
 function isPoemIdIndexConflict(error) {
-  const details = [error?.message, error?.errMsg].join(' ');
-  return isDuplicateKey(error) && (error.keyPattern?.poemId === 1 || details.includes(indexName));
+  if (!isDuplicateKey(error)) return false;
+  const details = [error.message, error.errMsg].join(' ');
+  return (error.keyPattern && error.keyPattern.poemId === 1) || details.includes(indexName);
 }
 
 async function saveWithPoemIdCheck(db, poemId, ownUserId, save) {
@@ -51,7 +54,7 @@ async function saveWithPoemIdCheck(db, poemId, ownUserId, save) {
 }
 
 function poemIdFailure(error) {
-  if (!Object.prototype.hasOwnProperty.call(messages, error?.code)) return null;
+  if (!error || !Object.prototype.hasOwnProperty.call(messages, error.code)) return null;
   return { success: false, code: error.code, message: messages[error.code] };
 }
 

@@ -174,11 +174,21 @@ test('directory protection preserves custom expressions and does not rewrite an 
   assert.equal(allowed({ path: 'locked/a.jpg' }, { uid: 'user' }), false);
   assert.equal(allowed({ path: 'app-updates/future.apk' }, { uid: 'user' }), false);
   const actions = [];
-  await ensurePackageProtection({ commonService: () => ({ async call({ Action }) {
+  const unchanged = await ensurePackageProtection({ commonService: () => ({ async call({ Action }) {
     actions.push(Action);
     return { Rule: JSON.stringify({ read: 'true', write }) };
   } }) });
   assert.deepEqual(actions, ['DescribeStorageSafeRule']);
+  assert.deepEqual(unchanged, { updated: false });
+  let stored = JSON.stringify({ read: 'true', write: base });
+  const updateActions = [];
+  const updated = await ensurePackageProtection({ commonService: () => ({ async call({ Action, Param }) {
+    updateActions.push(Action);
+    if (Action === 'ModifyStorageSafeRule') stored = Param.Rule;
+    return { Rule: stored };
+  } }) });
+  assert.deepEqual(updateActions, ['DescribeStorageSafeRule', 'ModifyStorageSafeRule', 'DescribeStorageSafeRule']);
+  assert.deepEqual(updated, { updated: true });
 });
 test('business upload guards reserve packages but preserve normal image paths', () => {
   for (const name of ['upload', 'uploadAvatar', 'uploadCollagePoetry']) {

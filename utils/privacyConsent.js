@@ -17,7 +17,7 @@ function readNativePrivacyConsent() {
     // #ifdef APP-PLUS
     try {
         if (typeof plus === 'undefined' || !plus) return null;
-        // 普通 Android 包以带版本的本地记录为准。华为包复用 DCloud 原生弹窗的同意结果。
+        // Android 仅在启用了 DCloud 原生模板时读取原生弹窗的同意结果。
         if (plus.os?.name === 'Android' && androidPrivacyPrompt !== 'template') return null;
         const runtime = plus.runtime;
         if (runtime && typeof runtime.isAgreePrivacy === 'function') {

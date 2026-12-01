@@ -905,14 +905,16 @@ async function testPrivacyConsent() {
       assert.equal(consent.hasAcceptedPrivacyConsent(), false);
       continue;
     }
-    assert.equal(toasts.length, 1, '不同意且无法退出时提示');
+    assert.equal(page.privacyConsentDeclined, true, '不同意且无法退出时停留在提示态，不死循环重弹');
     assert.equal(navigations.length, 0);
-    await time.tick(300);
-    assert.equal(page.showPrivacyConsent, true, '提示后重新展示弹窗');
     await time.tick(10000);
+    assert.equal(page.showPrivacyConsent, false, '未主动点击时不自动重弹隐私弹窗');
     assert.equal(navigations.length, 0, '不同意时不进入');
     assert.equal(preloads.count, 0);
     assert.equal(consent.hasAcceptedPrivacyConsent(), false);
+    page.reopenPrivacyConsent();
+    assert.equal(page.showPrivacyConsent, true, '用户点击查看协议后重新展示弹窗');
+    assert.equal(page.privacyConsentDeclined, false);
     page.handlePrivacyConsentAgree();
     network.resolve(); await drain();
     await time.tick(10000);
@@ -973,9 +975,9 @@ async function testPrivacyConsent() {
     plus.runtime.agreed = true;
     assert.equal(consent.hasAcceptedPrivacyConsent(), true, '原生 template 同意后直接放行');
     assert.equal(storage.get(consent.PRIVACY_CONSENT_STORAGE_KEY), consent.PRIVACY_CONSENT_VERSION, '原生同意状态同步到存储');
-    const huawei = splashRuntime(consent, deferred(), [], [], { count: 0 }, plus);
-    huawei.options.onLoad.call(huawei.page);
-    assert.equal(huawei.page.showPrivacyConsent, false, '华为包仅展示原生提示框');
+    const templateBuild = splashRuntime(consent, deferred(), [], [], { count: 0 }, plus);
+    templateBuild.options.onLoad.call(templateBuild.page);
+    assert.equal(templateBuild.page.showPrivacyConsent, false, 'OPPO 和华为渠道包原生同意后直接放行');
 
     const defaultApp = { plus, androidPrivacyPrompt: 'none' };
     const defaultConsent = consentRuntime(new Map(), [], defaultApp);

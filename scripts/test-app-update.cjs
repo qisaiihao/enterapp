@@ -309,6 +309,15 @@ test('download and install errors settle and permit a retry', async () => {
     assert.equal(timers.size, 0);
   }
 });
+test('iOS skips in-app update checks and rejects WGT installs', async () => {
+  const { box, calls } = clientHarness({ platform: 'ios', result: updateResponse({}) });
+  assert.equal((await box.checkAndUpdate()).type, 'skip');
+  assert.equal((await box.checkAndUpdate({ manual: true })).type, 'skip');
+  assert.equal(calls.cloud.length, 0);
+  await assert.rejects(box.downloadAndInstallUpdate(updateResponse({})), /iOS/);
+  assert.equal(calls.downloads, 0);
+  assert.equal(calls.installs, 0);
+});
 test('iOS native update opens store without downloading APK', async () => {
   const { box, calls } = clientHarness({ platform: 'ios' });
   const result = await box.downloadAndInstallUpdate(updateResponse({ type: 'native_app', code: 102, version: '1.8.0' }));

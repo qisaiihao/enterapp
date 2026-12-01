@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:initialLayout="@layout/poem_widget_wide"
-    android:minWidth="250dp"
-    android:minHeight="110dp"
+    android:minWidth="@dimen/poem_widget_min_width"
+    android:minHeight="@dimen/poem_widget_wide_min_height"
     android:targetCellWidth="4"
     android:targetCellHeight="2"
     android:updatePeriodMillis="3600000"

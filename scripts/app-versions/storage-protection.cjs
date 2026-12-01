@@ -33,12 +33,13 @@ async function ensurePackageProtection(manager) {
   const existing = await api.call({ Action: 'DescribeStorageSafeRule', Param: params });
   const rule = JSON.parse(existing.Rule);
   const write = protectedWriteRule(rule.write);
-  if (write === rule.write) return;
+  if (write === rule.write) return { updated: false };
   const dir = path.resolve(__dirname, '../../unpackage/app-update-migration/storage-rules');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, `${Date.now()}-directory.json`), JSON.stringify(existing, null, 2));
   await api.call({ Action: 'ModifyStorageSafeRule', Param: { ...params, AclTag: 'CUSTOM', Rule: JSON.stringify({ ...rule, write }) } });
   const check = JSON.parse((await api.call({ Action: 'DescribeStorageSafeRule', Param: params })).Rule);
   if (check.write !== write || check.read !== rule.read) throw Error('安装包写保护回读失败');
+  return { updated: true };
 }
 module.exports = { ensurePackageProtection, protectedWriteRule, packageDirectory };
