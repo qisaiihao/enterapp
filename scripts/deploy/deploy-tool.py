@@ -13,6 +13,7 @@ from tkinter import filedialog, messagebox, ttk
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 BASE = SCRIPT_DIR.parents[1]
+MANIFEST_CONFIG = BASE / "manifest.json"
 ANDROID_PRIVACY_CONFIG = BASE / "androidPrivacy.json"
 APK_DIR = BASE / "unpackage" / "release" / "apk"
 APK_TARGET = APK_DIR / "app-release.apk"
@@ -20,6 +21,12 @@ APK_SCRIPT = SCRIPT_DIR / "deploy-apk.py"
 IOS_WIDGET_SCRIPT = SCRIPT_DIR / "build-ios-widget.py"
 WEB_SCRIPT = SCRIPT_DIR / "deploy-web.ps1"
 MP_POST_SCRIPT = BASE / "scripts" / "post-build-mp-weixin.js"
+MP_UPLOAD_SCRIPT = SCRIPT_DIR / "upload-mp-weixin.cjs"
+MP_BUILD_CLI_DIR = BASE / "dist" / "build" / "mp-weixin"
+MP_BUILD_HBX_DIR = BASE / "unpackage" / "dist" / "build" / "mp-weixin"
+DEFAULT_MP_UPLOAD_KEY = Path(
+    r"C:\Users\qisaihao\Desktop\enterkeydocs\04_代码开发\密钥\小程序上传的key.key"
+)
 DEFAULT_IOS_CERT_DIR = Path(
     r"C:\Users\qisaihao\Desktop\enterkeydocs\04_代码开发\签名证书\ios_cert"
 )
@@ -51,16 +58,18 @@ class DeployTool:
         self.busy = False
 
         root.title("poementer 部署工具")
-        root.geometry("960x700")
-        root.minsize(780, 560)
+        root.geometry("960x760")
+        root.minsize(780, 620)
 
         self.status = tk.StringVar(value="就绪")
         self.apk_info = tk.StringVar(value="正在扫描 APK...")
+        self.mp_status = tk.StringVar(value="正在检测小程序构建产物...")
         self.android_privacy_mode = tk.StringVar()
         self.ios_widget_status = tk.StringVar(value="正在检测本地 iOS 小组件...")
 
         self._build_ui()
         self.refresh_apk_info()
+        self.refresh_mp_status()
         self.refresh_android_privacy_mode()
         self.refresh_ios_widget_status()
         self.root.after(100, self._poll_queue)
@@ -98,23 +107,43 @@ class DeployTool:
             style="Action.TButton",
             command=self.on_deploy_web,
         )
+
+        self.btn_apk.pack(side="left", padx=(0, 8))
+        self.btn_web.pack(side="left")
+
+        mp_frame = ttk.LabelFrame(main, text="微信小程序（构建与 CI 上传）", padding=6)
+        mp_frame.pack(fill="x", pady=(0, 12))
+        mp_btns = ttk.Frame(mp_frame)
+        mp_btns.pack(fill="x")
+        self.btn_mp_build_upload = ttk.Button(
+            mp_btns,
+            text="构建并上传小程序",
+            command=lambda: self.on_upload_mp(build_first=True),
+        )
+        self.btn_mp_upload = ttk.Button(
+            mp_btns,
+            text="仅上传小程序",
+            command=lambda: self.on_upload_mp(build_first=False),
+        )
         self.btn_mp = ttk.Button(
-            actions,
-            text="构建小程序",
-            style="Action.TButton",
+            mp_btns,
+            text="仅构建小程序",
             command=self.on_build_mp,
         )
         self.btn_mp_post = ttk.Button(
-            actions,
+            mp_btns,
             text="仅小程序后处理",
-            style="Action.TButton",
             command=self.on_mp_post,
         )
-
-        self.btn_apk.pack(side="left", padx=(0, 8))
-        self.btn_web.pack(side="left", padx=(0, 8))
+        self.btn_mp_build_upload.pack(side="left", padx=(0, 8))
+        self.btn_mp_upload.pack(side="left", padx=(0, 8))
         self.btn_mp.pack(side="left", padx=(0, 8))
         self.btn_mp_post.pack(side="left")
+        ttk.Label(
+            mp_frame,
+            textvariable=self.mp_status,
+            foreground="#555555",
+        ).pack(anchor="w", pady=(6, 0))
 
         android_packaging = ttk.LabelFrame(main, text="Android 打包模式", padding=6)
         android_packaging.pack(fill="x", pady=(0, 12))
@@ -193,6 +222,8 @@ class DeployTool:
         self.action_buttons = [
             self.btn_apk,
             self.btn_web,
+            self.btn_mp_build_upload,
+            self.btn_mp_upload,
             self.btn_mp,
             self.btn_mp_post,
             self.btn_privacy_channel,
@@ -229,6 +260,41 @@ class DeployTool:
             self.apk_info.set(text)
         except Exception as exc:
             self.apk_info.set("最新 APK：未找到（%s）" % exc)
+
+    def read_manifest_version(self):
+        try:
+            data = json.loads(MANIFEST_CONFIG.read_text(encoding="utf-8"))
+            ver = str(data.get("versionName") or "").strip()
+            if ver:
+                return ver
+        except (OSError, ValueError, TypeError):
+            pass
+        return "1.0.0"
+
+    def find_mp_builds(self):
+        builds = []
+        for key, label, path in (
+            ("cli", "CLI 构建 (dist/build/mp-weixin)", MP_BUILD_CLI_DIR),
+            ("hbx", "HBuilderX 构建 (unpackage/dist/build/mp-weixin)", MP_BUILD_HBX_DIR),
+        ):
+            app_json = path / "app.json"
+            if app_json.is_file():
+                mtime = app_json.stat().st_mtime
+                builds.append((key, label, path, mtime))
+        builds.sort(key=lambda item: item[3], reverse=True)
+        return builds
+
+    def refresh_mp_status(self):
+        builds = self.find_mp_builds()
+        if builds:
+            _key, _label, path, mtime = builds[0]
+            rel = path.relative_to(BASE).as_posix()
+            mtime_str = time.strftime("%Y-%m-%d %H:%M", time.localtime(mtime))
+            build_text = "最新构建：%s（%s）" % (rel, mtime_str)
+        else:
+            build_text = "最新构建：未找到（请先构建）"
+        key_text = "上传密钥：已就绪" if DEFAULT_MP_UPLOAD_KEY.is_file() else "上传密钥：未找到默认文件"
+        self.mp_status.set("%s  |  %s" % (build_text, key_text))
 
     def refresh_android_privacy_mode(self):
         try:
@@ -378,6 +444,7 @@ class DeployTool:
                 label = item[2] if len(item) > 2 else "任务"
                 self.set_busy(False)
                 self.refresh_apk_info()
+                self.refresh_mp_status()
                 self.refresh_android_privacy_mode()
                 self.refresh_ios_widget_status()
                 if code == 0:
@@ -492,6 +559,184 @@ class DeployTool:
             self.queue.put(("done", code, "小程序后处理"))
 
         self._start_worker("小程序后处理", worker)
+
+    def on_upload_mp(self, build_first=False):
+        if self.busy:
+            return
+        if not MP_UPLOAD_SCRIPT.is_file():
+            messagebox.showerror("错误", "找不到 scripts/deploy/upload-mp-weixin.cjs")
+            return
+
+        builds = self.find_mp_builds()
+        if not build_first and not builds:
+            messagebox.showerror(
+                "错误",
+                "未找到小程序构建产物（dist/build/mp-weixin 或 unpackage/dist/build/mp-weixin）。\n\n请先点击「构建并上传小程序」或「仅构建小程序」。",
+            )
+            return
+
+        dialog = tk.Toplevel(self.root)
+        dialog.title("构建并上传微信小程序" if build_first else "上传微信小程序")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        dialog.resizable(False, False)
+
+        container = ttk.Frame(dialog, padding=14)
+        container.pack(fill="both", expand=True)
+
+        version_var = tk.StringVar(value=self.read_manifest_version())
+        desc_var = tk.StringVar(value="通过部署工具上传")
+        key_var = tk.StringVar(
+            value=str(DEFAULT_MP_UPLOAD_KEY) if DEFAULT_MP_UPLOAD_KEY.is_file() else ""
+        )
+        robot_var = tk.StringVar(value="1")
+        post_process_var = tk.BooleanVar(value=True)
+        default_dir = str(MP_BUILD_CLI_DIR if build_first else builds[0][2])
+        target_dir_var = tk.StringVar(value=default_dir)
+
+        row = 0
+        ttk.Label(container, text="版本号：").grid(row=row, column=0, sticky="w", pady=4)
+        version_entry = ttk.Entry(container, textvariable=version_var, width=50)
+        version_entry.grid(row=row, column=1, columnspan=2, sticky="we", pady=4)
+
+        row += 1
+        ttk.Label(container, text="版本备注：").grid(row=row, column=0, sticky="w", pady=4)
+        desc_entry = ttk.Entry(container, textvariable=desc_var, width=50)
+        desc_entry.grid(row=row, column=1, columnspan=2, sticky="we", pady=4)
+
+        row += 1
+        ttk.Label(container, text="上传密钥：").grid(row=row, column=0, sticky="w", pady=4)
+        ttk.Entry(container, textvariable=key_var, width=42).grid(
+            row=row, column=1, padx=(0, 6), pady=4, sticky="we"
+        )
+
+        def browse_key():
+            initial = (
+                str(DEFAULT_MP_UPLOAD_KEY.parent)
+                if DEFAULT_MP_UPLOAD_KEY.parent.is_dir()
+                else str(BASE)
+            )
+            chosen = filedialog.askopenfilename(
+                parent=dialog,
+                title="选择微信小程序代码上传密钥 (.key)",
+                initialdir=initial,
+                filetypes=[("密钥文件", "*.key"), ("所有文件", "*.*")],
+            )
+            if chosen:
+                key_var.set(chosen)
+
+        ttk.Button(container, text="浏览...", command=browse_key).grid(row=row, column=2, pady=4)
+
+        row += 1
+        ttk.Label(container, text="CI 机器人：").grid(row=row, column=0, sticky="w", pady=4)
+        robot_spin = ttk.Spinbox(
+            container, from_=1, to=30, textvariable=robot_var, width=8
+        )
+        robot_spin.grid(row=row, column=1, sticky="w", pady=4)
+
+        row += 1
+        if build_first:
+            ttk.Label(
+                container,
+                text="将先执行 npm run build:mp-weixin（含后处理与体积检查），再上传 dist/build/mp-weixin。",
+                foreground="#555555",
+            ).grid(row=row, column=0, columnspan=3, sticky="w", pady=(8, 4))
+        else:
+            ttk.Label(container, text="构建目录：").grid(
+                row=row, column=0, sticky="nw", pady=(8, 4)
+            )
+            dir_box = ttk.Frame(container)
+            dir_box.grid(row=row, column=1, columnspan=2, sticky="w", pady=(8, 4))
+            for _key, label, path, mtime in builds:
+                mtime_str = time.strftime("%Y-%m-%d %H:%M", time.localtime(mtime))
+                ttk.Radiobutton(
+                    dir_box,
+                    text="%s  [%s]" % (label, mtime_str),
+                    value=str(path),
+                    variable=target_dir_var,
+                ).pack(anchor="w", pady=2)
+
+            row += 1
+            ttk.Checkbutton(
+                container,
+                text="上传前执行后处理（注入云初始化、同步 tabBar、清理忽略资源）",
+                variable=post_process_var,
+            ).grid(row=row, column=0, columnspan=3, sticky="w", pady=(4, 4))
+
+        row += 1
+        ttk.Label(
+            container,
+            text="上传成功后将直接进入微信公众平台「版本管理 → 开发版本」，无需打开微信开发者工具。",
+            foreground="#666666",
+        ).grid(row=row, column=0, columnspan=3, sticky="w", pady=(6, 12))
+
+        row += 1
+        btn_row = ttk.Frame(container)
+        btn_row.grid(row=row, column=0, columnspan=3, sticky="e")
+
+        def submit():
+            version = version_var.get().strip()
+            desc = desc_var.get().strip()
+            key_path = key_var.get().strip()
+            robot = robot_var.get().strip()
+            target_dir = target_dir_var.get().strip()
+
+            if not version:
+                messagebox.showerror("错误", "请输入版本号。", parent=dialog)
+                return
+            if not key_path or not Path(key_path).is_file():
+                messagebox.showerror("错误", "请选择有效的微信小程序上传密钥 (.key)。", parent=dialog)
+                return
+            if not robot.isdigit() or not (1 <= int(robot) <= 30):
+                messagebox.showerror("错误", "CI 机器人编号需为 1-30 的整数。", parent=dialog)
+                return
+            if not build_first and (not target_dir or not (Path(target_dir) / "app.json").is_file()):
+                messagebox.showerror("错误", "所选构建目录无效（缺少 app.json）。", parent=dialog)
+                return
+
+            run_post = bool(post_process_var.get()) and not build_first
+            dialog.destroy()
+
+            label = "构建并上传微信小程序" if build_first else "上传微信小程序"
+
+            def worker():
+                node = self._which("node.exe")
+                code = 0
+                if build_first:
+                    npm = self._which("npm.cmd")
+                    code = self._exec([npm, "run", "build:mp-weixin"])
+                elif run_post:
+                    code = self._exec([node, MP_POST_SCRIPT])
+
+                if code == 0:
+                    cmd = [
+                        node,
+                        MP_UPLOAD_SCRIPT,
+                        "--project-path",
+                        str(MP_BUILD_CLI_DIR) if build_first else target_dir,
+                        "--key",
+                        key_path,
+                        "--version",
+                        version,
+                        "--robot",
+                        robot,
+                    ]
+                    if desc:
+                        cmd.extend(["--desc", desc])
+                    code = self._exec(cmd)
+                self.queue.put(("done", code, label))
+
+            self._start_worker(label, worker)
+
+        ttk.Button(btn_row, text="取消", command=dialog.destroy).pack(side="right", padx=(8, 0))
+        ttk.Button(
+            btn_row,
+            text="开始构建并上传" if build_first else "开始上传",
+            command=submit,
+        ).pack(side="right")
+
+        desc_entry.focus_set()
+        desc_entry.select_range(0, "end")
 
     def on_switch_android_privacy(self, profile):
         if self.busy:
@@ -714,6 +959,7 @@ def main():
         root.withdraw()
         root.update()
         print("APK_INFO:", app.apk_info.get())
+        print("MP_STATUS:", app.mp_status.get())
         print("IOS_WIDGET_STATUS:", app.ios_widget_status.get())
         print("SELF_TEST_OK")
         root.destroy()

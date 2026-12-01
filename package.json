@@ -102,6 +102,7 @@
 		"@dcloudio/vite-plugin-uni": "3.0.0-alpha-5000120260205002",
 		"@originjs/vite-plugin-commonjs": "^1.0.3",
 		"markdown-it": "^14.1.1",
+		"miniprogram-ci": "^2.1.31",
 		"puppeteer-core": "^24.39.1",
 		"vite": "5.2.8"
 	}

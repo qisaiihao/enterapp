@@ -189,7 +189,7 @@
     },
     "app-harmony" : {
         "distribute" : {
-            "bundleName" : "com.example.poementer",
+            "bundleName" : "com.poementer.hmos",
             "signingConfigs" : {
                 "default" : {
                     "certpath" : "poementer_dev.cer",
@@ -201,10 +201,10 @@
                     "storePassword" : "0000001BA64FBFB2FDFE4FB544146155AAFF44D0C8DA9D75355B8B2E5EB40AE3447BBE1C21474640E8B045"
                 },
                 "release" : {
-                    "certpath" : "poementer_release.cer",
+                    "certpath" : "C:/Users/qisaihao/Desktop/enterkeydocs/04_代码开发/签名证书/鸿蒙发布证书.cer",
                     "keyAlias" : "testalias",
                     "keyPassword" : "0000001BEA7A5CE2364EF36834CC9AF14F523BB4AEEF32965C0F56BC904EB469701AAB88E13A25AFE9AEC8",
-                    "profile" : "poementer_releaseRelease.p7b",
+                    "profile" : "C:/Users/qisaihao/Desktop/enterkeydocs/04_代码开发/签名证书/鸿蒙发布证书Release.p7b",
                     "signAlg" : "SHA256withECDSA",
                     "storeFile" : "poementer_harmony.p12",
                     "storePassword" : "0000001BEC99F795A0783A811060D69A7247FA0E5C54D8DF1AD34643AD900C41362C60245A30730EFB8BCA"
