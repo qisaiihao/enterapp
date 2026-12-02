@@ -1973,20 +1973,19 @@ async function listWeeklyCandidatePosts(data = {}, { submissionsOnly = false } =
       { visibility: 'public' },
       { visibility: 'scheduled', hideAt: { $gt: Date.now() } }
     ] }]
-    if (keyword) {
-      const regexp = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      const match = db.RegExp({ regexp, options: 'i' })
-      where.$or = ['title', 'authorName', 'authorNameSnapshot', 'author', 'content']
-        .map(field => ({ [field]: match }))
-    }
   } else {
     where.isPoem = true
     where.isOriginal = true
-    if (keyword) where.title = db.RegExp({ regexp: keyword, options: 'i' })
     if (data.periodStart && data.periodEnd) {
       const bounds = getWeeklyPeriodBounds(data.periodStart, data.periodEnd)
       if (bounds) where.createTime = _.gte(bounds.start).and(_.lte(bounds.end))
     }
+  }
+  if (keyword) {
+    const regexp = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const match = db.RegExp({ regexp, options: 'i' })
+    where.$or = ['title', 'content', 'authorName', 'authorNameSnapshot', 'author', 'tags', 'seriesBlocks.subtitle']
+      .map(field => ({ [field]: match }))
   }
   try {
     const query = db.collection('posts').where(where)

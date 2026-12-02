@@ -42,7 +42,12 @@ function matches(row, input, vars = {}) {
     if (expected instanceof Date) return +actual === +expected;
     if (!expected || typeof expected !== 'object') return Array.isArray(actual) ? actual.includes(expected) : actual === expected;
     return Object.entries(expected).every(([op,value]) => {
-      if (op === '$regex') return typeof actual === 'string' && new RegExp(value, expected.$options || '').test(actual);
+      if (op === '$regex') {
+        const re = new RegExp(value, expected.$options || '');
+        return Array.isArray(actual)
+          ? actual.some(item => typeof item === 'string' && re.test(item))
+          : typeof actual === 'string' && re.test(actual);
+      }
       if (op === '$options') return true;
       if (op === '$eq') return actual === value;
       if (op === '$ne') return actual !== value;

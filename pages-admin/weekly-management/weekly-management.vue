@@ -89,7 +89,7 @@
             </view>
 
             <view class="poem-search-box">
-              <input v-model="periodKeyword" class="input poem-search-input" placeholder="按标题搜索此时间范围内的全部诗歌" />
+              <input v-model="periodKeyword" class="input poem-search-input" placeholder="搜索此时间范围内的标题、正文、作者或标签" />
               <text v-if="periodKeyword" class="clear-search-btn" @tap="periodKeyword = ''">×</text>
             </view>
 
@@ -101,7 +101,7 @@
               <text class="hint-text">📅 请先设置上方「开始日期」和「结束日期」，系统将自动筛选该周期内的原创诗歌供勾选</text>
             </view>
             <view v-else-if="!periodPosts.length" class="poem-empty-box">
-              <text class="hint-text">{{ periodKeyword.trim() ? '该时间范围内没有匹配标题的原创诗歌' : '该周期内（' + issueForm.periodStart + ' ~ ' + issueForm.periodEnd + '）暂无发布的原创诗歌' }}</text>
+              <text class="hint-text">{{ periodKeyword.trim() ? '该时间范围内没有匹配的原创诗歌' : '该周期内（' + issueForm.periodStart + ' ~ ' + issueForm.periodEnd + '）暂无发布的原创诗歌' }}</text>
             </view>
             <scroll-view v-else class="poem-scroll-list" scroll-y="true">
               <view class="poem-cards-grid">
@@ -969,15 +969,14 @@ export default {
             context: this,
             skip: posts.length,
             limit: 100,
-            // 接口使用正则匹配，转义标题中的符号以执行字面搜索。
-            keyword: keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+            keyword,
             periodStart: start,
             periodEnd: end
           });
           if (requestId !== this.periodRequestId) return;
           const page = Array.isArray(result.posts) ? result.posts : [];
           posts.push(...page);
-          // 默认列表保留 100 首；输入标题后取完所有匹配分页。
+          // 默认列表保留 100 首；输入关键词后取完所有匹配分页。
           hasMore = Boolean(keyword && result.hasMore && page.length);
         }
         this.periodPosts = posts;
