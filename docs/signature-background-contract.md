@@ -5,7 +5,7 @@
 ## 处理入口
 
 - `pages-user/profile-edit/profile-edit.vue` 保留用户确认的原图路径，缓存去底和保留背景两个版本。新选图和切换去底效果先进入候选预览，任务串行访问页面画布，任务编号阻止开关切换、换图和离页后的旧结果写回。
-- `utils/signatureImage.js` 负责图片解码和 PNG 导出。H5 使用 DOM Canvas；微信使用页面 2D Canvas；App 使用 `createCanvasContext`、`canvasGetImageData`、`canvasPutImageData` 和 `canvasToTempFilePath`，等待每一步回调后再继续。
+- `utils/signatureImage.js` 负责图片解码和 PNG 导出。H5 使用 DOM Canvas；微信使用页面 2D Canvas；App 使用 `createCanvasContext`、`canvasGetImageData`、`canvasPutImageData` 和 `canvasToTempFilePath`，等待每一步回调后再继续。去底结果写回 App 画布前先清空原图，确保导出的 PNG 保留背景和笔画边缘的透明度。
 - `utils/signatureMatting.js` 只处理 RGBA 像素，不访问平台或云服务。
 - `utils/shareCanvas.js` 仅转换云文件地址并加载签名，不再次去底。上传预览、帖子显示和分享使用同一图片，关闭去底的选择也会保留。
 - H5 详情页下载诗歌卡片时，浏览器先尝试读取签名。跨域读取失败时，`getPostDetail` 的 `getCardSignature` 操作按帖子可见性校验并返回已保存的签名原图。上线时先更新该云函数，再发布 H5。
@@ -34,7 +34,7 @@
 
 ## 验证
 
-- `npm run test:signature`：透明像素、边缘取样污染、黑/蓝/红色笔画及抗锯齿覆盖率、渐变阴影、暖色纸张、独立点画、App 画布调用顺序、失败回退、任务串行、开关缓存和离页取消、微信分享云地址解析。
+- `npm run test:signature`：透明像素、边缘取样污染、黑/蓝/红色笔画及抗锯齿覆盖率、渐变阴影、暖色纸张、独立点画、App 画布清空顺序与导出透明度、失败回退、任务串行、开关缓存和离页取消、微信分享云地址解析。
 - `node scripts/test-signature-h5.cjs`：真实浏览器 Canvas 解码、JPEG 输入、透明 PNG、无白边合成及 PNG 尺寸/格式验证。
 - `node scripts/test-signature-preview-h5.cjs`：实际页面上的原图/结果预览、确认、取消、返回、失败说明和明暗主题布局，使用本地样例，避免向真实账号上传。
 - 修改分享绘制入口后运行 `npm run check:quality`、`npm run build:app`，跨端改动再运行 `npm run build:mp-weixin`，并运行分享卡片颜色回归测试。

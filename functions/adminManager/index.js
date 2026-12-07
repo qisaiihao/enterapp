@@ -201,8 +201,8 @@ function getBatchReplaceConfig() {
     success: true,
     collections: BATCH_REPLACE_COLLECTIONS,
     tips: [
-      '浠呮敮鎸佸崟瀛楁绮剧‘鍖归厤鏇挎崲',
-      '褰撳墠宸ュ叿鎸夊瓧绗︿覆鍊艰繘琛屾煡鎵句笌鏇挎崲',
+      '仅支持单字段精确匹配替换',
+      '当前工具按字符串值进行查找与替换',
       'preview before executing replacement'
     ]
   }
@@ -611,7 +611,7 @@ async function executeFieldReplace(event) {
       matchedCount,
       updatedCount: (updateRes && updateRes.stats && updateRes.stats.updated) || 0,
       sampleDocs: sampleRes.data || [],
-      message: '鎵归噺鏇挎崲瀹屾垚'
+      message: '批量替换完成'
     }
   } catch (error) {
     console.error('[adminManager] executeFieldReplace failed:', error)
@@ -631,14 +631,14 @@ function normalizeBatchReplaceParams(event = {}) {
   if (!collectionName) {
     return {
       success: false,
-      error: '璇烽€夋嫨闆嗗悎鍚嶇О'
+      error: '请选择集合名称'
     }
   }
 
   if (!fieldName) {
     return {
       success: false,
-      error: '璇烽€夋嫨瀛楁鍚嶇О'
+      error: '请选择字段名称'
     }
   }
 
@@ -749,18 +749,18 @@ async function getAllPosts(data) {
   }
 }
 
-// 鏇存柊甯栧瓙绫诲瀷
+// 更新帖子类型
 async function updatePostType(data) {
   const { postId, postType } = data
   
   if (!postId || !postType) {
     return {
       success: false,
-      error: '缂哄皯蹇呰鍙傛暟'
+      error: '缺少必要参数'
     }
   }
   
-  // 楠岃瘉甯栧瓙绫诲瀷
+  // 验证帖子类型
   const validTypes = ['normal', 'original', 'non-original', 'discussion']
   if (!validTypes.includes(postType)) {
     return {
@@ -799,7 +799,7 @@ async function updatePostType(data) {
     
     return {
       success: true,
-      message: '甯栧瓙绫诲瀷鏇存柊鎴愬姛'
+      message: '帖子类型更新成功'
     }
   } catch (error) {
     console.error('更新帖子类型失败:', error)
@@ -810,34 +810,34 @@ async function updatePostType(data) {
   }
 }
 
-// 鍒犻櫎甯栧瓙
+// 删除帖子
 async function deletePost(data) {
   const { postId } = data
   
   if (!postId) {
     return {
       success: false,
-      error: '缂哄皯甯栧瓙ID'
+      error: '缺少帖子ID'
     }
   }
   
   try {
-    // 鍒犻櫎甯栧瓙
+    // 删除帖子
     await db.collection('posts').doc(postId).remove()
     
-    // 鍒犻櫎鐩稿叧璇勮
+    // 删除相关评论
     await db.collection('comments').where({
       postId: postId
     }).remove()
     
-    // 鍒犻櫎鐩稿叧鏀惰棌
+    // 删除相关收藏
     await db.collection('favorites').where({
       postId: postId
     }).remove()
     
     return {
       success: true,
-      message: '甯栧瓙鍒犻櫎鎴愬姛'
+      message: '帖子删除成功'
     }
   } catch (error) {
     console.error('删除帖子失败:', error)
@@ -848,24 +848,24 @@ async function deletePost(data) {
   }
 }
 
-// 鏌ヨ鐢ㄦ埛瀵嗙爜
+// 查询用户密码
 async function getUserPassword(data) {
   const { query } = data
   
   if (!query) {
     return {
       success: false,
-      error: '璇疯緭鍏ユ樀绉版垨poemid'
+      error: '请输入昵称或poemid'
     }
   }
   
   try {
-    // 鍏堝皾璇曟寜poemId鏌ヨ
+    // 先尝试按poemId查询
     let result = await db.collection('users').where({
       poemId: query
     }).get()
     
-    // 濡傛灉娌℃壘鍒帮紝鍐嶆寜鏄电О鏌ヨ
+    // 如果没找到，再按昵称查询
     if (result.data.length === 0) {
       result = await db.collection('users').where({
         nickName: query
@@ -875,7 +875,7 @@ async function getUserPassword(data) {
     if (result.data.length === 0) {
       return {
         success: false,
-        error: '鏈壘鍒拌鐢ㄦ埛'
+        error: '未找到该用户'
       }
     }
     
@@ -898,7 +898,7 @@ async function getUserPassword(data) {
   }
 }
 
-// 鑾峰彇璇椾汉鍒楄〃
+// 获取诗人列表
 async function getPoetList(data) {
   const { offset = 0, limit = 20 } = data
   
@@ -925,7 +925,7 @@ async function getPoetList(data) {
           postCount: countResult.total || 0
         }
       } catch (err) {
-        console.error('缁熻璇椾汉浣滃搧鏁板け璐?', err)
+        console.error('统计诗人作品数失败:', err)
         return {
           ...poet,
           postCount: 0
@@ -946,24 +946,24 @@ async function getPoetList(data) {
   }
 }
 
-// 鍒犻櫎璇椾汉
+// 删除诗人
 async function deletePoet(data) {
   const { poetId } = data
   
   if (!poetId) {
     return {
       success: false,
-      error: '缂哄皯璇椾汉ID'
+      error: '缺少诗人ID'
     }
   }
   
   try {
-    // 鍒犻櫎璇椾汉璁板綍
+    // 删除诗人记录
     await db.collection('poets').doc(poetId).remove()
     
     return {
       success: true,
-      message: '璇椾汉鍒犻櫎鎴愬姛'
+      message: '诗人删除成功'
     }
   } catch (error) {
     console.error('删除诗人失败:', error)
@@ -1026,7 +1026,7 @@ async function listActivities(data) {
   }
 }
 
-// 鍒涘缓娲诲姩
+// 创建活动
 async function createActivity(data, openid) {
   const {
     title = '',
@@ -1050,8 +1050,8 @@ async function createActivity(data, openid) {
   const safeSortWeight = normalizeSortWeight(sortWeight, 0)
   const safeAllowUserSubmission = normalizeAllowUserSubmission(allowUserSubmission, true)
 
-  if (!safeTitle) return { success: false, error: '娲诲姩鏍囬涓嶈兘涓虹┖' }
-  if (!safeStart || !safeEnd) return { success: false, error: '娲诲姩寮€濮?缁撴潫鏃堕棿鏃犳晥' }
+  if (!safeTitle) return { success: false, error: '活动标题不能为空' }
+  if (!safeStart || !safeEnd) return { success: false, error: '活动开始/结束时间无效' }
   if (safeEnd.getTime() < safeStart.getTime()) {
     return { success: false, error: 'activity end time cannot be earlier than start time' }
   }
@@ -1092,11 +1092,11 @@ async function createActivity(data, openid) {
   }
 }
 
-// 鏇存柊娲诲姩
+// 更新活动
 async function updateActivity(data, openid) {
   const { activityId } = data || {}
   if (!activityId) {
-    return { success: false, error: '缂哄皯娲诲姩ID' }
+    return { success: false, error: '缺少活动ID' }
   }
 
   try {
@@ -1109,7 +1109,7 @@ async function updateActivity(data, openid) {
     const updateData = {}
     if (Object.prototype.hasOwnProperty.call(data, 'title')) {
       const safeTitle = String(data.title || '').trim()
-      if (!safeTitle) return { success: false, error: '娲诲姩鏍囬涓嶈兘涓虹┖' }
+      if (!safeTitle) return { success: false, error: '活动标题不能为空' }
       updateData.title = safeTitle
     }
     if (Object.prototype.hasOwnProperty.call(data, 'summary')) {
@@ -1144,7 +1144,7 @@ async function updateActivity(data, openid) {
       : normalizeDateInput(current.endTime)
 
     if (!nextStart || !nextEnd) {
-      return { success: false, error: '娲诲姩寮€濮?缁撴潫鏃堕棿鏃犳晥' }
+      return { success: false, error: '活动开始/结束时间无效' }
     }
     if (nextEnd.getTime() < nextStart.getTime()) {
       return { success: false, error: 'activity end time cannot be earlier than start time' }
@@ -1154,7 +1154,7 @@ async function updateActivity(data, openid) {
     if (Object.prototype.hasOwnProperty.call(data, 'endTime')) updateData.endTime = nextEnd
 
     if (Object.keys(updateData).length === 0) {
-      return { success: false, error: '娌℃湁鍙洿鏂扮殑瀛楁' }
+      return { success: false, error: '没有可更新的字段' }
     }
 
     updateData.updatedAt = new Date()
@@ -1163,7 +1163,7 @@ async function updateActivity(data, openid) {
     await db.collection('activities').doc(activityId).update({ data: updateData })
     return {
       success: true,
-      message: '娲诲姩鏇存柊鎴愬姛'
+      message: '活动更新成功'
     }
   } catch (error) {
     console.error('更新活动失败:', error)
@@ -1177,7 +1177,7 @@ async function updateActivity(data, openid) {
 // Update activity status.
 async function setActivityStatus(data) {
   const { activityId, status } = data || {}
-  if (!activityId) return { success: false, error: '缂哄皯娲诲姩ID' }
+  if (!activityId) return { success: false, error: '缺少活动ID' }
   const safeStatus = normalizeStatus(status)
   if (!safeStatus) return { success: false, error: 'invalid activity status' }
 
@@ -1193,7 +1193,7 @@ async function setActivityStatus(data) {
       message: 'activity status updated'
     }
   } catch (error) {
-    console.error('鏇存柊娲诲姩鐘舵€佸け璐?', error)
+    console.error('更新活动状态失败:', error)
     return {
       success: false,
       error: 'failed to update activity status'
@@ -1201,10 +1201,10 @@ async function setActivityStatus(data) {
   }
 }
 
-// 鍒犻櫎娲诲姩锛堣蒋鍒狅級
+// 删除活动（软删）
 async function deleteActivity(data) {
   const { activityId } = data || {}
-  if (!activityId) return { success: false, error: '缂哄皯娲诲姩ID' }
+  if (!activityId) return { success: false, error: '缺少活动ID' }
 
   try {
     await db.collection('activities').doc(activityId).update({
@@ -1216,7 +1216,7 @@ async function deleteActivity(data) {
     })
     return {
       success: true,
-      message: '娲诲姩鍒犻櫎鎴愬姛'
+      message: '活动删除成功'
     }
   } catch (error) {
     console.error('删除活动失败:', error)
@@ -1227,10 +1227,10 @@ async function deleteActivity(data) {
   }
 }
 
-// 鑾峰彇娲诲姩璇︽儏
+// 获取活动详情
 async function getActivityDetail(data) {
   const { activityId } = data || {}
-  if (!activityId) return { success: false, error: '缂哄皯娲诲姩ID' }
+  if (!activityId) return { success: false, error: '缺少活动ID' }
 
   try {
     const res = await db.collection('activities').doc(activityId).get()
@@ -1308,7 +1308,7 @@ function buildActivityNoticePayload(data = {}, current = {}) {
   }
   if (Object.prototype.hasOwnProperty.call(data, 'title')) {
     const title = String(data.title || '').trim().slice(0, ACTIVITY_NOTICE_TITLE_MAX_LENGTH)
-    if (!title) return { error: '鍏憡鏍囬涓嶈兘涓虹┖' }
+    if (!title) return { error: '公告标题不能为空' }
     payload.title = title
   }
   if (Object.prototype.hasOwnProperty.call(data, 'summary')) {
@@ -1407,13 +1407,13 @@ async function createActivityNotice(data, openid) {
     status: data && (data.status || 'draft')
   })
   if (error) return { success: false, error }
-  if (!payload.title) return { success: false, error: '鍏憡鏍囬涓嶈兘涓虹┖' }
+  if (!payload.title) return { success: false, error: '公告标题不能为空' }
 
   try {
     await ensureActivityNoticeCollection()
     const now = new Date()
     const doc = {
-      kicker: payload.kicker || '鍏憡',
+      kicker: payload.kicker || '公告',
       title: payload.title,
       summary: payload.summary || '',
       mark: payload.mark || '',
@@ -1444,7 +1444,7 @@ async function createActivityNotice(data, openid) {
 
 async function updateActivityNotice(data, openid) {
   const noticeId = data && data.noticeId
-  if (!noticeId) return { success: false, error: '缂哄皯鍏憡ID' }
+  if (!noticeId) return { success: false, error: '缺少公告ID' }
 
   try {
     await ensureActivityNoticeCollection()
@@ -1456,7 +1456,7 @@ async function updateActivityNotice(data, openid) {
     const { payload, error } = buildActivityNoticePayload(data, docRes.data)
     if (error) return { success: false, error }
     if (Object.keys(payload).length === 0) {
-      return { success: false, error: '娌℃湁鍙洿鏂扮殑瀛楁' }
+      return { success: false, error: '没有可更新的字段' }
     }
 
     payload.updatedAt = new Date()
@@ -1465,7 +1465,7 @@ async function updateActivityNotice(data, openid) {
     await db.collection('activity_notices').doc(noticeId).update({ data: payload })
     return {
       success: true,
-      message: '鍏憡鏇存柊鎴愬姛'
+      message: '公告更新成功'
     }
   } catch (err) {
     console.error('更新活动公告失败:', err)
@@ -1479,7 +1479,7 @@ async function updateActivityNotice(data, openid) {
 async function setActivityNoticeStatus(data) {
   const noticeId = data && data.noticeId
   const safeStatus = normalizeActivityNoticeStatus(data && data.status)
-  if (!noticeId) return { success: false, error: '缂哄皯鍏憡ID' }
+  if (!noticeId) return { success: false, error: '缺少公告ID' }
   if (!safeStatus) return { success: false, error: 'invalid notice status' }
 
   try {
@@ -1495,7 +1495,7 @@ async function setActivityNoticeStatus(data) {
       message: 'notice status updated'
     }
   } catch (err) {
-    console.error('鏇存柊娲诲姩鍏憡鐘舵€佸け璐?', err)
+    console.error('更新活动公告状态失败:', err)
     return {
       success: false,
       error: 'failed to update notice status'
@@ -1505,7 +1505,7 @@ async function setActivityNoticeStatus(data) {
 
 async function deleteActivityNotice(data) {
   const noticeId = data && data.noticeId
-  if (!noticeId) return { success: false, error: '缂哄皯鍏憡ID' }
+  if (!noticeId) return { success: false, error: '缺少公告ID' }
 
   try {
     await ensureActivityNoticeCollection()
@@ -1518,7 +1518,7 @@ async function deleteActivityNotice(data) {
     })
     return {
       success: true,
-      message: '鍏憡鍒犻櫎鎴愬姛'
+      message: '公告删除成功'
     }
   } catch (err) {
     console.error('删除活动公告失败:', err)
@@ -1535,6 +1535,23 @@ function normalizeWeeklyStatus(value) {
 }
 
 function normalizeWeeklyDate(value) {
+  if (!value) return null
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return null
+    const compact = trimmed.match(/^(\d{4})(\d{2})(\d{2})$/)
+    if (compact) {
+      return normalizeDateInput(`${compact[1]}-${compact[2]}-${compact[3]}`)
+    }
+    const ymd = trimmed.match(/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/)
+    if (ymd) {
+      return normalizeDateInput(`${ymd[1]}-${ymd[2].padStart(2, '0')}-${ymd[3].padStart(2, '0')}`)
+    }
+    return normalizeDateInput(trimmed)
+  }
   return normalizeDateInput(value)
 }
 
@@ -1554,7 +1571,7 @@ function normalizeStringArray(value, max = 100) {
   const source = Array.isArray(value)
     ? value
     : String(value || '')
-        .split(/[\n,锛孿s]+/)
+        .split(/[\n,，\s]+/)
         .filter(Boolean)
   return [...new Set(source.map(item => String(item || '').trim()).filter(Boolean))].slice(0, max)
 }
@@ -1613,7 +1630,7 @@ function buildPostSnapshot(post = {}, rank = 0) {
     title: post.title || 'Untitled',
     content: post.content || '',
     copy,
-    authorName: post.authorName || post.authorNameSnapshot || post.author || '鍖垮悕鐢ㄦ埛',
+    authorName: post.authorName || post.authorNameSnapshot || post.author || '匿名用户',
     authorAvatar: post.authorAvatar || post.authorAvatarSnapshot || '',
     authorSignature: post.authorSignature || '',
     backgroundColor: post.backgroundColor || '',
@@ -1639,6 +1656,7 @@ async function fetchPostsByIds(postIds = []) {
       _id: _.in(ids),
       isHidden: _.neq(true)
     })
+    .limit(ids.length)
     .get()
   const byId = new Map((result.data || []).map(post => [post._id, post]))
   return ids.map(id => byId.get(id)).filter(Boolean)
@@ -1777,7 +1795,7 @@ async function createWeeklyIssue(data = {}, openid) {
 
 async function updateWeeklyIssue(data = {}, openid) {
   const issueId = data.issueId || data._id
-  if (!issueId) return { success: false, error: '缂哄皯鍛ㄥ垔ID' }
+  if (!issueId) return { success: false, error: '缺少周刊ID' }
 
   try {
     await ensureWeeklyCollections()
@@ -1801,7 +1819,7 @@ async function updateWeeklyIssue(data = {}, openid) {
 
 async function publishWeeklyIssue(data = {}, openid) {
   const issueId = data.issueId || data._id
-  if (!issueId) return { success: false, error: '缂哄皯鍛ㄥ垔ID' }
+  if (!issueId) return { success: false, error: '缺少周刊ID' }
   try {
     const docRes = await db.collection(WEEKLY_COLLECTION_ISSUES).doc(issueId).get()
     if (!docRes.data || docRes.data.isDeleted === true) return { success: false, error: 'weekly issue not found' }
@@ -1827,7 +1845,7 @@ async function publishWeeklyIssue(data = {}, openid) {
 
 async function setWeeklyIssueStatus(data = {}, openid, status) {
   const issueId = data.issueId || data._id
-  if (!issueId) return { success: false, error: '缂哄皯鍛ㄥ垔ID' }
+  if (!issueId) return { success: false, error: '缺少周刊ID' }
   try {
     await db.collection(WEEKLY_COLLECTION_ISSUES).doc(issueId).update({
       data: {
@@ -1836,7 +1854,7 @@ async function setWeeklyIssueStatus(data = {}, openid, status) {
         updatedBy: openid
       }
     })
-    return { success: true, message: '鐘舵€佸凡鏇存柊' }
+    return { success: true, message: '状态已更新' }
   } catch (error) {
     console.error('[adminManager] setWeeklyIssueStatus failed:', error)
     return { success: false, error: 'failed to update weekly issue status' }
@@ -1884,7 +1902,7 @@ async function setWeeklyFeaturedIssueIds(data = {}) {
 
 async function deleteWeeklyIssue(data = {}, openid) {
   const issueId = data.issueId || data._id
-  if (!issueId) return { success: false, error: '缂哄皯鍛ㄥ垔ID' }
+  if (!issueId) return { success: false, error: '缺少周刊ID' }
   try {
     await db.collection(WEEKLY_COLLECTION_ISSUES).doc(issueId).update({
       data: {
@@ -1905,7 +1923,7 @@ async function buildWeeklyIssuePayload(data = {}, { current = {}, requireTitle =
   const payload = {}
   if (Object.prototype.hasOwnProperty.call(data, 'title') || requireTitle) {
     const title = String(data.title || '').trim().slice(0, WEEKLY_TITLE_MAX_LENGTH)
-    if (!title) return { error: '鍛ㄥ垔鏍囬涓嶈兘涓虹┖' }
+    if (!title) return { error: '周刊标题不能为空' }
     payload.title = title
   }
   if (Object.prototype.hasOwnProperty.call(data, 'shelfTitle')) {
@@ -1922,13 +1940,13 @@ async function buildWeeklyIssuePayload(data = {}, { current = {}, requireTitle =
   }
   if (Object.prototype.hasOwnProperty.call(data, 'periodEnd')) {
     const periodEnd = normalizeWeeklyDate(data.periodEnd)
-    if (!periodEnd) return { error: '缁撴潫鏃ユ湡鏃犳晥' }
+    if (!periodEnd) return { error: '结束日期无效' }
     payload.periodEnd = periodEnd
   }
   const nextStart = payload.periodStart || normalizeWeeklyDate(current.periodStart)
   const nextEnd = payload.periodEnd || normalizeWeeklyDate(current.periodEnd)
   if ((payload.periodStart || payload.periodEnd || requireTitle) && (!nextStart || !nextEnd)) {
-    return { error: '缁熻鍛ㄦ湡涓嶈兘涓虹┖' }
+    return { error: '统计周期不能为空' }
   }
   if (nextStart && nextEnd && nextEnd.getTime() < nextStart.getTime()) {
     return { error: 'end date cannot be earlier than start date' }
@@ -2187,9 +2205,11 @@ async function createWeeklyTopic(data = {}, openid) {
   try {
     await ensureWeeklyCollections()
     const now = new Date()
+    const status = payload.data.status || 'draft'
     const doc = {
       ...payload.data,
-      status: payload.data.status || 'draft',
+      status,
+      ...(status === 'published' ? { publishedAt: now } : {}),
       createdBy: openid,
       createdAt: now,
       updatedAt: now,
@@ -2209,17 +2229,21 @@ async function createWeeklyTopic(data = {}, openid) {
 
 async function updateWeeklyTopic(data = {}, openid) {
   const topicId = data.topicId || data._id
-  if (!topicId) return { success: false, error: '缂哄皯涓婚ID' }
+  if (!topicId) return { success: false, error: '缺少主题ID' }
   try {
     const currentRes = await db.collection(WEEKLY_COLLECTION_TOPICS).doc(topicId).get()
-    if (!currentRes.data || currentRes.data.isDeleted === true) return { success: false, error: 'topic not found' }
+    if (!currentRes.data || currentRes.data.isDeleted === true) return { success: false, error: '主题不存在' }
     const payload = await buildWeeklyTopicPayload(data, { current: currentRes.data })
     if (payload.error) return { success: false, error: payload.error }
-    if (!Object.keys(payload.data).length) return { success: false, error: 'no updatable fields' }
-    payload.data.updatedAt = new Date()
+    if (!Object.keys(payload.data).length) return { success: false, error: '没有可更新的字段' }
+    const now = new Date()
+    if (payload.data.status === 'published' && !currentRes.data.publishedAt) {
+      payload.data.publishedAt = now
+    }
+    payload.data.updatedAt = now
     payload.data.updatedBy = openid
     await db.collection(WEEKLY_COLLECTION_TOPICS).doc(topicId).update({ data: payload.data })
-    return { success: true, message: 'topic updated' }
+    return { success: true, message: '主题已更新' }
   } catch (error) {
     console.error('[adminManager] updateWeeklyTopic failed:', error)
     return { success: false, error: '更新主题失败' }
@@ -2228,10 +2252,10 @@ async function updateWeeklyTopic(data = {}, openid) {
 
 async function publishWeeklyTopic(data = {}, openid) {
   const topicId = data.topicId || data._id
-  if (!topicId) return { success: false, error: '缂哄皯涓婚ID' }
+  if (!topicId) return { success: false, error: '缺少主题ID' }
   try {
     const docRes = await db.collection(WEEKLY_COLLECTION_TOPICS).doc(topicId).get()
-    if (!docRes.data || docRes.data.isDeleted === true) return { success: false, error: 'topic not found' }
+    if (!docRes.data || docRes.data.isDeleted === true) return { success: false, error: '主题不存在' }
     const selectedSnapshots = await buildSelectedPostSnapshots(docRes.data.selectedPostIds || [])
     await db.collection(WEEKLY_COLLECTION_TOPICS).doc(topicId).update({
       data: {
@@ -2242,7 +2266,7 @@ async function publishWeeklyTopic(data = {}, openid) {
         updatedBy: openid
       }
     })
-    return { success: true, message: 'topic published', selectedSnapshots }
+    return { success: true, message: '主题已发布', selectedSnapshots }
   } catch (error) {
     console.error('[adminManager] publishWeeklyTopic failed:', error)
     return { success: false, error: '发布主题失败' }
@@ -2251,7 +2275,7 @@ async function publishWeeklyTopic(data = {}, openid) {
 
 async function setWeeklyTopicStatus(data = {}, openid, status) {
   const topicId = data.topicId || data._id
-  if (!topicId) return { success: false, error: '缂哄皯涓婚ID' }
+  if (!topicId) return { success: false, error: '缺少主题ID' }
   try {
     await db.collection(WEEKLY_COLLECTION_TOPICS).doc(topicId).update({
       data: {
@@ -2260,10 +2284,10 @@ async function setWeeklyTopicStatus(data = {}, openid, status) {
         updatedBy: openid
       }
     })
-    return { success: true, message: '涓婚鐘舵€佸凡鏇存柊' }
+    return { success: true, message: '主题状态已更新' }
   } catch (error) {
     console.error('[adminManager] setWeeklyTopicStatus failed:', error)
-    return { success: false, error: 'failed to update topic status' }
+    return { success: false, error: '更新主题状态失败' }
   }
 }
 
@@ -2275,7 +2299,7 @@ async function buildWeeklyTopicPayload(data = {}, { current = {}, requireTitle =
   }
   if (Object.prototype.hasOwnProperty.call(data, 'title') || requireTitle) {
     const title = String(data.title || '').trim().slice(0, WEEKLY_TITLE_MAX_LENGTH)
-    if (!title) return { error: '涓婚鏍囬涓嶈兘涓虹┖' }
+    if (!title) return { error: '主题标题不能为空' }
     payload.title = title
   }
   if (Object.prototype.hasOwnProperty.call(data, 'summary')) {
@@ -2283,25 +2307,25 @@ async function buildWeeklyTopicPayload(data = {}, { current = {}, requireTitle =
   }
   if (Object.prototype.hasOwnProperty.call(data, 'periodStart')) {
     const periodStart = normalizeWeeklyDate(data.periodStart)
-    if (!periodStart) return { error: 'invalid start date' }
+    if (!periodStart) return { error: '开始日期无效' }
     payload.periodStart = periodStart
   }
   if (Object.prototype.hasOwnProperty.call(data, 'periodEnd')) {
     const periodEnd = normalizeWeeklyDate(data.periodEnd)
-    if (!periodEnd) return { error: '缁撴潫鏃ユ湡鏃犳晥' }
+    if (!periodEnd) return { error: '结束日期无效' }
     payload.periodEnd = periodEnd
   }
   const nextStart = payload.periodStart || normalizeWeeklyDate(current.periodStart)
   const nextEnd = payload.periodEnd || normalizeWeeklyDate(current.periodEnd)
   if ((payload.periodStart || payload.periodEnd || requireTitle) && (!nextStart || !nextEnd)) {
-    return { error: '涓婚鍛ㄦ湡涓嶈兘涓虹┖' }
+    return { error: '主题周期不能为空' }
   }
   if (nextStart && nextEnd && nextEnd.getTime() < nextStart.getTime()) {
-    return { error: 'end date cannot be earlier than start date' }
+    return { error: '结束日期不能早于开始日期' }
   }
   if (Object.prototype.hasOwnProperty.call(data, 'status')) {
     const status = normalizeWeeklyStatus(data.status)
-    if (!status) return { error: 'invalid topic status' }
+    if (!status) return { error: '主题状态无效' }
     payload.status = status
   }
   if (Object.prototype.hasOwnProperty.call(data, 'selectedPostIds')) {

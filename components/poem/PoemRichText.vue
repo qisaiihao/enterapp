@@ -2,13 +2,13 @@
     <view class="poem-rich-text" :class="{ 'poem-rich-text--vertical': vertical }">
         <template v-if="vertical">
             <view v-for="(column, index) in verticalColumns" :key="index" class="poem-rich-column" :style="columnStyle(column)">
-                <text v-for="(run, runIndex) in column.runs" :key="runIndex" :selectable="selectable" :user-select="selectable" :style="runStyle(run)">{{ run.text }}</text>
+                <text v-for="(run, runIndex) in column.runs" :key="runIndex" class="poem-rich-run" :space="textSpace" :selectable="selectable" :user-select="selectable" :style="runStyle(run)">{{ run.text }}</text>
             </view>
         </template>
         <template v-else>
             <view v-for="(paragraph, index) in paragraphs" :key="index" class="poem-rich-paragraph" :style="paragraphStyle(paragraph.format)">
                 <text v-if="!paragraph.runs.length">{{ '\u00a0' }}</text>
-                <text v-for="(run, runIndex) in paragraph.runs" :key="runIndex" :selectable="selectable" :user-select="selectable" :style="runStyle(run)">{{ run.text }}</text>
+                <text v-for="(run, runIndex) in paragraph.runs" :key="runIndex" class="poem-rich-run" :space="textSpace" :selectable="selectable" :user-select="selectable" :style="runStyle(run)">{{ run.text }}</text>
             </view>
         </template>
     </view>
@@ -29,6 +29,14 @@ export default {
     },
     computed: {
         baseSize() { return normalizePoemFontSize(this.baseFontSize); },
+        textSpace() {
+            // #ifdef MP-WEIXIN
+            return 'nbsp';
+            // #endif
+            // #ifndef MP-WEIXIN
+            return '';
+            // #endif
+        },
         paragraphs() { return getPoemParagraphs(this.text, this.styles, this.sourceText || this.text); },
         verticalColumns() {
             return layoutVerticalPoem(this.text, this.styles, this.baseSize, this.baseSize, this.sourceText || this.text, this.maxVerticalColumns);
@@ -74,6 +82,7 @@ export default {
 <style scoped>
 .poem-rich-text { display: block; width: 100%; white-space: pre-wrap; overflow-wrap: break-word; }
 .poem-rich-paragraph { min-width: 0; box-sizing: border-box; }
+.poem-rich-run { white-space: inherit; }
 .poem-rich-text--vertical { display: flex; flex-flow: row-reverse wrap; row-gap: 1em; }
 .poem-rich-column {
     flex: 0 0 auto;

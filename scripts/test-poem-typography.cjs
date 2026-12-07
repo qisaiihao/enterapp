@@ -304,6 +304,12 @@ async function main() {
     assert.equal(merged[1].start, content.length + 2);
     const seriesFields = typography.getPoemTypographyFields({ isSeries: true, seriesBlocks: rawBlocks });
     assert.deepEqual(plain(seriesFields.poemTextStyles), plain(merged));
+    const richTextSource = fs.readFileSync(path.join(root, 'components/poem/PoemRichText.vue'), 'utf8');
+    assert.match(richTextSource, /\.poem-rich-run\s*\{[^}]*white-space:\s*inherit/, 'PoemRichText runs must override uni-text default white-space: pre-line');
+    assert.equal((richTextSource.match(/class="poem-rich-run"\s+:space="textSpace"/g) || []).length, 2, 'Both horizontal and vertical runs apply poem-rich-run and space binding');
+    const concretePoem = '    绛        石\n    珠        头\n  还 满纸荒唐 言';
+    const concreteParagraphs = typography.getPoemParagraphs(concretePoem, []);
+    assert.deepEqual(plain(concreteParagraphs.map(p => p.runs.map(r => r.text).join(''))), concretePoem.split('\n'), 'Concrete poem leading and interior spaces are preserved');
     console.log('Poem typography: selection formatting, Delta round trip, drafts, publishing, V1/V2 editing, preview without controls, reading scale and mixed-size canvas layout passed.');
 }
 

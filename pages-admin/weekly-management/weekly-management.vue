@@ -217,7 +217,7 @@
 
     <view v-else class="panel">
       <view class="panel-actions">
-        <button class="primary-btn" @tap="openTopicForm">新建主题</button>
+        <button class="primary-btn" @tap="openTopicForm()">新建主题</button>
       </view>
 
       <view v-if="topicFormVisible" class="form-card">
@@ -490,6 +490,7 @@ export default {
       topicCoverPreview: '',
       topicCoverPendingPath: '',
       topicSaving: false,
+      topicPublishing: false,
       statusOptions: [
         { value: 'draft', label: '草稿' },
         { value: 'published', label: '已发布' },
@@ -635,7 +636,8 @@ export default {
       this.topicSubmissionActivityId = '';
       this.topicSubmissionKeyword = '';
       this.showTopicSelectedDrawer = true;
-      if (!item) {
+      const isTopicItem = item && typeof item === 'object' && !item.type && !item.target;
+      if (!isTopicItem) {
         this.topicForm = createTopicForm();
       } else {
         this.topicForm = {
@@ -1105,8 +1107,9 @@ export default {
       } catch (_) {}
     },
 
-    async saveTopic() {
-      if (this.topicSaving) return;
+    async saveTopic(options = {}) {
+      const silent = Boolean(options && options.silent);
+      if (this.topicSaving) return false;
       this.topicSaving = true;
       try {
         if (this.topicCoverPendingPath) {
@@ -1131,9 +1134,13 @@ export default {
         }
         invalidateWeeklyContent();
         await this.loadTopics();
-        uni.showToast({ title: '已保存', icon: 'success' });
+        if (!silent) {
+          uni.showToast({ title: '已保存', icon: 'success' });
+        }
+        return true;
       } catch (error) {
         uni.showToast({ title: error.message || '保存失败', icon: 'none' });
+        return false;
       } finally {
         this.topicSaving = false;
       }
@@ -1182,17 +1189,20 @@ export default {
     },
 
     async publishTopic() {
-      if (!this.topicForm.topicId) {
-        uni.showToast({ title: '请先保存主题', icon: 'none' });
-        return;
-      }
+      if (this.topicPublishing || this.topicSaving) return;
+      this.topicPublishing = true;
       try {
+        const saved = await this.saveTopic({ silent: true });
+        if (!saved || !this.topicForm.topicId) return;
         await publishAdminWeeklyTopic({ topicId: this.topicForm.topicId, context: this });
+        this.topicForm.status = 'published';
         invalidateWeeklyContent();
         await this.loadTopics();
         uni.showToast({ title: '已发布', icon: 'success' });
       } catch (error) {
         uni.showToast({ title: error.message || '发布失败', icon: 'none' });
+      } finally {
+        this.topicPublishing = false;
       }
     },
 

@@ -78,8 +78,15 @@ async function processSignatureFile(filePath, { context, removeBackground = true
     const result = removeBackground ? removeSignatureBackground(imageData) : { changed: false, reason: 'disabled' };
     if (result.reason === 'empty') throw new Error('未识别到签名笔画');
     if (result.changed) {
-        if (canvas) ctx.putImageData(imageData, 0, 0);
-        else await callCanvasApi('canvasPutImageData', { canvasId: 'signatureCanvas', x: 0, y: 0, ...work, data: imageData.data }, context);
+        if (canvas) {
+            ctx.putImageData(imageData, 0, 0);
+        } else {
+            // App 会把新像素叠到现有画布上。先清空原图，避免白纸透过透明像素。
+            ctx.clearRect(0, 0, work.width, work.height);
+            await new Promise(resolve => ctx.draw(false, resolve));
+            checkCurrent(isCurrent);
+            await callCanvasApi('canvasPutImageData', { canvasId: 'signatureCanvas', x: 0, y: 0, ...work, data: imageData.data }, context);
+        }
     }
     checkCurrent(isCurrent);
     if (browser) {

@@ -92,23 +92,49 @@ function pixelTests() {
 
 async function adapterTests() {
     const events = [];
+    let canvasPixels;
     const context = { setData(values) { Object.assign(this, values); }, async $nextTick() { events.push('resize'); } };
     const uni = {
         getImageInfo({ success }) { success({ width: 800, height: 200, path: 'native-original.png' }); },
         createCanvasContext(id, owner) {
             assert.equal(id, 'signatureCanvas');
             assert.equal(owner, context);
-            return { clearRect() {}, drawImage(src) { assert.equal(src, 'native-original.png'); }, draw(reserve, callback) { setImmediate(() => { events.push('draw'); callback(); }); } };
+            let drawSource = false;
+            return {
+                clearRect() {},
+                drawImage(src) {
+                    assert.equal(src, 'native-original.png');
+                    drawSource = true;
+                },
+                draw(reserve, callback) {
+                    assert.equal(reserve, false);
+                    const withSource = drawSource;
+                    drawSource = false;
+                    setImmediate(() => {
+                        const background = withSource ? [255, 255, 255, 255] : [0, 0, 0, 0];
+                        canvasPixels = fixture(owner.signatureCanvasWidth, owner.signatureCanvasHeight, background);
+                        if (withSource) {
+                            put(canvasPixels, 20, 20, [0, 64, 128, 255]);
+                            put(canvasPixels, 21, 20, [127, 159, 191, 255]);
+                        }
+                        events.push(withSource ? 'draw' : 'clear');
+                        callback();
+                    });
+                }
+            };
         },
         canvasGetImageData(options) {
             assert.equal(events.at(-1), 'draw');
             events.push('read');
-            const img = fixture(options.width, options.height);
-            put(img, 20, 20, [0, 0, 0, 255]);
-            options.success(img);
+            options.success({ ...canvasPixels, data: canvasPixels.data.slice() });
         },
         canvasPutImageData(options) {
             assert.equal(options.data[3], 0);
+            // App 的画布把新像素叠到现有画布上，透明像素不会覆盖旧纸底。
+            for (let i = 3; i < options.data.length; i += 4) {
+                const alpha = options.data[i];
+                canvasPixels.data[i] = alpha + canvasPixels.data[i] * (255 - alpha) / 255;
+            }
             setImmediate(() => { events.push('write'); options.success({}); });
         },
         canvasToTempFilePath(options) {
@@ -117,13 +143,16 @@ async function adapterTests() {
             assert.equal(options.destWidth, 600);
             assert.equal(options.destHeight, 150);
             assert.equal(options.fileType, 'png');
+            assert.equal(pixel(canvasPixels, 0, 0)[3], 0, 'App export must not retain opaque white paper');
+            assert.equal(pixel(canvasPixels, 20, 20)[3], 255, 'App export must keep the ink');
+            assert.equal(pixel(canvasPixels, 21, 20)[3], 128, 'App export must retain semi-transparent stroke edges');
             events.push('export');
             options.success({ tempFilePath: 'native-result.png' });
         }
     };
     const { processSignatureFile, signatureSize } = loadModule('utils/signatureImage.js', { removeSignatureBackground, uni });
     assert.equal((await processSignatureFile('original.png', { context })).filePath, 'native-result.png');
-    assert.deepEqual(events, ['resize', 'draw', 'read', 'write', 'export']);
+    assert.deepEqual(events, ['resize', 'draw', 'read', 'clear', 'write', 'export']);
     assert.equal(signatureSize(1, 99999, 600).width, 1);
     await assert.rejects(processSignatureFile('original.png', { context, isCurrent: () => false }), /取消/);
     uni.canvasGetImageData = ({ fail }) => fail(new Error('read failed'));
@@ -131,6 +160,7 @@ async function adapterTests() {
     uni.canvasToTempFilePath = options => {
         assert.equal(events.at(-1), 'draw', 'background-off path should not read/write pixels');
         assert.equal(options.destWidth, 600);
+        assert.deepEqual(pixel(canvasPixels, 0, 0), [255, 255, 255, 255]);
         options.success({ tempFilePath: 'plain.png' });
     };
     assert.equal((await processSignatureFile('original.png', { context, removeBackground: false })).filePath, 'plain.png');
