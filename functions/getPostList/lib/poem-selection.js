@@ -23,35 +23,12 @@ async function randomPoems(db, baseFilter, options) {
   return (await query().sample({ size }).end()).list || [];
 }
 
-// Continue through unseen poems so recommendations do not skip newer poems.
 async function originalPoems(db, baseFilter, options) {
   const { query, size, used } = unseenPoemQuery(db, baseFilter, options);
-  const collect = rows => rows.filter(row => {
-    if (!row || !row._id || used.has(row._id)) return false;
-    used.add(row._id);
-    return true;
-  });
-  const randomSize = Math.floor(size / 5) * 2;
-  const latest = collect((await query().sort({ createTime: -1, _id: -1 }).limit(size - randomSize).end()).list || []);
-  let random = [];
-  if (randomSize) {
-    try {
-      random = collect((await query().sample({ size: randomSize }).end()).list || []);
-    } catch (_) {
-      console.warn('[original-poems] random query unavailable; filling with recent poems');
-    }
-  }
-  const missing = size - latest.length - random.length;
-  if (missing > 0) latest.push(...collect((await query().sort({ createTime: -1, _id: -1 }).limit(missing).end()).list || []));
-
-  const posts = [];
-  let latestIndex = 0, randomIndex = 0;
-  while (latestIndex < latest.length || randomIndex < random.length) {
-    posts.push(...latest.slice(latestIndex, latestIndex + 3), ...random.slice(randomIndex, randomIndex + 2));
-    latestIndex += 3;
-    randomIndex += 2;
-  }
-  return posts;
+  const skip = used.size ? 0 : Math.max(0, Math.floor(Number(options.skip) || 0));
+  let pipeline = query().sort({ createTime: -1, _id: -1 });
+  if (skip > 0) pipeline = pipeline.skip(skip);
+  return (await pipeline.limit(size).end()).list || [];
 }
 
 module.exports = { originalPoems, randomPoems };

@@ -11,12 +11,12 @@ export const ORIGINAL_POEMS_PAGE_SIZE = 10;
 
 // 开屏和广场使用完全相同的分页参数与缓存键。
 export function peekOriginalPoems() {
-  const key = buildCacheKey({ page: 0, pageSize: ORIGINAL_POEMS_PAGE_SIZE, isPoem: true, isOriginal: true, originalMix: true });
+  const key = buildCacheKey({ page: 0, pageSize: ORIGINAL_POEMS_PAGE_SIZE, isPoem: true, isOriginal: true });
   return filterExpiredPublicPosts(cacheManager.namespace('posts:list', { persistent: true, maxItems: 256 }).get(key));
 }
 
 export function getOriginalPoemsVersion() {
-  const key = buildCacheKey({ page: 0, pageSize: ORIGINAL_POEMS_PAGE_SIZE, isPoem: true, isOriginal: true, originalMix: true });
+  const key = buildCacheKey({ page: 0, pageSize: ORIGINAL_POEMS_PAGE_SIZE, isPoem: true, isOriginal: true });
   return cacheManager.namespace('posts:list', { persistent: true, maxItems: 256 }).getVersion(key);
 }
 
@@ -138,7 +138,7 @@ function invalidateFollowingPoems({ page, pageSize = 10 } = {}) {
 }
 
 /**
- * 获取原创诗歌（默认混排，或全随机抽取）
+ * 获取原创诗歌（默认按时间倒序，或全随机抽取）
  * 使用通用的 post-list 缓存，但提供更语义化的接口
  * @param {Object} options
  * @param {number} options.page - 页码，从0开始
@@ -164,9 +164,8 @@ async function getOriginalPoems({
     pageSize,
     isPoem: true,
     isOriginal: true,
-    originalMix: !randomPoems,
     randomPoems,
-    excludePostIds,
+    ...(randomPoems ? { excludePostIds } : {}),
     context,
     forceRefresh,
     onBackgroundUpdate,

@@ -21,7 +21,7 @@ function service(posts, random = () => 0.37, options = {}) {
   } };
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), scope, { filename });
   return { ...mem, async run(options = {}) {
-    const result = await scope.exports.main({ isPoem: true, isOriginal: true, originalMix: true, limit: 10, rawImages: true, ...options });
+    const result = await scope.exports.main({ isPoem: true, isOriginal: true, limit: 10, rawImages: true, ...options });
     assert.equal(result.success, true, JSON.stringify(result));
     return Array.from(result.posts);
   } };
@@ -45,45 +45,56 @@ async function testServer() {
     post('blocked', -1, { _openid: 'blocked', votes: 999 }),
     post('blocked-anonymous', -1, { _openid: '123456', isAnonymous: true, realAuthorOpenid: 'blocked', votes: 999 })
   ];
+  const expectedIds = eligible.map(row => row._id);
+
+  // Default chronological original feed: no random sampling or interleaved cards.
   const app = service([...eligible, ...excluded]);
   const first = await app.run();
-  const insertedSlots = [3, 4, 8, 9];
-  assert.deepEqual([0, 1, 2, 5, 6, 7].map(i => first[i]._id), ['new-0', 'new-1', 'new-2', 'new-3', 'new-4', 'new-5'], 'six newest poems retain their order around insertions');
+  assert.deepEqual(first.map(row => row._id), expectedIds.slice(0, 10), 'default original poems are strictly chronological');
   const sampleQueries = app.calls.filter(call => call.stages?.some(([op]) => op === 'sample'));
-  assert.equal(sampleQueries.length, 1, 'the database samples all insertions together');
-  assert.equal(sampleQueries[0].stages.find(([op]) => op === 'sample')[1].size, 4);
-  assert.ok(insertedSlots.every(i => first[i].votes === 0), 'zero-vote poems can fill all four insertion slots');
-  const changedVotes = eligible.map((row, index) => ({ ...row, votes: 1000 - index }));
-  const sameSample = await service([...changedVotes, ...excluded]).run();
-  assert.deepEqual(sameSample.map(row => row._id), first.map(row => row._id), 'vote counts do not affect which poems are inserted or their order');
-  assert.equal(new Set(first.map(row => row._id)).size, 10);
+  assert.equal(sampleQueries.length, 0, 'default original poems never sample random cards');
   assert.ok(first.every(row => row.isPoem && row.isOriginal));
-  const seen = first.map(row => row._id);
-  for (let page = 1; page < 10; page++) {
-    const rows = await app.run({ skip: page * 10, excludePostIds: seen });
-    assert.ok(rows.every(row => !seen.includes(row._id)), 'later pages exclude every previously displayed poem');
-    seen.push(...rows.map(row => row._id));
+
+  const changedVotes = eligible.map((row, index) => ({ ...row, votes: 1000 - index }));
+  assert.deepEqual((await service([...changedVotes, ...excluded]).run()).map(row => row._id), expectedIds.slice(0, 10), 'vote counts do not alter chronological order');
+  assert.deepEqual((await service([...eligible, ...excluded], () => 0.91).run()).map(row => row._id), expectedIds.slice(0, 10), 'different RNG seeds keep identical chronological order');
+
+  // Complete skip-based chronological pagination.
+  const paged = [];
+  for (let page = 0; page < 10; page++) {
+    const rows = await app.run({ skip: page * 10 });
+    paged.push(...rows.map(row => row._id));
     if (rows.length < 10) break;
   }
-  assert.deepEqual([...seen].sort(), eligible.map(row => row._id).sort(), 'pagination reaches every eligible poem without skipping or repeating');
-  assert.equal((await app.run({ excludePostIds: seen })).length, 0);
-  assert.equal((await service(eligible).run({ originalMix: false }))[3]._id, 'new-3', 'ordinary chronological queries keep their existing ordering');
+  assert.deepEqual(paged, expectedIds, 'skip pagination reaches every eligible poem in chronological order');
+  assert.equal((await app.run({ skip: eligible.length })).length, 0);
+
+  // Backward compatibility: legacy clients still sending originalMix: true + excludePostIds also receive pure chronological order.
+  const legacyApp = service([...eligible, ...excluded]);
+  const legacySeen = [];
+  for (let page = 0; page < 10; page++) {
+    const rows = await legacyApp.run({ originalMix: true, skip: page * 10, excludePostIds: legacySeen });
+    assert.ok(rows.every(row => !legacySeen.includes(row._id)), 'legacy excludePostIds pagination never repeats poems');
+    legacySeen.push(...rows.map(row => row._id));
+    if (rows.length < 10) break;
+  }
+  assert.deepEqual(legacySeen, expectedIds, 'legacy originalMix callers paginate chronologically without random insertions');
+  assert.equal(legacyApp.calls.filter(call => call.stages?.some(([op]) => op === 'sample')).length, 0, 'legacy originalMix never samples random cards');
 
   const few = service(Array.from({ length: 7 }, (_, i) => post(`few-${i}`, i)));
   const short = await few.run();
   assert.equal(short.length, 7, 'a short library returns its actual size');
-  assert.equal(new Set(short.map(row => row._id)).size, 7);
+  assert.deepEqual(short.map(row => row._id), Array.from({ length: 7 }, (_, i) => `few-${i}`));
   assert.equal((await service([]).run()).length, 0);
   assert.equal((await service(eligible).run({ limit: 5 })).length, 5, 'custom page sizes are respected');
-  const alternate = await service(eligible, () => 0.91).run();
-  assert.notDeepEqual(insertedSlots.map(i => first[i]._id), insertedSlots.map(i => alternate[i]._id), 'a different sample can change the four insertions');
-  const degraded = service(eligible, undefined, { beforeAggregate({ stages }) {
-    if (stages.some(([op]) => op === 'sample')) throw Error('recommendations unavailable');
-  } });
-  assert.deepEqual((await degraded.run()).map(row => row._id), eligible.slice(0, 10).map(row => row._id), 'a sampling failure is filled with recent poems in order');
+
+  // Same createTime breaks ties deterministically by _id descending.
+  const tied = [post('tie-a', 0), post('tie-c', 0), post('tie-b', 0)];
+  assert.deepEqual((await service(tied).run()).map(row => row._id), ['tie-c', 'tie-b', 'tie-a']);
+
   const manySeen = [...Array.from({ length: 120 }, (_, i) => `seen-${i}`), ...first.map(row => row._id)];
-  const afterMany = await app.run({ excludePostIds: manySeen });
-  assert.ok(afterMany.every(row => !manySeen.includes(row._id)), 'long reading sessions preserve exclusions across query chunks');
+  const afterMany = await app.run({ originalMix: true, excludePostIds: manySeen });
+  assert.deepEqual(afterMany.map(row => row._id), expectedIds.slice(10, 20), 'long sessions preserve exclusions across query chunks in chronological order');
 }
 
 async function testCache() {
@@ -97,21 +108,29 @@ async function testCache() {
   }, ['getPostList', 'invalidatePostList']);
   const poems = load('api-cache/poems.js', { ...base, cacheManager, ...keys, getPostList: api.getPostList }, ['getOriginalPoems', 'peekOriginalPoems', 'getMountainPoems']);
   const ns = cacheManager.namespace('posts:list');
-  ns.set(keys.buildCacheKey({ page: 0, pageSize: 10, isPoem: true, isOriginal: true }), [{ _id: 'old-chronological' }], { ttlMs: 90000 });
-  assert.equal(poems.peekOriginalPoems(), undefined, 'mixed feed never reads the old chronological cache');
+
   await poems.getOriginalPoems(); await poems.getOriginalPoems();
-  assert.equal(calls.length, 1, 'preload and page share the same first-page cache');
-  assert.equal(calls[0].originalMix, true);
-  await poems.getOriginalPoems({ page: 1, excludePostIds: ['first-session'] });
-  await poems.getOriginalPoems({ page: 1, excludePostIds: ['second-session'] });
-  assert.equal(calls.length, 3, 'later pages are not reused across refresh sessions');
-  assert.deepEqual(Array.from(calls[2].excludePostIds), ['second-session']);
+  assert.equal(calls.length, 1, 'preload and page share the same chronological first-page cache');
+  assert.equal(calls[0].originalMix, undefined, 'default original poems no longer pass originalMix');
+  assert.equal(calls[0].randomPoems, undefined);
+  assert.equal(calls[0].excludePostIds, undefined);
+  assert.equal(poems.peekOriginalPoems()[0]._id, 'response-1');
+  assert.equal(ns.get(keys.buildCacheKey({ page: 0, pageSize: 10, isPoem: true, isOriginal: true }))[0]._id, 'response-1');
+
+  await poems.getOriginalPoems({ page: 1 });
+  await poems.getOriginalPoems({ page: 1 });
+  assert.equal(calls.length, 2, 'subsequent chronological pages reuse page cache');
+  assert.equal(calls[1].skip, 10);
+  assert.equal(calls[1].excludePostIds, undefined);
+
   await poems.getOriginalPoems({ forceRefresh: true });
-  assert.equal(poems.peekOriginalPoems()[0]._id, 'response-4');
+  assert.equal(poems.peekOriginalPoems()[0]._id, 'response-3');
   api.invalidatePostList({ page: 0, isPoem: true, isOriginal: true });
-  assert.equal(poems.peekOriginalPoems(), undefined, 'explicit first-page invalidation clears mixed recommendations too');
+  assert.equal(poems.peekOriginalPoems(), undefined, 'explicit first-page invalidation clears original poem cache');
+
   await poems.getMountainPoems();
   assert.equal(calls.at(-1).originalMix, undefined, 'non-original mountain feed keeps its existing query');
+
   const random = { randomPoems: true };
   const beforeRandom = calls.length;
   await poems.getOriginalPoems(random);
@@ -122,10 +141,10 @@ async function testCache() {
   assert.equal(calls.at(-1).isOriginal, true);
   assert.equal(calls.at(-1).originalMix, undefined);
   assert.deepEqual(Array.from(calls.at(-1).excludePostIds), ['shown']);
-  ns.set(keys.buildCacheKey({ page: 0, pageSize: 10, isPoem: true, isOriginal: true, originalMix: true }), [{ _id: 'cached-mix' }], { ttlMs: 90000 });
+
+  ns.set(keys.buildCacheKey({ page: 0, pageSize: 10, isPoem: true, isOriginal: true }), [{ _id: 'cached-chrono' }], { ttlMs: 90000 });
   await poems.getOriginalPoems();
-  assert.equal(calls.length, beforeRandom + 3, 'random refresh leaves the normal feed cache available');
-  assert.equal(keys.parseCacheKey(keys.buildCacheKey({ page: 0, pageSize: 10, originalMix: true })).originalMix, true);
+  assert.equal(calls.length, beforeRandom + 3, 'random refresh leaves the normal chronological feed cache available');
 }
 
 async function testRandomServer() {
@@ -142,7 +161,7 @@ async function testRandomServer() {
     post('blocked', 0, { _openid: 'blocked' }),
     post('blocked-anonymous', 0, { isAnonymous: true, realAuthorOpenid: 'blocked' })
   ];
-  const query = { originalMix: false, randomPoems: true };
+  const query = { randomPoems: true };
   const app = service(corpus);
   const first = await app.run(query);
   const firstIds = first.map(row => row._id);
@@ -162,35 +181,42 @@ async function testRandomServer() {
 async function testPage() {
   const calls = [], toasts = [];
   const batch = prefix => Array.from({ length: 10 }, (_, i) => ({ _id: `${prefix}-${i}` }));
-  let response = batch('first'), cached, urlWait;
+  let response = batch('first'), cached, urlWait, readKey;
   const options = load('pages/poem-square/poem-square.vue', {
+    clearTimeout,
+    setTimeout,
     ORIGINAL_POEMS_PAGE_SIZE: 10,
     getOriginalPoems: async params => { calls.push(params); return response; },
-    cacheManager: { namespace: () => ({ get: () => cached }) },
+    cacheManager: { namespace: () => ({ get: key => { readKey = key; return cached; } }) },
     uni: { showToast: options => toasts.push(options.title) },
     formatErrorForLog: String
   });
   const page = options.data();
   for (const [name, fn] of Object.entries(options.methods)) page[name] = fn.bind(page);
+  for (const [name, getter] of Object.entries(options.computed)) Object.defineProperty(page, name, { get: () => getter.call(page) });
   page.applyLocalState = patch => Object.assign(page, patch);
+  page.$nextTick = () => {};
   page.normalizePoemCardPost = value => value;
   page.syncLikeStatusFromCache = () => {};
   page.convertCloudUrls = async () => { if (urlWait) await urlWait; };
 
   await page.getPostList();
-  assert.deepEqual(Array.from(calls[0].excludePostIds), []);
+  assert.equal(calls[0].randomPoems, false);
+  assert.equal(calls[0].excludePostIds, undefined, 'default chronological mode omits excludePostIds');
   response = batch('second');
   await page.getPostList();
-  assert.deepEqual(Array.from(calls[1].excludePostIds), batch('first').map(row => row._id), 'page forwards every displayed ID when loading more');
+  assert.equal(calls[1].page, 1);
+  assert.equal(calls[1].excludePostIds, undefined);
   assert.equal(page.postList.length, 20);
 
   const pending = deferred();
   response = pending.promise;
   let staleCallback = false;
   const oldRequest = page.getPostList(() => { staleCallback = true; });
-  assert.equal(calls[2].excludePostIds.length, 20);
+  assert.equal(calls[2].page, 2);
   cached = batch('cached-refresh');
   page.getIndexData();
+  assert.equal(readKey, 'page:0:size:10:poem:true:orig:true', 'poem-square reads standard chronological cache key');
   pending.resolve(batch('old-page'));
   await oldRequest;
   assert.deepEqual(Array.from(page.postList, row => row._id), cached.map(row => row._id), 'refreshing from cache discards an in-flight old page');
@@ -200,7 +226,8 @@ async function testPage() {
   page.page = 0;
   response = batch('network-refresh');
   await page.getPostList(undefined, { forceRefresh: true });
-  assert.deepEqual(Array.from(calls.at(-1).excludePostIds), [], 'refresh clears seen IDs even while old cards remain visible');
+  assert.equal(calls.at(-1).page, 0);
+  assert.equal(calls.at(-1).excludePostIds, undefined);
   assert.equal(page.postList[0]._id, 'network-refresh-0');
 
   const images = deferred();
@@ -215,12 +242,27 @@ async function testPage() {
   images.resolve();
   await oldImages;
   assert.equal(page.postList[0]._id, 'new-session-0', 'slow image conversion cannot overwrite a newer reading session');
+
+  // Random mode still forwards displayed IDs on load-more and clears them on page 0 refresh.
+  page.randomPoemOrder = true;
+  page.page = 0;
+  response = batch('rand-first');
+  await page.getPostList();
+  assert.equal(calls.at(-1).randomPoems, true);
+  assert.deepEqual(Array.from(calls.at(-1).excludePostIds), []);
+  response = batch('rand-second');
+  await page.getPostList();
+  assert.deepEqual(Array.from(calls.at(-1).excludePostIds), batch('rand-first').map(row => row._id), 'random mode forwards every displayed ID when loading more');
+  page.page = 0;
+  response = batch('rand-refresh');
+  await page.getPostList(undefined, { forceRefresh: true });
+  assert.deepEqual(Array.from(calls.at(-1).excludePostIds), [], 'random mode refresh clears seen IDs');
   assert.deepEqual(toasts, []);
 }
 
 async function main() {
   await testServer(); await testRandomServer(); await testCache(); await testPage();
-  console.log('original poem mix: PASS — 6 recent / 4 random, vote-independent sampling, visibility, V1/V2, complete pagination, fallbacks, cache isolation and refresh races');
+  console.log('original poem order: PASS — chronological default without random insertions, legacy originalMix compatibility, visibility, V1/V2, pagination, cache and refresh races');
   console.log('random poem refresh: PASS — database sampling, visibility, pagination and cache bypass');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
