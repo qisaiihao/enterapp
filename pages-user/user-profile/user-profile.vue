@@ -1820,6 +1820,15 @@ uni-page:has(.user-profile-page-root) .user-profile-page-root .container {
     box-sizing: border-box;
 }
 
+/* 切换栏还需预留边框、110rpx 图标和上下各 20rpx 的内边距。 */
+.user-profile-page-root .user-profile-loading-state :deep(.skeleton-tab-navigation) {
+    border: 1rpx solid transparent;
+}
+
+.user-profile-page-root .user-profile-loading-state :deep(.skeleton-tab-item) {
+    height: 150rpx;
+}
+
 /* Main Content */
 .user-profile-page-root .main-content {
     width: 100%;
@@ -1979,10 +1988,15 @@ uni-page:has(.user-profile-page-root) .user-profile-page-root .container {
     box-shadow: 0 2rpx 8rpx rgba(0, 0, 0, 0.1);
 }
 
+/* 共用卡片和头像间距，保持右侧成长统计相对卡片的定位不变。 */
+.user-profile-page-root .user-profile-loading-state :deep(.skeleton-profile-card),
+.user-profile-page-root .profile-card-center {
+    padding: 40rpx 40rpx 20rpx;
+}
+
 .user-profile-page-root .profile-card-center {
     position: relative;
     margin: 0;
-    padding: 40rpx 40rpx 20rpx 40rpx;
     background-color: transparent;
     border-radius: 0;
     box-shadow: none;
@@ -1992,12 +2006,15 @@ uni-page:has(.user-profile-page-root) .user-profile-page-root .container {
     overflow: visible;
 }
 
+.user-profile-page-root .user-profile-loading-state :deep(.skeleton-avatar-large),
+.user-profile-page-root .profile-avatar-large {
+    margin: 70rpx 0 40rpx;
+}
 
 .user-profile-page-root .profile-avatar-large {
     display: flex;
     justify-content: center;
     align-items: center;
-    margin: 70rpx 0 40rpx 0;
 }
 
 .user-profile-page-root .profile-avatar-large image {

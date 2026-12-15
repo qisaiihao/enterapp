@@ -116,14 +116,18 @@ export default {
     display: flex;
     flex-direction: column;
     gap: 0;
+    background: var(--app-post-section-bg, var(--app-post-wrapper-bg, var(--app-surface-bg, #fff)));
 }
 
 .comment-skeleton-item {
     display: flex;
     align-items: flex-start;
-    background-color: var(--app-surface-bg, #fff);
     padding: 20rpx 40rpx;
     border-bottom: 1rpx solid var(--app-border-color, #f5f5f5);
+}
+
+.comment-skeleton-item:last-child {
+    border-bottom: none;
 }
 
 .comment-skeleton-body {

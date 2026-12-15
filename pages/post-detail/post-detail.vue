@@ -3574,14 +3574,6 @@ page {
     margin-bottom: 0;
 }
 
-.comment-skeleton-item {
-    display: flex;
-    align-items: flex-start;
-    background-color: var(--app-surface-bg, #fff);
-    padding: 20rpx 40rpx;
-    border-bottom: 1rpx solid var(--app-border-color, #f5f5f5);
-}
-
 .skeleton-header {
     display: flex;
     align-items: center;
@@ -3641,30 +3633,6 @@ page {
     border-radius: 999rpx;
     background-color: var(--app-skeleton-block-bg, var(--app-subtle-surface-bg, #e9edf3));
     margin: 10rpx 0 30rpx;
-}
-
-.comment-skeleton-list {
-    display: flex;
-    flex-direction: column;
-    gap: 24rpx;
-}
-
-.comment-skeleton-item {
-    display: flex;
-    align-items: flex-start;
-    background-color: var(--app-surface-bg, #fff);
-    border-radius: 16rpx;
-    padding: 24rpx;
-    box-shadow: var(--app-surface-shadow, 0 4rpx 12rpx rgba(0, 0, 0, 0.05));
-}
-
-.comment-skeleton-body {
-    flex: 1;
-    margin-left: 24rpx;
-}
-
-.comment-skeleton-body .skeleton-line {
-    height: 20rpx;
 }
 
 .skeleton-animate {
