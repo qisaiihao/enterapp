@@ -562,6 +562,7 @@ export default {
       if (!this.hasMore || this.isLoading || this.isLoadingMore || this._loadingLock) return;
       if (!Array.isArray(this.postList) || this.postList.length === 0) return;
       if ((this._viewportAutoFillCount || 0) >= 4) return;
+      if (typeof this.$nextTick !== 'function') return;
 
       this.$nextTick(() => {
         this._viewportFillTimer = setTimeout(() => {
@@ -844,7 +845,7 @@ export default {
         } else if (!this.showFollowingOnly) {
           const ns = cacheManager.namespace('posts:list', { persistent: true, maxItems: 256 });
           try { ns.clearInfiniteCache?.(); } catch (_) {}
-          cachedData = ns.get(`page:0:size:${PAGE_SIZE}:poem:true:orig:true:originalMix:true`);
+          cachedData = ns.get(`page:0:size:${PAGE_SIZE}:poem:true:orig:true`);
         }
       } catch (e) {
         console.error(`[poem-square-cache] cache read failed: ${formatErrorForLog(e)}`);
@@ -872,7 +873,9 @@ export default {
         // 新鲜缓存直接展示，不能在 100ms 后再强刷掉刚交接的首屏。
         this.syncLikeStatusFromCache();
         this.convertCloudUrls(this.postList).catch(() => {});
-        this.scheduleEnsureViewportFilled({ resetCounter: true });
+        if (typeof this.scheduleEnsureViewportFilled === 'function') {
+          this.scheduleEnsureViewportFilled({ resetCounter: true });
+        }
         if (typeof callback === 'function') callback();
       } else {
         // 没有缓存，正常加载
@@ -1062,7 +1065,9 @@ export default {
         this.applyLocalState({ isLoadingMore: true });
       }
       const requestId = this._postListRequestId = (this._postListRequestId || 0) + 1;
-      const excludePostIds = isFirstLoad ? [] : this.postList.map(post => post._id).filter(Boolean);
+      const excludePostIds = isFirstLoad || !this.isRandomPoemOrder
+        ? []
+        : this.postList.map(post => post._id).filter(Boolean);
       // 提前进入可能复用开屏的短超时请求。仅为仍在显示的模式重试首批。
       const loadWithRetry = async load => {
         try {
@@ -1137,7 +1142,7 @@ export default {
           page: requestPage,
           pageSize: PAGE_SIZE,
           randomPoems: this.isRandomPoemOrder,
-          excludePostIds,
+          ...(this.isRandomPoemOrder ? { excludePostIds } : {}),
           context: this,
           forceRefresh,
           // SWR后台更新回调：原创诗歌后台更新完成时调用

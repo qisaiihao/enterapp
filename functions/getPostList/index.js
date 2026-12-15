@@ -362,7 +362,7 @@ exports.main = async (event, context) => {
     let timeOrderedPosts = []; // 在外层声明，便于在日志输出时使用
     let randomPosts = []; // 在外层声明，便于在日志输出时使用
     
-    if (enableHomeMix || (isUnfilteredOriginalFeed && (event.randomPoems === true || event.originalMix === true))) {
+    if (enableHomeMix || isUnfilteredOriginalFeed) {
       const feedConditions = {
         ...matchConditions,
         isDeleted: _.neq(true),
@@ -374,9 +374,8 @@ exports.main = async (event, context) => {
       const selectHomePosts = event.homeRandom === true ? randomHomePosts : mixedHomePosts;
       const selectPoems = event.randomPoems === true ? randomPoems : originalPoems;
       const selectPosts = enableHomeMix ? selectHomePosts : selectPoems;
-      const needsLikedPostIds = selectPosts === mixedHomePosts || selectPosts === originalPoems;
-      const likedPostIds = needsLikedPostIds ? await getLikedPostIds(db, openid) : [];
-      posts = await selectPosts(db, feedConditions, { limit, excludePostIds: excludePostIds || [], previousPostIds, likedPostIds });
+      const likedPostIds = selectPosts === mixedHomePosts ? await getLikedPostIds(db, openid) : [];
+      posts = await selectPosts(db, feedConditions, { skip, limit, excludePostIds: excludePostIds || [], previousPostIds, likedPostIds });
     } else if (enableHomeRanking) {
       posts = await rankedHomePosts(query, { skip, limit });
     } else if (enableRandomMix) {
