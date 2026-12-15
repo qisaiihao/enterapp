@@ -11,6 +11,45 @@ import {
 
 const ns = cacheManager.namespace('portfolio', { persistent: true, maxItems: 32 });
 const PORTFOLIO_ORDER_STORAGE_PREFIX = 'portfolio_folder_order:';
+const itemChanges = new Map();
+
+function portfolioChangesPending(folderId, postId) {
+  const viewer = getOpenid();
+  if (folderId && postId) return itemChanges.has(JSON.stringify([viewer, folderId, postId]));
+  return Array.from(itemChanges.values()).some(change => change.userId === viewer);
+}
+
+// 同一作品的重复点击共用一次写入。事件仅发送计数差值，失败按相反方向补回。
+async function changePortfolioItem({ folderId, postId, portfolioId, context }) {
+  const userId = getOpenid();
+  if (!userId || !postId || !folderId) throw new Error('作品集信息缺失，请重试');
+  const key = JSON.stringify([userId, folderId, postId]);
+  const previous = itemChanges.get(key);
+  if (previous) {
+    if (previous.portfolioId === portfolioId) return previous.task;
+    throw new Error('作品正在同步，请稍后重试');
+  }
+  const delta = portfolioId ? -1 : 1;
+  const event = { source: 'portfolio:items', userId, folderId, postId };
+  const change = { userId, portfolioId };
+  itemChanges.set(key, change);
+  change.task = callCloudAndUnwrap(
+    portfolioId ? 'removeFromPortfolio' : 'addToPortfolio',
+    portfolioId ? { portfolioId, openid: userId } : { folderId, postId, openid: userId },
+    { pageTag: 'portfolio', context, requireAuth: true, silent: true },
+    portfolioId ? '移除失败' : '添加失败'
+  );
+  notifyPortfolioUpdated({ ...event, pending: true, delta });
+  let saved = false;
+  try {
+    const result = await change.task;
+    saved = true;
+    return result;
+  } finally {
+    itemChanges.delete(key);
+    if (userId === getOpenid()) notifyPortfolioUpdated({ ...event, pending: portfolioChangesPending(), delta: saved ? 0 : -delta });
+  }
+}
 
 function hasValidSortOrder(folder) {
   return folder && typeof folder.sortOrder === 'number' && Number.isFinite(folder.sortOrder);
@@ -377,6 +416,8 @@ function notifyPortfolioUpdated(payload = {}) {
 }
 
 const portfolioApi = {
+  changePortfolioItem,
+  portfolioChangesPending,
   getPortfolioFolders,
   createPortfolioFolder,
   updatePortfolioFolder,
@@ -392,6 +433,8 @@ const portfolioApi = {
 };
 
 export {
+  changePortfolioItem,
+  portfolioChangesPending,
   getPortfolioFolders,
   createPortfolioFolder,
   updatePortfolioFolder,

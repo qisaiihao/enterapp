@@ -30,7 +30,7 @@
         />
 
         <!-- 内容输入区域 -->
-        <view class="content-section" :class="{ 'content-section--poem': publishMode === 'poem' }" :style="poemFontVars">
+        <view class="content-section" :class="{ 'content-section--poem': publishMode === 'poem', 'poem-horizontal': publishMode === 'poem' && !poemVertical }" :style="poemFontVars">
             <PoemLayoutControl v-if="isSeriesComposeLayout" :vertical="poemVertical" @change="setPoemVertical" />
             <!-- 主输入区域 -->
                 <view class="main-input-area" @tap.stop="noop">
@@ -160,6 +160,7 @@
                                 </view>
                                 <PoemTextEditor
                                     :content="block.content"
+                                    preserve-whitespace
                                     :format-painter="formatPainter"
                                     @painter-change="formatPainter = $event"
                                     :styles="block.poemTextStyles || []"
@@ -175,6 +176,7 @@
                 <template v-else>
                     <view class="content-input-wrapper">
                         <PoemTextEditor
+                            :preserve-whitespace="publishMode === 'poem'"
                             :format-painter="formatPainter"
                             @painter-change="formatPainter = $event"
                             :content="content"
@@ -305,6 +307,7 @@ import SideToolbar from '../../components/add/SideToolbar.vue';
 import PoemTextEditor from '../../components/add/PoemTextEditor.vue';
 import PoemLayoutControl from '../../components/add/PoemLayoutControl.vue';
 import { getPoemTypographyFields, getPoemFontVars } from '@/utils/poemTypography.js';
+import { rpxToPx } from '@/utils/layout.js';
 import { getCreationFields } from '@/utils/poemCreation.js';
 import {
     addBlock as discussionAddBlock,
@@ -497,7 +500,13 @@ export default {
         };
     },
     computed: {
-        poemFontVars() { return getPoemFontVars(this); },
+        poemFontVars() {
+            if (this.publishMode !== 'poem' || this.poemVertical) return getPoemFontVars(this);
+            const vars = getPoemFontVars(this, this.readFontVars);
+            // Quill 的字号、字距和段间距均以编辑时的 px 保存，只缩放编辑区的显示。
+            const size = rpxToPx(parseFloat(vars['--app-read-post-size']), this.appLayout.windowWidth);
+            return { ...vars, '--poem-editor-scale': size / this.poemFontSize };
+        },
         isSeriesComposeLayout() {
             return this.publishMode === 'poem' && this.isSeries;
         },

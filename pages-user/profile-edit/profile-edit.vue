@@ -455,7 +455,10 @@ export default {
         },
 
         fetchUserProfile: function () {
-            this.callCloudFunction('getMyProfileData', {}).then((res) => {
+            const userId = getOpenid();
+            this._profileOwnerId = userId;
+            return this.callCloudFunction('getMyProfileData', {}).then((res) => {
+                    if (this._profileDisposed || userId !== getOpenid()) return;
                     console.log('【profile-edit】📝 获取用户资料响应:', res);
                     if (res.result && res.result.success && res.result.userInfo) {
                         const user = res.result.userInfo;
@@ -464,25 +467,7 @@ export default {
                         console.log('【profile-edit】📍 地区:', user.region);
                         const profileOpenid = (app && app.globalData && app.globalData.openid) || user._openid || user.openid || '';
                         const showGrowthStats = resolveGrowthStatsVisibility(user, profileOpenid, { allowLocalFallback: true });
-                        this.setData({
-                            avatarUrl: user.avatarUrl || '',
-                            nickName: user.nickName || '',
-                            birthday: user.birthday || '',
-                            bio: user.bio || '',
-                            occupation: user.occupation || '',
-                            region: user.region || '',
-                            school: user.school || '',
-                            poemId: user.poemId || '',          // 新增：设置poemId
-                            phoneNumber: user.phoneNumber || '', // 手机号（只读显示）
-                            showGrowthStats,
-                            signatureUrl: user.signatureUrl || '',
-                            signaturePreview: user.signatureUrl || '',
-                            signatureTempPath: null,
-                            currentUserSeed: (app && app.globalData && app.globalData.openid) || user._openid || user.poemId || user.nickName || ''
-                        });
-                        
-                        // 保存原始数据用于对比
-                        this.originalData = {
+                        const original = {
                             avatarUrl: user.avatarUrl || '',
                             nickName: user.nickName || '',
                             birthday: user.birthday || '',
@@ -494,6 +479,19 @@ export default {
                             showGrowthStats,
                             signatureUrl: user.signatureUrl || ''
                         };
+                        // 换头像快捷入口可能比资料读取更快。只补齐未编辑字段，保留已选的本地图片。
+                        const patch = {};
+                        for (const [key, value] of Object.entries(original)) {
+                            if (this[key] !== this.originalData[key]) continue;
+                            if (key === 'avatarUrl' && this.tempAvatarPath) continue;
+                            if (key === 'signatureUrl' && this.signatureTempPath) continue;
+                            patch[key] = value;
+                        }
+                        if ('signatureUrl' in patch) patch.signaturePreview = patch.signatureUrl;
+                        this.setData({
+                            ...patch, originalData: original, phoneNumber: user.phoneNumber || '',
+                            currentUserSeed: profileOpenid || user.poemId || user.nickName || ''
+                        });
                         console.log('【profile-edit】✅ 设置后的数据:', {
                             occupation: this.occupation,
                             region: this.region
@@ -506,6 +504,7 @@ export default {
                         });
                     }
                 }).catch((err) => {
+                    if (this._profileDisposed || userId !== getOpenid()) return;
                     console.error('【profile-edit】❌ 获取用户资料异常:', err);
                     uni.showToast({
                         title: '加载失败',
@@ -1183,15 +1182,35 @@ export default {
         },
 
         onSaveChanges: async function () {
-            if (this.isSaving || this.isProcessingSignature || this.signatureCandidate || !this.hasChanges) {
+            if (this.isSaving || this._checkingProfile || this.isNavigating || this.isProcessingSignature || this.signatureCandidate || !this.hasChanges) {
                 return;
             }
 
             // 【内容审核】审核个人资料内容（仅小程序端）
             const savingUserId = getOpenid();
+            if (this._profileOwnerId && this._profileOwnerId !== savingUserId) {
+                uni.showToast({ title: '账号已切换，请重新打开资料页', icon: 'none' });
+                return;
+            }
+            const current = () => !this._profileDisposed && savingUserId && savingUserId === getOpenid();
+            if (!current()) return;
             const signatureTaskId = this.signatureTaskId;
-            const moderationResult = await this.moderateProfileContent();
-            if (this.isSaving || this.isProcessingSignature || this.signatureCandidate || signatureTaskId !== this.signatureTaskId || this._signatureDisposed) return;
+            const profile = {
+                nickName: this.nickName, birthday: this.birthday, bio: this.bio,
+                occupation: this.occupation, region: this.region, school: this.school, poemId: this.poemId,
+                showGrowthStats: this.showGrowthStats === true
+            };
+            const avatarPath = this.tempAvatarPath;
+            const avatarUrl = this.avatarUrl;
+            this._checkingProfile = true;
+            let moderationResult;
+            try {
+                moderationResult = await this.moderateProfileContent();
+            } finally {
+                this._checkingProfile = false;
+            }
+            if (!current() || this.isSaving || this.isProcessingSignature || this.signatureCandidate || signatureTaskId !== this.signatureTaskId || this._signatureDisposed) return;
+            if (avatarPath !== this.tempAvatarPath || avatarUrl !== this.avatarUrl || Object.keys(profile).some(key => profile[key] !== this[key])) return;
             if (!moderationResult.passed) {
                 uni.showModal({
                     title: '内容审核未通过',
@@ -1220,11 +1239,11 @@ export default {
                 poemId: this.poemId
             });
 
-            const normalizedAvatarUrl = normalizeStickerAvatarPath(this.avatarUrl);
+            const normalizedAvatarUrl = normalizeStickerAvatarPath(avatarUrl);
             const normalizedOriginalAvatarUrl = normalizeStickerAvatarPath(this.originalData.avatarUrl);
             const shouldUpdateSignature = this.signatureTempPath !== null || this.signatureUrl !== this.originalData.signatureUrl;
-            const avatarUpload = this.tempAvatarPath && !isStickerAvatar(this.tempAvatarPath)
-                ? uploadFile(`user_avatars/${Date.now()}_${Math.floor(Math.random() * 1000)}.jpg`, this.tempAvatarPath)
+            const avatarUpload = avatarPath && !isStickerAvatar(avatarPath)
+                ? uploadFile(`user_avatars/${Date.now()}_${Math.floor(Math.random() * 1000)}.jpg`, avatarPath)
                 : Promise.resolve(null);
             const signatureUpload = shouldUpdateSignature && this.signatureTempPath
                 ? uploadFile(`user_signatures/${Date.now()}_${Math.floor(Math.random() * 1000)}.png`, this.signatureTempPath)
@@ -1232,21 +1251,14 @@ export default {
             let savedAvatarUrl = '';
             return Promise.all([avatarUpload, signatureUpload])
                 .then(([avatarFileID, signatureFileID]) => {
+                    if (!current()) return;
+                    if (avatarPath && !avatarFileID && !isStickerAvatar(avatarPath)) throw new Error('头像上传失败');
                     if (shouldUpdateSignature && this.signatureTempPath && !signatureFileID) {
                         throw new Error('签名上传失败');
                     }
                     const resolvedAvatarUrl = avatarFileID || (isStickerAvatar(normalizedAvatarUrl) ? normalizedAvatarUrl : '');
-                    const shouldUpdateAvatar = this.tempAvatarPath !== null || normalizedAvatarUrl !== normalizedOriginalAvatarUrl;
-                    const updateData = {
-                        nickName: this.nickName,
-                        birthday: this.birthday,
-                        bio: this.bio,
-                        occupation: this.occupation,
-                        region: this.region,
-                        school: this.school,
-                        poemId: this.poemId,  // 新增：保存poemId
-                        showGrowthStats: this.showGrowthStats === true
-                    };
+                    const shouldUpdateAvatar = avatarPath !== null || normalizedAvatarUrl !== normalizedOriginalAvatarUrl;
+                    const updateData = { ...profile };
                     if (shouldUpdateAvatar && resolvedAvatarUrl) {
                         updateData.avatarUrl = resolvedAvatarUrl;
                         savedAvatarUrl = resolvedAvatarUrl;
@@ -1258,6 +1270,7 @@ export default {
                     return this.callCloudFunction('updateUserProfile', updateData);
                 })
                 .then((res) => {
+                    if (!current()) return;
                     if (res.result.success) {
                         uni.hideLoading();
                         uni.showToast({
@@ -1267,21 +1280,24 @@ export default {
                             uni.setStorageSync('shouldRefreshProfile', true);
                             const appInstance = getApp();
                             const userId = savingUserId;
-                            if (userId && userId !== getOpenid()) return;
-                            const showGrowthStats = this.showGrowthStats === true;
-                            writeLocalGrowthStatsVisibility(userId || this.currentUserSeed || '', showGrowthStats);
+                            // 和云端相同，空昵称、生日、简介或 POEM ID 不覆盖已有值。
+                            for (const key of ['nickName', 'birthday', 'bio', 'poemId']) {
+                                if (!profile[key]) delete profile[key];
+                            }
+                            if (profile.poemId) profile.poemId = profile.poemId.trim();
+                            writeLocalGrowthStatsVisibility(userId, profile.showGrowthStats);
                             if (appInstance && appInstance.globalData && appInstance.globalData.userInfo) {
-                                appInstance.globalData.userInfo.showGrowthStats = showGrowthStats;
+                                Object.assign(appInstance.globalData.userInfo, profile);
                                 uni.setStorageSync('userInfo', appInstance.globalData.userInfo);
                             }
                             if (savedAvatarUrl && syncSavedProfileAvatar(userId, savedAvatarUrl)) {
                                 // 本次选图可立即显示，云文件 ID 留给持久缓存和后续资料请求。
                                 emitAvatarUpdated(userId, {
-                                    avatarUrl: this.tempAvatarPath || savedAvatarUrl,
+                                    profile, avatarUrl: avatarPath || savedAvatarUrl,
                                     avatarFileID: savedAvatarUrl.startsWith('cloud://') ? savedAvatarUrl : ''
                                 });
                             } else {
-                                emitAvatarUpdated(userId);
+                                emitAvatarUpdated(userId, { profile });
                             }
                         } catch (e) {
                             console.error('[profile-edit] 保存成功后的资料同步失败:', e);
@@ -1293,13 +1309,13 @@ export default {
                                 prePage.fetchUserProfile();
                             }
                         }
-                        this.isNavigating = true;
-                        setTimeout(() => this.navigateBackSafely(), 1000);
+                        this.navigateBackSafely();
                     } else {
                         throw new Error(res.result.message || '云函数保存失败');
                     }
                 })
                 .catch((err) => {
+                    if (!current()) return;
                     console.error('保存资料失败:', err);
                     uni.hideLoading();
                     uni.showToast({
@@ -1308,6 +1324,8 @@ export default {
                     });
                 })
                 .finally(() => {
+                    if (this._profileDisposed) return;
+                    if (!current()) uni.hideLoading();
                     this.setData({
                         isSaving: false
                     });
@@ -1364,10 +1382,9 @@ export default {
                 uni.hideLoading();
                 console.error('❌ [ProfileEdit] 个人资料审核失败:', error);
                 
-                // 审核失败时返回通过
                 return {
-                    passed: true,
-                    message: '审核服务暂时不可用'
+                    passed: false,
+                    message: '审核服务暂时不可用，请重试'
                 };
             }
         },

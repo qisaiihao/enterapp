@@ -131,12 +131,49 @@ async function verifyPoemVisibility() {
   assert.equal((await detail('admin', approvedSociety.postId)).code, 'POST_HIDDEN');
 }
 
+async function verifyPoemReceipts() {
+  const mem = fixture();
+  const approved = { success: true, passed: true };
+  const submit = backend(mem, 'contentCheck', 'owner', approved).call;
+  const event = { poemRequestId: 'poem-test-1234567', publishMode: 'poem', isPoem: true, isOriginal: true,
+    isAnonymous: true, title: '同一份诗稿', content: '雨后' };
+  const [a, b] = await Promise.all([submit(event), submit(event)]);
+  assert.equal(a.success, true, JSON.stringify(a));
+  assert.equal(b.postId, a.postId);
+  assert.equal(mem.tables.posts.filter(post => post.title === event.title).length, 1);
+  const receipt = mem.tables.poem_publish_receipts[0];
+  assert.doesNotMatch(JSON.stringify(receipt), /owner|雨后|同一份诗稿/);
+  assert.equal((await submit({ ...event, content: '另一份诗稿' })).success, false);
+  assert.equal((await submit({ ...event, tags: ['另一标签'] })).success, false);
+  const other = await backend(mem, 'contentCheck', 'source-owner', approved).call(event);
+  assert.equal(other.success, true);
+  assert.notEqual(other.postId, a.postId);
+  const review = { ...event, poemRequestId: 'poem-test-review', title: '需要复核', isAnonymous: false };
+  const queued = await backend(mem, 'contentCheck').call(review);
+  assert.equal(queued.reviewQueued, true);
+  mem.tables.users[0].nickName = '更换昵称';
+  mem.tables.users[0].avatarUrl = 'cloud://avatar';
+  const retry = await submit(review);
+  assert.equal(retry.reviewQueued, true, '重试不得跳过已有的复核决定');
+  assert.equal(retry.reviewId, queued.reviewId);
+  assert.equal(mem.tables.moderation_review.length, 1, '复核未回包时更改资料再重试，不生成第二份复核');
+  assert.equal(mem.tables.posts.some(post => post.title === review.title), false);
+  const admin = backend(mem, 'adminManager', 'admin');
+  const decision = await admin.call({ action: 'resolveModerationReview', reviewId: queued.reviewId, decision: 'approve' });
+  assert.equal(decision.success, true);
+  const replay = await submit(review);
+  assert.equal(replay.code, 'REVIEW_ALREADY_APPROVED');
+  assert.equal(replay.resultPostId, decision.postId);
+  assert.equal(mem.tables.posts.filter(post => post.title === review.title).length, 1);
+}
+
 async function main() {
   const previous = { mode: process.env.CONTENT_MODERATION_MODE, schema: process.env.POSTS_WRITE_SCHEMA };
   process.env.CONTENT_MODERATION_MODE = 'enforce';
   try {
     for (const schema of ['1', '2']) {
       process.env.POSTS_WRITE_SCHEMA = schema;
+      await verifyPoemReceipts();
       await verifyPoemVisibility();
       const cases = [
         ['contentCheck', { title: '待审诗', content: '待审正文', publishMode: 'poem', isOriginal: true,

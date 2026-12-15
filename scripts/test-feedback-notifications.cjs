@@ -125,7 +125,7 @@ function loadMessagePage() {
   }
   const dialogs = [], readIds = [], navigations = [];
   const globals = {
-    module: { exports: {} }, console: quiet, getApp: () => ({}), formatTimeAgo: () => '刚刚',
+    module: { exports: {} }, console: quiet, getApp: () => ({}), formatTimeAgo: () => '刚刚', followInteraction: {},
     feedbackDetailUrl: id => `/pages-tools/feedback-detail/feedback-detail?id=${encodeURIComponent(id)}`,
     uni: { navigateTo: options => navigations.push(options.url), showModal: options => dialogs.push(options), showToast: () => assert.fail('feedback notification must open its content') }
   };

@@ -22,6 +22,10 @@ const base = process.env.H5_URL || 'http://127.0.0.1:8081/';
         async callFunction({ name, data }) {
           window.__avatarFixture.calls.push({ name, data });
           if (name === 'login') return { result: { openid: user._openid } };
+          if (name === 'updateUserProfile' && (data.appBackgroundUrl || data.clearAppBackground)) {
+            const success = await new Promise(resolve => { window.__avatarFixture.answerBackground = resolve; });
+            if (!success) return { result: { success: false } };
+          }
           if (name === 'updateUserProfile') Object.assign(user, data);
           const readUser = { ...user };
           if (staleProfile && name === 'getMyProfileData') readUser.avatarUrl = '/static/images/avatar.png?old';
@@ -53,6 +57,8 @@ const base = process.env.H5_URL || 'http://127.0.0.1:8081/';
     });
     await page.waitForFunction(() => getCurrentPages().at(-1)?.route === 'pages/profile/profile');
     await page.waitForFunction(() => !getCurrentPages().at(-1).$vm.isAtomicRefreshing);
+    // 页面栈在返回动画结束和头像 image 挂载前就会更新。
+    await page.waitForFunction(() => /new/.test(document.querySelector('.profile-avatar-large img')?.getAttribute('src') || ''));
     const returned = await page.evaluate(() => ({
       avatar: getCurrentPages().at(-1).$vm.userInfo.avatarUrl,
       dom: document.querySelector('.profile-avatar-large img')?.getAttribute('src'),
@@ -65,5 +71,31 @@ const base = process.env.H5_URL || 'http://127.0.0.1:8081/';
     assert.match(returned.avatar, /new/, 'returning profile must display saved avatar');
     assert.match(returned.dom, /new/, 'rendered image must also use the saved avatar');
     assert.match(returned.stored, /new/, 'session storage must not be overwritten with old avatar');
+
+    const start = path => page.evaluate(url => {
+      const fixture = window.__avatarFixture;
+      const current = getCurrentPages().at(-1).$vm;
+      fixture.answerBackground = null;
+      uni.compressImage = ({ src, success }) => success({ tempFilePath: src });
+      fixture.saving = current.saveProfileBackground(url, fixture.user._openid);
+    }, path);
+    const finish = success => page.evaluate(async result => {
+      window.__avatarFixture.answerBackground(result);
+      await window.__avatarFixture.saving;
+    }, success);
+    await start('/static/images/avatar.png?background');
+    await page.waitForFunction(() => window.__avatarFixture.answerBackground &&
+      document.querySelector('.profile-hero-bg-preview img')?.getAttribute('src')?.includes('background'));
+    assert.equal(await page.$('.app-toast--masked'), null);
+    await finish(true);
+    await page.waitForSelector('.profile-hero-section--with-background .profile-hero-bg-image:not(.profile-hero-bg-preview)');
+    assert.match(await page.evaluate(() => uni.getStorageSync('userInfo').appBackgroundUrl), /^cloud:\/\//);
+    await start('');
+    await page.waitForFunction(() => window.__avatarFixture.answerBackground &&
+      !document.querySelector('.profile-hero-section--with-background'));
+    await finish(false);
+    await page.waitForSelector('.profile-hero-section--with-background .profile-hero-bg-image');
+    assert.deepEqual(errors, []);
+    console.log('PASS H5 主页背景提交前预览、云文件同步与失败回滚');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

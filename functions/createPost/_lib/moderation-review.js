@@ -83,7 +83,11 @@ function replay(review) {
 }
 const notificationId = (reviewId, recipient, kind) => digest({ reviewId, recipient, kind });
 
-async function queueModerationReview(db, input) {
+function moderationReviewId({ openid, source, kind, postId = '', data, related = {} }, baseFingerprint = '') {
+  return digest(stable({ openid, source, kind, postId, data, related, baseFingerprint }, true));
+}
+
+async function queueModerationReview(db, input, reservedReviewId) {
   const audit = input.audit || {};
   if (audit.passed === true || (!['Block', 'Review'].includes(audit.suggestion) && !['CONTENT_BLOCKED', 'REVIEW_REQUIRED'].includes(audit.code))) return audit;
   try {
@@ -92,7 +96,8 @@ async function queueModerationReview(db, input) {
     const data = copyData(input.data);
     if (kind === 'post_edit' && (!postId || !basePost || resolveOwner(basePost) !== openid)) throw new Error('无权提交该帖子的修改');
     const baseFingerprint = kind === 'post_edit' ? postFingerprint(basePost) : '';
-    const reviewId = digest(stable({ openid, source, kind, postId, data, related, baseFingerprint }, true));
+    // 后台发布重试使用服务端首次预留的复核 ID，避免作者资料变更生成第二份复核。
+    const reviewId = reservedReviewId || moderationReviewId({ openid, source, kind, postId, data, related }, baseFingerprint);
     const existing = await readDoc(db.collection(COLLECTION).doc(reviewId));
     if (existing) return replay(existing);
     const userResult = await db.collection('users').where({ _openid: openid }).get();
@@ -294,4 +299,4 @@ async function resolveModerationReview(db, event = {}, openid) {
   });
 }
 
-module.exports = { queueModerationReview, listModerationReviews, getModerationReview, resolveModerationReview, postFingerprint };
+module.exports = { queueModerationReview, moderationReviewId, listModerationReviews, getModerationReview, resolveModerationReview, postFingerprint };

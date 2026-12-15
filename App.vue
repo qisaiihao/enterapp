@@ -507,6 +507,34 @@ text {
     line-height: var(--app-read-post-line, 38rpx) !important;
 }
 
+/* 横排诗的可用行宽取自预览卡片，外层页面可以有不同的边距。 */
+.poem-horizontal {
+    --poem-line-width: 510rpx;
+    --poem-text-family: 'Huiwen-mincho', '汇文明朝', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+}
+
+.post-item-wrapper.poem-horizontal .post-content,
+.post-detail-wrapper.poem-horizontal .post-content {
+    font-family: var(--poem-text-family);
+    font-weight: 400;
+    tab-size: 4;
+    word-break: normal;
+    overflow-wrap: break-word;
+}
+
+/* 预览卡片整体限宽，详情页由 PoemRichText 按段落限宽和对齐。 */
+.post-item-wrapper.poem-horizontal .post-content {
+    max-width: var(--poem-line-width);
+    margin-left: auto;
+    margin-right: auto;
+}
+
+/* 和可滚动的编辑器一样，首尾段落的外边距留在正文内。 */
+.poem-horizontal .post-content.expanded .poem-rich-text,
+.post-detail-wrapper.poem-horizontal .post-content .poem-rich-text {
+    display: flow-root;
+}
+
 .highlight-line {
     font-size: var(--app-read-post-size, 28rpx) !important;
     line-height: var(--app-read-post-line, 38rpx) !important;

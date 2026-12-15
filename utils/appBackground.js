@@ -91,7 +91,15 @@ export async function syncAppBackgroundFromUserInfo(userInfo, { emit = false } =
         return { url: '', mode: '' };
     }
 
+    // 换链期间用户可能已更换背景或账号，旧链接不能再写入共享缓存和其他页面。
+    const session = getAppInstance()?.globalData;
+    const owner = session?.openid;
+    const source = getRawAppBackgroundUrl(session?.userInfo);
     const resolvedUrl = await resolveAppBackgroundUrl(rawUrl);
+    const latest = getAppInstance()?.globalData;
+    if (latest?.openid !== owner || getRawAppBackgroundUrl(latest?.userInfo) !== source) {
+        return { url: '', mode: '' };
+    }
     setCachedAppBackgroundUrl(resolvedUrl);
     if (emit) {
         emitAppBackgroundUpdated({

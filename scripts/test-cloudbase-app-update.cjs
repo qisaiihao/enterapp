@@ -3,7 +3,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const { handle } = require('../functions/checkAppUpdate/handler');
-const { fromCloudBase } = require('../uniCloud-aliyun/cloudfunctions/common/app-update/bridge');
 const policy = require('../functions/_shared/app-update');
 const domain = require('./app-versions/domain.cjs');
 const manager = require('./app-versions/manager.cjs');
@@ -30,26 +29,6 @@ test('CloudBase SDK and HTTP return the same public policy with no admin actions
   const bad = await handle(request, {}, { database() { throw Error('down'); } });
   assert.equal(bad.code, -100);
 });
-test('bridge covers current, old native plugin and WGT fallback without changing contracts', async () => {
-  for (const [mode, code] of [['current', 102], ['legacy', 102], ['legacy-wgt', -10]]) {
-    const c = { httpclient: { async request(url, options) {
-      assert.equal(options.timeout, 5000);
-      const result = await handle(options.data, {}, cloud([native]));
-      return { status: 200, data: result };
-    } } };
-    const res = await fromCloudBase(request, { OS: 'Android' }, c, mode);
-    assert.equal(res.code, code);
-    if (mode === 'legacy-wgt') assert.equal(res.url, undefined);
-  }
-});
-test('bridge failure, malformed data and no replacement preserve uniCloud fallback', async () => {
-  for (const response of [null, { status: 500, data: {} }, { status: 200, data: { updateSource: 'cloudbase', code: 0, hasUpdate: false } },
-    { status: 200, data: { updateSource: 'cloudbase', code: 102, type: 'native_app', version: '179', url: native.url } },
-    { status: 200, data: { ...native, updateSource: 'cloudbase', code: 101, type: 'wgt', min_uni_version: '2.0.0' } }]) {
-    const c = { httpclient: { request: async () => { if (!response) throw Error('timeout'); return response; } } };
-    assert.equal(await fromCloudBase(request, {}, c, 'current'), null);
-  }
-});
 test('CloudBase endpoint only returns unicloud-only releases to bridged HTTP callers', async () => {
   const old = { ...native, _id: 'old', version: '1.8.0', legacy_migration: false, unicloud_only: true, url: 'https://files.example.test/180.apk' };
   assert.equal((await handle(request, {}, cloud([old]))).code, 0);
@@ -57,19 +36,6 @@ test('CloudBase endpoint only returns unicloud-only releases to bridged HTTP cal
   assert.equal(http.code, 102);
   assert.equal(http.version, '1.8.0');
   assert.equal(http.unicloud_only, true);
-});
-test('bridge marks forwarded checks as uniCloud so unicloud-only releases survive revalidation', async () => {
-  const old = { ...native, version: '1.8.0', legacy_migration: false, unicloud_only: true };
-  let forwarded;
-  const c = { httpclient: { async request(url, options) {
-    forwarded = options.data;
-    const response = await handle({ httpMethod: 'POST', body: JSON.stringify(options.data) }, {}, cloud([old]));
-    return { status: 200, data: JSON.parse(response.body) };
-  } } };
-  const res = await fromCloudBase(request, {}, c, 'current');
-  assert.equal(forwarded.via, 'unicloud');
-  assert.equal(res.code, 102);
-  assert.equal(res.version, '1.8.0');
 });
 test('draft keeps unicloud-only targeting and domain rejects a non-boolean flag', () => {
   assert.equal(domain.draft({ ...input, unicloud_only: true }, artifact).unicloud_only, true);

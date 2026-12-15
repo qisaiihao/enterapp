@@ -19,13 +19,15 @@ const puppeteer = require('puppeteer-core');
       const original = (await import('/pages-publish/preview/preview.vue')).default;
       const node = h({ ...original, onLoad: undefined, onShow: undefined, onReady: undefined });
       const container = document.createElement('div');
+      // The login page's privacy dialog must not intercept clicks on the isolated preview.
+      document.querySelector('uni-app').style.display = 'none';
       container.id = 'series-preview-review';
       container.style.cssText = 'position:fixed;inset:0;z-index:9999;overflow:auto;background:white';
       document.body.appendChild(container);
       node.appContext = getCurrentPages().at(-1).$vm.$.appContext;
       render(node, container);
       const instance = node.component.proxy;
-      const first = { id: 'one', subtitle: '第一首', content: '　第一首第一行\n第一首第二行' };
+      const first = { id: 'one', subtitle: '第一首', content: '\n　第一首第一行\n第一首第二行' };
       const second = { id: 'two', subtitle: '第二首', content: '第二首正文' };
       const raw = {
         isSeries: true, isExpanded: true, content: first.content + '\n\n' + second.content,
@@ -51,8 +53,9 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.$(root + ' .preview-series-item'), null, 'Do not repeat all poems below the card');
     await page.click(card);
     await page.waitForFunction(() => window.__seriesPreview.instance.currentPreviewSeriesPoem?.subtitle === '第一首');
-    assert.match(await content(), /第一首第一行/);
-    assert.doesNotMatch(await content(), /第二首正文|封面高光|　/);
+    assert.deepEqual(await page.$$eval(card + ' .poem-rich-paragraph', els => els.map(el => el.textContent)),
+      ['\u00a0', '\u3000第一首第一行', '第一首第二行'], 'Expanded series preserves the opening blank line and ideographic space');
+    assert.doesNotMatch(await content(), /第二首正文|封面高光/);
     assert.equal(await indicator(), '1 / 2');
     assert.ok(await page.$(card + ' .signature-image'));
     await page.click(card);

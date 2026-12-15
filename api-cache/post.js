@@ -5,6 +5,7 @@ import cacheManager from '@/cache/core/manager';
 import { getOpenid } from '@/utils/app-state.js';
 import { normalizePost } from '@/utils/postNormalizer.js';
 import { isExpiredPost } from '@/utils/postVisibility.js';
+import { invalidateDetailPreview } from './detail-preview.js';
 import {
   callCloudAndGetResult,
   callCloudAndUnwrap,
@@ -22,56 +23,21 @@ const detailKeysFor = postId => nsDetail.keys().filter(key => {
   try { return JSON.parse(key)[0] === postId; } catch (_) { return false; }
 });
 
-function normalizePostDetailResult(result = {}) {
+function normalizePostDetailResult(result = {}, preview) {
   if (!result.post) {
     const error = new Error(result.error || result.message || '获取帖子详情失败');
-    error.code = result.code;
+    error.code = result.code || (result.message === 'Post not found.' ? 'POST_NOT_FOUND' : undefined);
     throw error;
   }
   
   const post = normalizePost(result.post, { withTime: false });
-  
-  // 【调试】打印云函数返回的原始数据
-  console.log('[api-cache/post] normalizePostDetailResult 原始数据:', {
-    postId: post._id,
-    hasBackgroundColor: 'backgroundColor' in post,
-    backgroundColor: post.backgroundColor,
-    backgroundColorType: typeof post.backgroundColor,
-    hasTextColor: 'textColor' in post,
-    textColor: post.textColor
-  });
-  
-  // 【修复】如果详情中的 backgroundColor 缺失或为空，尝试从列表缓存中获取
-  // 这是因为云函数 getPostDetail 可能没有返回颜色字段，但 getPostList 有
-  if (!post.backgroundColor || post.backgroundColor.trim() === '') {
-    console.log('[api-cache/post] backgroundColor 为空，尝试从列表缓存获取');
-    // 尝试从列表缓存中查找该帖子并复用其颜色
-    const postFromList = findPostInListCache(post._id);
-    if (postFromList && postFromList.backgroundColor) {
-      console.log('[api-cache/post] 从列表缓存复用 backgroundColor:', postFromList.backgroundColor);
-      post.backgroundColor = postFromList.backgroundColor;
-    } else {
-      // 如果列表缓存也没有，使用默认颜色
-      post.backgroundColor = '#a4c4bd';
-      console.log('[api-cache/post] 使用默认 backgroundColor');
-    }
-  } else {
-    console.log('[api-cache/post] backgroundColor 正常:', post.backgroundColor);
+  // 卡片已提供颜色时，不必在进入详情时同步读遍所有持久化分页。
+  const usable = value => typeof value === 'string' && value.trim();
+  if (!usable(post.backgroundColor) || !usable(post.textColor)) {
+    const fallback = preview || findPostInListCache(post._id);
+    if (!usable(post.backgroundColor)) post.backgroundColor = fallback?.backgroundColor || '#a4c4bd';
+    if (!usable(post.textColor)) post.textColor = fallback?.textColor || '#333333';
   }
-  
-  if (!post.textColor || post.textColor.trim() === '') {
-    const postFromList = findPostInListCache(post._id);
-    if (postFromList && postFromList.textColor) {
-      post.textColor = postFromList.textColor;
-    } else {
-      post.textColor = '#333333';
-    }
-  }
-  
-  console.log('[api-cache/post] normalizePostDetailResult 处理后:', {
-    backgroundColor: post.backgroundColor,
-    textColor: post.textColor
-  });
   
   return {
     post: post,
@@ -132,11 +98,16 @@ async function getPostDetail(postId, options = {}) {
     throw new Error('帖子ID不能为空');
   }
 
-  const { forceRefresh = false, ...cloudOptions } = options;
+  const { forceRefresh = false, preview, ...cloudOptions } = options;
   const openid = getOpenid() || '';
   const key = detailKey(postId, openid);
   const cachedPost = nsDetail.get(key)?.post;
-  if (forceRefresh || cachedPost?._partialFromList || cachedPost?.visibility === 'society' ||
+  const changed = cachedPost && preview && (
+    !!preview.isAnonymous !== !!cachedPost.isAnonymous ||
+    (preview.updateTime && (!cachedPost.updateTime || +new Date(preview.updateTime) > +new Date(cachedPost.updateTime)))
+  );
+  if (forceRefresh || changed || cachedPost?._partialFromList || cachedPost?.isHidden ||
+      cachedPost?.visibility === 'self' || cachedPost?.visibility === 'society' ||
       (cachedPost?.visibility === 'scheduled' && isExpiredPost(cachedPost) && !cachedPost.isAuthor)) {
     nsDetail.delete(key);
   }
@@ -152,11 +123,17 @@ async function getPostDetail(postId, options = {}) {
           pageTag: 'post-detail'
         }, cloudOptions)
       );
-      return normalizePostDetailResult(result);
+      return normalizePostDetailResult(result, preview);
     },
     { ttlMs: POST_DETAIL_TTL, swrMs: POST_DETAIL_SWR }
   );
-  return normalizePostDetailResult(detail);
+  const normalized = normalizePostDetailResult(detail, preview);
+  if (preview && cachedPost === detail.post) {
+    // 当前列表已同步过点赞，旧详情不能将用户刚刚完成的操作回滚。
+    normalized.post.votes = preview.votes ?? normalized.post.votes;
+    normalized.post.isVoted = preview.isVoted ?? normalized.post.isVoted;
+  }
+  return normalized;
 }
 
 async function getPostCardSignature(postId) {
@@ -193,6 +170,7 @@ function prefillPostDetail(postFromList) {
  */
 function invalidatePostDetail(postId) {
   if (postId) {
+    invalidateDetailPreview(postId);
     detailKeysFor(postId).forEach(key => nsDetail.delete(key));
   }
 }

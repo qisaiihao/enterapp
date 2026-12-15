@@ -13,12 +13,13 @@
       ></image>
     </view>
 
-    <view class="weekly-action-item" @tap.stop="emitFavorite">
+    <view class="weekly-action-item" @tap.stop="emitFavorite" :aria-label="isFavorited ? '已收藏' : '收藏'">
       <image
         class="weekly-action-icon"
         src="/static/images/newicons/collection.png"
         mode="aspectFit"
       ></image>
+      <text v-if="isFavorited" class="favorite-mark">✓</text>
     </view>
 
     <view class="weekly-action-item" @tap.stop="emitSave">
@@ -43,6 +44,7 @@
 export default {
   name: 'WeeklyFeatureActionBar',
   props: {
+    isFavorited: { type: Boolean, default: false },
     likeIconSrc: {
       type: String,
       default: '/static/images/seed.png'
@@ -100,6 +102,7 @@ export default {
 }
 
 .weekly-action-item {
+  position: relative;
   width: 80rpx;
   height: 80rpx;
   display: flex;
@@ -111,6 +114,20 @@ export default {
 .weekly-action-item:active .weekly-action-icon {
   transform: scale(0.92);
   opacity: 0.9;
+}
+
+.favorite-mark {
+  position: absolute;
+  right: 4rpx;
+  bottom: 6rpx;
+  width: 28rpx;
+  line-height: 28rpx;
+  text-align: center;
+  color: #fff;
+  font-size: 22rpx;
+  font-weight: bold;
+  background: #b57b1a;
+  border-radius: 50%;
 }
 
 .weekly-action-icon {

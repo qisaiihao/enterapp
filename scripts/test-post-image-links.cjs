@@ -120,7 +120,9 @@ function esModule(file, globals, names) {
 
   // Old profile snapshots may still contain cloud:// originals while thumbnails are HTTPS.
   const previews = [], toasts = [];
-  const previewBox = { fileUrlCache: urls, uni: {
+  const avatarSource = read('utils/defaultAvatar.js').replace(/^import .*;\r?$/gm, '').split('export {')[0];
+  const resolvePreviewableStickerAvatarUrl = vm.runInNewContext(avatarSource + '\nresolvePreviewableStickerAvatarUrl;');
+  const previewBox = { fileUrlCache: urls, resolvePreviewableStickerAvatarUrl, uni: {
     previewImage(options) { previews.push(options); return 'opened'; },
     showToast(options) { toasts.push(options.title); }
   } };
@@ -165,7 +167,8 @@ function esModule(file, globals, names) {
   const emitted = [];
   const item = { imageUrls: ['https://thumb.example/1.png', 'https://thumb.example/2.png'],
     originalImageUrls: ['cloud://test/first-original.png', original] };
-  const ctx = { item, $emit: (name, payload) => emitted.push({ name, payload }) };
+  const ctx = { item, multiSwipeMoved: false, lastMultiSwipeAt: 0, shouldSuppressMultiTap: componentBox.component.methods.shouldSuppressMultiTap,
+    $emit: (name, payload) => emitted.push({ name, payload }) };
   componentBox.component.methods.onPreviewImageMulti.call(ctx, { currentTarget: { dataset: { src: item.imageUrls[1], imgindex: 1 } } });
   assert.equal(emitted[0].name, 'preview-image');
   assert.equal(emitted[0].payload.src, original, 'tapping the second thumbnail selects its original');

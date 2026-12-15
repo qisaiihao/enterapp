@@ -118,7 +118,8 @@ async function main() {
         getSelectionText({ success }) { success({ text: '月光' }); },
         format(name, size) { formats.push({ name, size }); }
     };
-    const field = { editorContext, $emit(name, data) { assert.equal(name, 'change'); value = data; } };
+    const field = { editorContext, showLengthLimit: richEditor.methods.showLengthLimit,
+        $emit(name, data) { assert.equal(name, 'change'); value = data; } };
     richEditor.methods.formatSelection.call(field, 24);
     richEditor.methods.formatSelection.call(field, 24);
     assert.deepEqual(formats, [{ name: 'fontSize', size: '24px' }], 'Formatting uses the editor selection');
@@ -199,6 +200,7 @@ async function main() {
                 const update = backend(mem, 'updatePostContent');
                 assert.equal((await update({ postId: result.postId, data: { poemFontSize: 18 } })).success, true);
                 const detail = await backend(mem, 'getPostDetail')({ postId: result.postId });
+                assert.equal(detail.post.content, content, 'Publishing and reopening detail retains the original whitespace');
                 assert.equal(detail.post.poemFontSize, 18);
                 assert.equal(detail.post.poemVertical, true, 'An unrelated edit retains the existing orientation');
                 assert.deepEqual(plain(detail.post.poemTextStyles), spans);

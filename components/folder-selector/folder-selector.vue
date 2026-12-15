@@ -116,6 +116,7 @@ import AppActionSheet from '@/components/overlay/AppActionSheet.vue';
 // components/folder-selector/folder-selector.js
 import { captureFavoriteRead } from '@/cache/favorites.js';
 import { getFavoriteFolders, createFavoriteFolder, updateFavoriteFolder, deleteFavoriteFolder, addFavorite } from '@/api-cache/favorite-actions.js';
+import { beginFavoriteChange } from '@/utils/favoriteInteraction.js';
 import { getOpenid } from '@/utils/app-state.js';
 import { cloudCall } from '../../utils/cloudCall.js';
 import { readFileAsBase64 } from '../../utils/fileReader.js';
@@ -130,7 +131,6 @@ export default {
             newFolderCover: '',
             showClone: false,
             selectedFolderId: '',
-            isAddingFavorite: false,
             isDeletingFolder: false,
             // 触摸相关
             touchStartX: 0,
@@ -143,7 +143,7 @@ export default {
             deleteFolderInfo: null
         };
     },
-    emits: ['favoriteSuccess', 'hide'],
+    emits: ['hide'],
     props: {
         show: {
             type: Boolean,
@@ -337,7 +337,7 @@ export default {
 
         // 选择收藏夹并直接收藏
         selectFolder: function (e) {
-            if (this.isAddingFavorite) return;
+            if (!this.showClone) return;
             const folderId = e.currentTarget.dataset.folderId;
             const postId = this.postId;
             
@@ -357,54 +357,16 @@ export default {
                 return;
             }
             
-            uni.showLoading({
-                title: '收藏中...'
-            });
-            
-            this.isAddingFavorite = true;
-            return addFavorite(postId, folderId, this).then((res) => {
-                uni.hideLoading();
-                if (res) {
-                    if (res.success) {
-                        uni.showToast({
-                            title: '收藏成功'
-                        });
-
-                        // 确保状态正确重置
-
-                        // 延迟关闭，确保用户能看到成功提示
-                        setTimeout(() => {
-                            this.hideModal();
-                        }, 1500);
-
-                        // 触发成功事件
-                        this.$emit('favoriteSuccess');
-
-                    } else {
-                        console.error('收藏业务失败:', res);
-                        uni.showToast({
-                            title: res.message || '收藏失败',
-                            icon: 'none'
-                        });
-                    }
-                } else {
-                    console.error('收藏返回格式异常:', res);
-                    uni.showToast({
-                        title: '收藏失败：返回格式错误',
-                        icon: 'none'
-                    });
-                }
-            }).catch((err) => {
-                if (err.code === 'FAVORITE_STALE') return;
-                uni.hideLoading();
-                console.error('收藏云函数调用失败:', err);
-                uni.showToast({
-                    title: '网络错误：' + (err.errMsg || '未知错误'),
-                    icon: 'none'
-                });
-            }).finally(() => { this.isAddingFavorite = false; });
+            const change = beginFavoriteChange('add', { postId, folderId });
+            if (!change) return;
+            this.hideModal();
+            return addFavorite(postId, folderId, this).then(() => {
+                if (change.canNotify()) uni.showToast({ title: '收藏成功', icon: 'success' });
+            }).catch(error => {
+                if (!change.canNotify() || error.code === 'FAVORITE_STALE') return;
+                uni.showToast({ title: error.message || '收藏失败，请重试', icon: 'none' });
+            }).finally(change.finish);
         },
-
 
         // 显示创建收藏夹弹窗
         createFolder: function () {

@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const assert = require('node:assert/strict');
-const policy = require('../uniCloud-aliyun/cloudfunctions/common/app-update');
+const policy = require('../functions/_shared/app-update');
 const root = path.resolve(__dirname, '..');
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
@@ -115,17 +115,6 @@ test('query failure is an error; old request can take platform from context', as
   const target = release({ type: 'native_app', legacy_migration: true });
   const legacy = await policy.checkUpdate({ appid, appVersion: '168', wgtVersion: '1.6.8' }, { OS: 'android' }, cloudMock([target]), 'legacy');
   assert.equal(legacy.code, 102);
-});
-test('actual endpoint adapters use shared code without a second cloud call', async () => {
-  const cloud = cloudMock([release({ version: '1.7.0', type: 'native_app', legacy_migration: true })]);
-  for (const [file, expected] of [['checkAppUpdate/index.js', 0], ['uni-upgrade-center/checkVersion/index.js', 102], ['checkWgtUpdate/index.js', -10]]) {
-    const box = { module: { exports: {} }, exports: {}, uniCloud: cloud,
-      require(name) { assert.equal(name, 'app-update'); return policy; } };
-    vm.runInNewContext(fs.readFileSync(path.join(root, 'uniCloud-aliyun/cloudfunctions', file), 'utf8'), box);
-    const handler = typeof box.module.exports === 'function' ? box.module.exports : box.exports.main;
-    const request = expected === 0 ? local : { ...local, appVersion: '168', wgtVersion: '1.6.8' };
-    assert.equal((await handler(request, { OS: 'android' })).code, expected);
-  }
 });
 
 function clientHarness(options = {}) {
@@ -350,8 +339,8 @@ test('non-App environments do not request updates', async () => {
 test('manifest and route use migrated client, old plugin is absent', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
   // 上方 local 仍固定 1.7.0 验证最低支持版本；正式包版本以当前 manifest 为准。
-  assert.equal(manifest.versionName, '1.8.3');
-  assert.equal(manifest.versionCode, 183);
+  assert.equal(manifest.versionName, '1.8.6');
+  assert.equal(manifest.versionCode, 186);
   assert.ok(manifest['app-plus'].distribute.android.permissions.some(value => value.includes('REQUEST_INSTALL_PACKAGES')));
   assert.ok(!fs.existsSync(path.join(root, 'uni_modules/uni-upgrade-center-app')));
   assert.ok(!fs.readFileSync(path.join(root, 'pages.json'), 'utf8').includes('uni-upgrade-center-app'));

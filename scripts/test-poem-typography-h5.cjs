@@ -3,6 +3,173 @@ const fs = require('node:fs');
 const path = require('node:path');
 const puppeteer = require('puppeteer-core');
 
+// Dispatch a clipboard event on the live Quill root without touching the system clipboard.
+async function checkPoemPaste(page) {
+    const poem = fs.readFileSync(path.join(__dirname, 'fixtures/poem-spacing.txt'), 'utf8').replace(/\r\n/g, '\n');
+    assert.equal(poem.length, 514);
+    await page.setViewport({ width: 360, height: 800, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+    await page.evaluate(() => window.__typographyReview.mount('add', 'light', false, { content: '' }));
+    await page.waitForFunction(() => window.__typographyReview.editor?.ready && window.__typographyReview.instance.appLayout.windowWidth === 360);
+    const result = await page.evaluate(async poem => {
+        const review = window.__typographyReview;
+        const q = document.querySelector('#typography-review .poem-native-editor').__quill;
+        const paste = text => {
+            const data = new DataTransfer();
+            data.setData('text/plain', text);
+            data.setData('text/html', '<p>HTML fallback</p>');
+            const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true });
+            if (q.root.dispatchEvent(event)) throw new Error('Poem paste reached the HTML converter');
+        };
+        q.setSelection(0, 0, 'user');
+        q.format('bold', true, 'user');
+        paste(poem.replace(/\n/g, '\r\n'));
+        await review.editor.$nextTick();
+        await document.fonts.ready;
+        const saved = review.instance.content;
+        const bold = Array.from(q.root.querySelectorAll('p strong'), node => node.textContent);
+        const heights = Array.from(q.root.children, node => node.getBoundingClientRect().height);
+        const caret = q.getSelection().index;
+        q.history.undo();
+        const undone = review.instance.content;
+        q.history.redo();
+        const redone = review.instance.content;
+        q.setSelection(0, 9, 'user');
+        paste('　 \t\u00a0  ');
+        const replaced = review.instance.content;
+        q.history.undo();
+        const restored = review.instance.content;
+        q.setSelection(2, 4, 'user');
+        paste('字'.repeat(1501));
+        return { saved, bold, heights, caret, undone, redone, replaced, restored,
+            afterLimit: review.instance.content, selection: { ...q.getSelection() } };
+    }, poem);
+    assert.equal(result.saved, poem, 'Keep every space when pasting from a code block');
+    assert.deepEqual(result.bold, poem.split('\n').filter(Boolean), 'All lines inherit active bold');
+    assert.equal(result.heights.length, 17);
+    assert.ok(result.heights.every(h => Math.abs(h - result.heights[0]) < 0.1), 'Neither column wraps onto an extra row');
+    assert.equal(result.caret, poem.length);
+    assert.equal(result.undone, '');
+    assert.equal(result.redone, poem);
+    assert.equal(result.replaced, '　 \t\u00a0  ' + poem.slice(9));
+    assert.equal(result.restored, poem);
+    assert.equal(result.afterLimit, poem);
+    assert.deepEqual(result.selection, { index: 2, length: 4 });
+    console.log('Poem paste: 514 characters, 17 lines, formatting, selection, undo/redo and length limit passed.');
+}
+
+// Line width and glyph offsets belong to the paragraph. On detail pages the
+// paragraph itself can also move within the wider title area.
+async function checkHorizontalPoem(page) {
+    const lines = [
+        '', '         绛                             石', '　　   珠                             头',
+        ' 玉 带 林 中 挂             口 衔 宝 玉 生', '     阆 潇 仙                     美 怡 无',
+        '  苑    湘    葩               玉    红    瑕', '         馆                             院',
+        ' 　', '\t花 何 处 有 香 丘 洁', '风从窗前经过'.repeat(5), '  满\u00a0纸', '荒唐言', ''
+    ];
+    const content = lines.join('\n');
+    const end = content.indexOf('\n荒唐言');
+    const saved = {
+        _id: 'concrete-poem', title: '字形诗', author: '林间', isPoem: true, isExpanded: true, content, poemFontSize: 14,
+        poemTextStyles: [
+            { start: 0, end: 1, marginTop: 15 },
+            { start: 1, end: content.indexOf('院') + 1, bold: true },
+            { start: content.indexOf('满'), end, letterSpacing: 2, fontSize: 20 },
+            { start: end, end: end + 1, align: 'right', marginBottom: 10, lineHeight: 2 },
+            { start: content.length - 1, end: content.length, align: 'center', indent: 1, marginTop: 8 }
+        ]
+    };
+    for (const [width, level] of [[320, 'standard'], [360, 'standard'], [390, 'large']]) {
+        await page.setViewport({ width, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+        await page.waitForFunction(width => window.__typographyReview.instance.appLayout.windowWidth === width, {}, width);
+        let reference;
+        for (const kind of ['add', 'preview', 'detail']) {
+            await page.evaluate(async ({ kind, saved, level }) => {
+                const review = window.__typographyReview;
+                await review.mount(kind, 'light', false, saved);
+                review.instance.readFontLevel = level;
+                if (kind === 'detail') Object.assign(review.instance, { isLoading: false, post: saved });
+            }, { kind, saved, level });
+            const selector = '#typography-review ' + (kind === 'add' ? '.ql-editor' : '.post-content .poem-rich-text');
+            await page.waitForFunction(selector => document.querySelector(selector)?.textContent.includes('荒唐言'), {}, selector);
+            const layout = await page.$eval(selector, async root => {
+                await document.fonts.ready;
+                const box = root.getBoundingClientRect();
+                const glyphs = [];
+                const range = document.createRange();
+                const paragraphs = Array.from(root.children, el => {
+                    const { left, width } = el.getBoundingClientRect();
+                    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+                    while (walker.nextNode()) {
+                        const node = walker.currentNode;
+                        for (let i = 0; i < node.length; i++) {
+                            if (!node.data[i].trim()) continue;
+                            range.setStart(node, i);
+                            range.setEnd(node, i + 1);
+                            const rect = range.getBoundingClientRect();
+                            glyphs.push({ char: node.data[i], x: rect.left - left, y: rect.top - box.top });
+                        }
+                    }
+                    return { left, width, align: getComputedStyle(el).textAlign, text: el.textContent };
+                });
+                return { left: box.left, width: box.width, paragraphs, glyphs };
+            });
+            const label = width + ' ' + level + ' ' + kind;
+            assert.deepEqual(layout.paragraphs.map(p => p.text), lines.map(line => line || (kind === 'add' ? '' : '\u00a0')), label + ' preserves spaces and empty lines');
+            if (!reference) reference = layout;
+            if (kind === 'detail') {
+                const edges = await page.$eval('#typography-review .post-detail-wrapper', wrapper => {
+                    const title = wrapper.querySelector('.post-title').getBoundingClientRect();
+                    return [title.left, wrapper.querySelector('.poem-author').getBoundingClientRect().left, title.width];
+                });
+                assert.deepEqual(edges, [layout.left, layout.left, layout.width], label + ' uses the full title and author area');
+            } else {
+                assert.ok(Math.abs(layout.width - reference.width) < 0.1, label + ' has the same line width');
+            }
+            layout.paragraphs.forEach(({ left, width }, i) => {
+                const align = reference.paragraphs[i].align;
+                const room = layout.width - reference.width;
+                const offset = align === 'right' ? room : align === 'center' ? room / 2 : 0;
+                assert.ok(Math.abs(width - reference.width) < 0.1, label + ' keeps editor line width in paragraph ' + i);
+                assert.ok(Math.abs(left - layout.left - offset) < 0.1, label + ' positions ' + align + ' paragraph ' + i);
+            });
+            assert.equal(layout.glyphs.length, reference.glyphs.length);
+            layout.glyphs.forEach(({ char, x, y }, i) => {
+                const expected = reference.glyphs[i];
+                assert.equal(char, expected.char);
+                assert.ok(Math.abs(x - expected.x) < 0.1 && Math.abs(y - expected.y) < 0.1,
+                    label + ' ' + char + ' at ' + [x, y] + ' vs editor ' + [expected.x, expected.y]);
+            });
+        }
+        await checkDetailAlignment(page, width);
+    }
+    console.log('Horizontal poem: editor, expanded preview and detail agree on glyph positions and wrapping.');
+}
+
+async function checkDetailAlignment(page, width) {
+    const { expected, actual } = await page.evaluate(async () => {
+        const vm = window.__typographyReview.instance;
+        const block = {
+            subtitle: '对齐示例', content: '左边\n中间\n右边',
+            poemTextStyles: [{ start: 2, end: 3, align: 'left' }, { start: 5, end: 6, align: 'center' }, { start: 8, end: 9, align: 'right' }]
+        };
+        vm.post = { ...vm.post, isSeries: true, seriesBlocks: [block] };
+        await vm.$nextTick();
+        await document.fonts.ready;
+        const wrapper = document.querySelector('#typography-review .post-detail-wrapper');
+        const anchors = rect => [rect.left, (rect.left + rect.right) / 2, rect.right];
+        const expected = anchors(wrapper.querySelector('.post-title').getBoundingClientRect());
+        const actual = Array.from(wrapper.querySelectorAll('.series-poem-block .poem-rich-run'), (run, i) => {
+            const range = document.createRange();
+            range.selectNodeContents(run);
+            return anchors(range.getBoundingClientRect())[i];
+        });
+        return { expected, actual };
+    });
+    assert.equal(actual.length, 3);
+    actual.forEach((x, i) => assert.ok(Math.abs(x - expected[i]) < 0.1,
+        width + ' detail series ' + ['left', 'center', 'right'][i] + ' text at ' + x + ', expected ' + expected[i]));
+}
+
 async function main() {
     const browser = await puppeteer.launch({
         executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true
@@ -475,6 +642,8 @@ async function main() {
         assert.equal(await page.$$eval('#typography-review [id="review-post-detail"]', elements => elements.length), 1, 'Overlay host does not inherit the page id');
         await page.evaluate(() => window.__typographyReview.instance.isLoading = false);
         assert.equal(await page.$eval('#typography-review .post-detail-page', el => el.getAttribute('data-review-page')), 'detail');
+        await checkHorizontalPoem(page);
+        await checkPoemPaste(page);
         assert.deepEqual(attributeWarnings, [], 'Detail updates do not emit fragment attribute warnings');
         console.log('Poem selection H5: selection formatting, typography tools, discussion quote insertion and scrolling, independent body/quote formats, cross-block painter, light/dark, draft restoration, preview, series formatting and detail route attributes passed.');
         console.log(`Screenshots: ${output}`);

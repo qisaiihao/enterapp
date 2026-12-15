@@ -1,9 +1,11 @@
-// 业务确认框与操作菜单适配器。原生权限授权不经过此模块。
+// 业务弹层适配器。原生权限授权不经过此模块。
 const pages = new Map();
 let installed = false;
 let nativeModal;
 let nativeSheet;
 let activeOwner = null;
+let toast = null;
+let toastTimer;
 
 export function isDangerousOverlayAction(text = '') {
   return /删除|清空|移除|解绑|拉黑|注销/.test(text);
@@ -32,6 +34,59 @@ function callback(fn, value) {
   } catch (error) {
     console.error('[app-overlay] callback failed', error);
   }
+}
+
+// 轻提示不进入确认框队列。相邻两次调用直接替换，旧操作的 hideLoading 不关闭结果提示。
+function displayToast(value) {
+  clearTimeout(toastTimer);
+  toast = value;
+  pages.get(currentOwner())?.renderToast?.(value);
+}
+
+function showFeedback(method, options = {}) {
+  const loading = method === 'showLoading';
+  const title = String(options.title ?? '');
+  displayToast({
+    loading,
+    title: loading ? title.replace(/(?:\.{3}|…+)$/, '') || '加载中' : title,
+    icon: loading ? 'loading' : options.icon || 'success',
+    mask: !!options.mask
+  });
+  if (!loading) {
+    toastTimer = setTimeout(() => {
+      displayToast({ ...toast, mask: false, leaving: true });
+      // 与 styles/overlay-motion.css 的退出时长一致。
+      toastTimer = setTimeout(() => displayToast(null), 120);
+    }, options.duration ?? 1500);
+  }
+  return feedbackResult(method, options);
+}
+
+function hideFeedback(method, options = {}) {
+  if (toast && toast.loading === (method === 'hideLoading')) displayToast(null);
+  return feedbackResult(method, options);
+}
+
+function feedbackResult(method, options) {
+  const result = { errMsg: method + ':ok' };
+  if (![options.success, options.fail, options.complete].some(fn => typeof fn === 'function')) {
+    return Promise.resolve(result);
+  }
+  Promise.resolve().then(() => {
+    callback(options.success, result);
+    callback(options.complete, result);
+  });
+}
+
+function activatePage(owner) {
+  if (activeOwner === owner) return;
+  if (activeOwner) {
+    // 操作完成后立即返回时，普通提示在新页面显示剩余时间，加载和拦截点击的遮罩留在原页。
+    if (toast?.loading || toast?.mask || toast?.leaving) displayToast(null);
+    else pages.get(activeOwner)?.renderToast?.(null);
+  }
+  activeOwner = owner;
+  if (owner) pages.get(owner)?.renderToast?.(toast);
 }
 
 function finish(owner, request, result, failed = false) {
@@ -78,13 +133,35 @@ export function installAppOverlays() {
   nativeSheet = uni.showActionSheet.bind(uni);
   uni.showModal = options => requestOverlay('dialog', options);
   uni.showActionSheet = options => requestOverlay('sheet', options);
+  uni.showToast = options => showFeedback('showToast', options);
+  uni.hideToast = options => hideFeedback('hideToast', options);
+  uni.showLoading = options => showFeedback('showLoading', options);
+  uni.hideLoading = options => hideFeedback('hideLoading', options);
+
+  // 复制成功后由业务回调展示文案，避免平台再弹一次“内容已复制”。
+  uni.addInterceptor?.('setClipboardData', {
+    invoke(options) { options.showToast = false; },
+    // #ifdef MP-WEIXIN
+    success(result) {
+      wx.hideToast({ noConflict: true });
+      return result;
+    }
+    // #endif
+  });
 }
 
-export function registerOverlayHost(owner, update) {
+export function registerOverlayHost(owner, update, updateToast) {
   const state = pageState(owner);
   state.render = update;
+  state.renderToast = updateToast;
   render(state);
-  return () => { if (state.render === update) state.render = null; };
+  if (owner === currentOwner()) updateToast?.(toast);
+  return () => {
+    if (state.render === update) {
+      state.render = null;
+      state.renderToast = null;
+    }
+  };
 }
 
 export function resolveOverlayOwner(component) {
@@ -143,14 +220,14 @@ export function closePageOverlays(owner, unload = false) {
 }
 
 export const appOverlayPageMixin = {
-  onLoad() { activeOwner = this; },
-  onShow() { activeOwner = this; },
+  onLoad() { activatePage(this); },
+  onShow() { activatePage(this); },
   onHide() {
-    if (activeOwner === this) activeOwner = null;
+    if (activeOwner === this) activatePage(null);
     closePageOverlays(this);
   },
   onUnload() {
-    if (activeOwner === this) activeOwner = null;
+    if (activeOwner === this) activatePage(null);
     closePageOverlays(this, true);
   },
   onBackPress(event = {}) {

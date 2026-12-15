@@ -49,12 +49,12 @@
                 <text class="loading-text">加载中...</text>
             </view>
 
-            <view v-else-if="messages.length === 0" class="empty-container">
+            <view v-else-if="visibleMessages.length === 0" class="empty-container">
                 <image class="empty-icon" src="/static/images/icons/empty-message.svg" mode="aspectFit"></image>
                 <text class="empty-text">暂无消息通知</text>
             </view>
 
-            <view class="message-item-wrapper" v-for="(item, index) in messages" :key="item._id">
+            <view class="message-item-wrapper" v-for="item in visibleMessages" :key="item._id">
                 <!-- 左滑操作按钮 -->
                 <view class="swipe-actions" :class="{ 'swipe-actions-show': item.isSwipeOpen }">
                     <view class="action-btn delete-btn" @tap.stop="deleteMessage" :data-messageid="item._id">
@@ -69,7 +69,7 @@
                       @touchstart="onTouchStart" 
                       @touchmove="onTouchMove" 
                       @touchend="onTouchEnd"
-                      :data-index="index">
+                      :data-index="item.sourceIndex">
                     <!-- 用户头像 -->
                     <image class="user-avatar"
                            :src="getMessageAvatar(item)"
@@ -103,7 +103,7 @@
 
 
             <!-- 没有更多 -->
-            <view v-if="!hasMore && messages.length > 0" class="no-more">
+            <view v-if="!hasMore && visibleMessages.length > 0" class="no-more">
                 <text>没有更多消息了</text>
             </view>
         </scroll-view>
@@ -124,7 +124,7 @@ import {
     deleteMessageById,
     clearMessages
 } from '../../api-cache/messages.js';
-import { toggleFollow } from '../../api-cache/following.js';
+import followInteraction from '@/mixins/followInteraction.js';
 import fileUrlCache from '../../cache/core/file-url.js';
 import unreadBadge from '../../cache/stores/unread-badge.js';
 import followCache from '../../cache/stores/follow.js';
@@ -137,9 +137,11 @@ import { requireLogin } from '../../utils/authHelper.js';
 import { invalidatePostDetail } from '../../api-cache/post.js';
 
 export default {
+    mixins: [followInteraction],
     data() {
         return {
             messages: [],
+            removingMessageIds: [],
             isLoading: false,
             isRefreshing: false,
             hasLoaded: false,
@@ -162,6 +164,11 @@ export default {
         };
     },
     computed: {
+        // 保留原始下标，滑动操作和回关等更新在删除回滚后仍然有效。
+        visibleMessages() {
+            return this.messages.map((item, sourceIndex) => ({ ...item, sourceIndex }))
+                .filter(item => !this.removingMessageIds.includes(item._id));
+        },
         messagePageStyle() {
             return Object.assign({}, this.appThemeVars || {}, this.pageInlineStyle || {});
         },
@@ -178,6 +185,9 @@ export default {
         const viewer = getMessageViewer();
         if (viewer !== this._messageViewer) {
             this._messageViewer = viewer;
+            this.removingMessageIds = [];
+            this._moreAfterRemoval = null;
+            this._deletedMessageIds = new Set();
             this._markAllReadTask = null;
             this._messageSnapshot = null;
             this.setData({ messages: [], page: 0, hasMore: true, hasLoaded: false, unreadCount: 0 });
@@ -461,6 +471,10 @@ export default {
         // 滚动到底部加载更多
         handleScrollToLower() {
             if (this.page > 0 && this.hasMore && !this.isLoading) {
+                if (this.removingMessageIds.length) {
+                    this._moreAfterRemoval = this.activeTab;
+                    return;
+                }
                 this.loadMessages();
             }
         },
@@ -494,6 +508,8 @@ export default {
             this._messageRequestId = requestId;
             const isCurrent = () => this._messageRequestId === requestId && getMessageViewer() === viewer;
             const page = reset ? 0 : this.page;
+            const deletion = this._deleteRevision;
+            const offsetChanged = () => !reset && deletion !== this._deleteRevision;
             const type = this.activeTab === 'all' ? null : this.activeTab;
             const cached = reset ? getCachedMessages({ type, pageSize: this.PAGE_SIZE }) : undefined;
             this.isLoading = true;
@@ -504,14 +520,14 @@ export default {
                     this.applyMessages(cached.messages, page, cached.unreadCount, { cached: true });
                 }
                 const result = await getMessagesWithCache({
-                    page, pageSize: this.PAGE_SIZE, type, context: this, forceRefresh
+                    page, skip: reset ? 0 : this.messages.length, pageSize: this.PAGE_SIZE, type, context: this, forceRefresh
                 });
-                if (isCurrent() && (!reset || result !== this._messageSnapshot)) {
+                if (isCurrent() && !offsetChanged() && (!reset || result !== this._messageSnapshot)) {
                     if (reset) this._messageSnapshot = result;
                     this.applyMessages(result.messages, page, result.unreadCount);
                 }
             } catch (err) {
-                if (!isCurrent()) return;
+                if (!isCurrent() || offsetChanged()) return;
                 console.error('获取消息失败:', err);
                 if (forceRefresh || !this.hasLoaded || !reset) {
                     let errorMessage = '获取消息失败';
@@ -527,6 +543,8 @@ export default {
             } finally {
                 if (isCurrent()) {
                     this.setData({ isLoading: false, hasLoaded: true });
+                    // 翻页途中确认删除时，旧偏移可能漏掉一条被前移的消息。
+                    if (offsetChanged()) this.handleScrollToLower();
                 }
             }
         },
@@ -547,6 +565,10 @@ export default {
         },
 
         applyMessages(rows, page, unreadCount, { cached = false } = {}) {
+            // 删除前发出的请求可能迟到。分页按已展示的实际偏移继续，避免跳过被前移的消息。
+            const hasMore = rows.length === this.PAGE_SIZE;
+            const existing = new Set(page === 0 ? [] : this.messages.map(msg => msg._id));
+            rows = rows.filter(msg => !this._deletedMessageIds?.has(msg._id) && !existing.has(msg._id));
             const markAllTask = this._markAllReadTask;
             const unreadIds = cached ? [] : rows.filter(msg => !msg.isRead).map(msg => msg._id);
             // 格式化后的文字、头像和已读状态都只写入页面副本。
@@ -623,7 +645,7 @@ export default {
             this.setData({
                 messages: allMessages,
                 page: page + 1,
-                hasMore: newMessages.length === this.PAGE_SIZE,
+                hasMore,
                 unreadCount: cached || markAllTask ? 0 : unreadCount || 0,
                 hasLoaded: true
             });
@@ -775,30 +797,34 @@ export default {
         deleteMessage: function (e) {
             const messageId = e.currentTarget.dataset.messageid;
             const viewer = this._messageViewer;
+            if (!messageId || this.removingMessageIds.includes(messageId)) return;
             uni.showModal({
                 title: '确认删除',
                 content: '确定要删除这条消息吗？',
-                success: (res) => {
-                    if (res.confirm && viewer && viewer === getMessageViewer()) {
-                        deleteMessageById(messageId, this).then(() => {
-                                if (this._messageViewer !== viewer || getMessageViewer() !== viewer) return;
-                                this.messages = this.messages.filter(msg => msg._id !== messageId);
-                                // 关闭滑动操作
-                                this.closeAllSwipeActions();
-                                this.loadMessages({ reset: true });
-                                uni.showToast({
-                                    title: '删除成功',
-                                    icon: 'success'
-                                });
-                            }).catch((err) => {
-                                console.error('删除消息失败:', err);
-                                uni.showToast({
-                                    title: err.message || '删除失败',
-                                    icon: 'none'
-                                });
-                            });
+                success: async (res) => {
+                    const current = () => viewer && viewer === this._messageViewer && viewer === getMessageViewer();
+                    if (!res.confirm || !current() || this.removingMessageIds.includes(messageId) ||
+                        !this.messages.some(item => item._id === messageId)) return;
+                    this.closeAllSwipeActions();
+                    this._deleteRevision = (this._deleteRevision || 0) + 1;
+                    this.removingMessageIds.push(messageId);
+                    try {
+                        await deleteMessageById(messageId, this);
+                        if (!current()) return;
+                        this._deletedMessageIds.add(messageId);
+                        this.messages = this.messages.filter(item => item._id !== messageId);
+                    } catch (error) {
+                        if (current()) uni.showToast({ title: error.message || '删除失败', icon: 'none' });
+                    } finally {
+                        if (current()) {
+                            this.removingMessageIds = this.removingMessageIds.filter(id => id !== messageId);
+                            if (!this.removingMessageIds.length && (this._moreAfterRemoval === this.activeTab || !this.messages.length)) {
+                                this._moreAfterRemoval = null;
+                                this.handleScrollToLower();
+                            }
                         }
                     }
+                }
             });
         },
 
@@ -886,33 +912,17 @@ export default {
         // 关注回关
         followBack: function (e) {
             const userId = e.currentTarget.dataset.userId;
-            const viewer = this._messageViewer;
-            if (userId && viewer && getMessageViewer() === viewer) {
-                toggleFollow(userId, {
-                    context: this,
-                    pageTag: 'messages:toggle-follow'
-                }).then((result) => {
-                        if (this._messageViewer !== viewer || getMessageViewer() !== viewer) return;
-                        this.messages.forEach(msg => {
-                            if (msg.type === 'follow' && msg.fromUserId === userId) {
-                                msg.isFollowing = result.isFollowing;
-                                msg.isMutual = result.isMutual;
-                            }
-                        });
-                        
-                        const message = result.isFollowing ? '关注成功' : '取消关注';
-                        uni.showToast({
-                            title: message,
-                            icon: 'success'
-                        });
-                }).catch((err) => {
-                    console.error('关注操作失败:', err);
-                    uni.showToast({
-                        title: err.message || '操作失败',
-                        icon: 'none'
-                    });
-                });
-            }
+            if (!this._messageViewer || getMessageViewer() !== this._messageViewer) return;
+            const item = this.messages.find(msg => msg.type === 'follow' && msg.fromUserId === userId);
+            if (!item) return;
+            return this.changeFollow(userId, { isFollowing: item.isFollowing, isFollowedByAuthor: true });
+        },
+
+        applyFollowChange(change) {
+            if (this._messageViewer !== change.userId) return;
+            this.messages = this.messages.map(item => item.type === 'follow' && item.fromUserId === change.targetUserId
+                ? { ...item, isFollowing: change.isFollowing, isMutual: change.isMutualFollow }
+                : item);
         },
 
         // 检查关注状态（优化：使用缓存批量查询，避免频繁调用云函数）
@@ -941,7 +951,7 @@ export default {
                     const status = statuses[msg.fromUserId];
                     if (status?.isFollowing !== undefined) {
                         msg.isFollowing = status.isFollowing;
-                        msg.isMutual = status.isMutual;
+                        msg.isMutual = status.isMutualFollow;
                     }
                 });
             }).catch(err => {

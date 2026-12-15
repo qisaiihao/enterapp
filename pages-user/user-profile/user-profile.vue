@@ -79,13 +79,12 @@
                                 v-if="showFollowButton"
                                 :class="['follow-btn', isMutualFollow ? 'mutual' : (isFollowing ? 'following' : '')]"
                                 @tap="onFollowTap"
-                                :loading="followPending"
                                 :disabled="followPending"
                             >
-                                {{ isMutualFollow ? '互相关注' : (isFollowing ? '已关注' : '关注') }}
+                                {{ isMutualFollow ? '互相关注' : (isFollowing ? '已关注' : (isFollowedByAuthor ? '回关' : '关注')) }}
                             </button>
                             <view v-if="!showFollowButton && isMutualFollow" class="mutual-indicator">互相关注</view>
-                            <view v-else-if="!showFollowButton && isFollowedByTarget" class="followed-indicator">TA关注了你</view>
+                            <view v-else-if="!showFollowButton && isFollowedByAuthor" class="followed-indicator">TA关注了你</view>
                             <button
                                 v-if="showBlockButton"
                                 :class="['block-btn', isBlocked ? 'blocked' : '']"
@@ -373,14 +372,13 @@ import PostItem from '@/components/PostItem.vue';
 import { normalizeAppBackgroundMode, normalizeAppBackgroundUrl } from '@/utils/appBackground.js';
 import { resolvePostAuthorAvatar, resolveUserObjectAvatar } from '@/utils/defaultAvatar.js';
 import {
-    checkFollowRelation,
     checkBlockRelation,
     toggleBlockRelation,
     getFollowCounts
 } from '@/api-cache/relation.js';
 import { formatRelativeTime } from '../../utils/time.js';
 import avatarCache from '../../cache/stores/avatar.js';
-import followCache from '../../cache/stores/follow.js';
+import followInteraction from '@/mixins/followInteraction.js';
 import { previewImage } from '../../utils/imagePreview.js';
 import favoriteRefresh from '@/mixins/favoriteRefresh.js';
 import { captureFavoriteRead } from '@/cache/favorites.js';
@@ -460,7 +458,7 @@ export default {
         PortfolioBook,
         PostItem
     },
-    mixins: [postGalleryMixin, favoriteRefresh],
+    mixins: [postGalleryMixin, favoriteRefresh, followInteraction],
     data() {
         return {
             userInfo: {
@@ -482,7 +480,7 @@ export default {
 
             showFollowButton: false,
             isFollowing: false,
-            isFollowedByTarget: false,
+            isFollowedByAuthor: false,
             isMutualFollow: false,
             followPending: false,
             
@@ -1065,7 +1063,7 @@ export default {
                 this.setData({
                     showFollowButton: false,
                     isFollowing: false,
-                    isFollowedByTarget: false,
+                    isFollowedByAuthor: false,
                     isMutualFollow: false
                 });
                 return;
@@ -1073,7 +1071,7 @@ export default {
             this.setData({
                 showFollowButton: true,
                 isFollowing: false,
-                isFollowedByTarget: false,
+                isFollowedByAuthor: false,
                 isMutualFollow: false
             });
             this.fetchFollowStatusWithCache(targetUserId);
@@ -1086,7 +1084,7 @@ export default {
                 this.setData({
                     showFollowButton: false,
                     isFollowing: false,
-                    isFollowedByTarget: false,
+                    isFollowedByAuthor: false,
                     isMutualFollow: false
                 });
                 return;
@@ -1094,115 +1092,10 @@ export default {
             this.setData({
                 showFollowButton: true,
                 isFollowing: false,
-                isFollowedByTarget: false,
+                isFollowedByAuthor: false,
                 isMutualFollow: false
             });
             this.fetchFollowStatusWithCache(targetUserId);
-        },
-
-        fetchFollowStatusWithCache: function (targetOpenid) {
-            if (!targetOpenid) {
-                return;
-            }
-            const request = this.beginGuardedRequest('followStatusToken', targetOpenid);
-            const currentUserId = this.getCurrentUserId();
-            if (!currentUserId) {
-                return;
-            }
-
-            // 使用缓存获取关注状态
-            followCache.getFollowStatus(currentUserId, targetOpenid).then((followData) => {
-                if (!this.isGuardedRequestCurrent('followStatusToken', request) || targetOpenid !== request.targetUserId) {
-                    return;
-                }
-                if (followData) {
-                    this.setData({
-                        isFollowing: followData.isFollowing,
-                        isFollowedByTarget: followData.isFollowedByAuthor,
-                        isMutualFollow: followData.isMutualFollow
-                    });
-                }
-            });
-        },
-
-        fetchFollowStatus: function (targetOpenid) {
-            if (!targetOpenid) {
-                return;
-            }
-            const request = this.beginGuardedRequest('followStatusToken', targetOpenid);
-            checkFollowRelation({
-                targetOpenid,
-                context: this,
-                pageTag: 'user-profile:check-follow'
-            }).then((result) => {
-                if (!this.isGuardedRequestCurrent('followStatusToken', request) || targetOpenid !== request.targetUserId) {
-                    return;
-                }
-                this.setData({
-                    isFollowing: !!result.isFollowing,
-                    isFollowedByTarget: !!result.isFollower,
-                    isMutualFollow: !!result.isMutual
-                });
-            }).catch((err) => {
-                if (this.isGuardedRequestCurrent('followStatusToken', request)) {
-                    console.error('检查关注状态调用失败:', err);
-                }
-            });
-        },
-
-        onFollowTap: function () {
-            if (this.followPending) {
-                return;
-            }
-            const targetOpenid = this.targetUserId;
-            if (!targetOpenid) {
-                return;
-            }
-            const currentUserId = this.getCurrentUserId();
-            if (!currentUserId) {
-                uni.showToast({
-                    title: '请先登录',
-                    icon: 'none'
-                });
-                return;
-            }
-            this.setData({
-                followPending: true
-            });
-
-            // 使用缓存切换关注状态
-            followCache
-                .toggleFollowStatus(currentUserId, targetOpenid)
-                .then((followData) => {
-                    if (followData) {
-                        this.setData({
-                            isFollowing: followData.isFollowing,
-                            isFollowedByTarget: followData.isFollowedByAuthor,
-                            isMutualFollow: followData.isMutualFollow
-                        });
-                        uni.showToast({
-                            title: followData.isFollowing ? '关注成功' : '已取消关注',
-                            icon: 'success'
-                        });
-                    } else {
-                        uni.showToast({
-                            title: '操作失败',
-                            icon: 'none'
-                        });
-                    }
-                })
-                .catch((err) => {
-                    console.error('切换关注状态失败:', err);
-                    uni.showToast({
-                        title: '网络错误',
-                        icon: 'none'
-                    });
-                })
-                .finally(() => {
-                    this.setData({
-                        followPending: false
-                    });
-                });
         },
 
         getCurrentUserId: function () {
@@ -1695,10 +1588,6 @@ export default {
             }).catch((err) => {
                 if (this.isGuardedRequestCurrent('followCountsToken', request)) {
                     console.error('获取关注数调用失败:', err);
-                    this.setData({
-                        followingCount: 0,
-                        followerCount: 0
-                    });
                 }
             });
         }

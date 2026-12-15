@@ -24,7 +24,7 @@
         </view>
 
         <!-- 空状态：确认没有数据时才显示 -->
-        <view v-else-if="posts.length === 0 && hasEverLoaded && !isLoading" class="empty-state">
+        <view v-else-if="posts.length === 0 && hasEverLoaded && !isLoading" v-show="!hideEmpty" class="empty-state">
             <view class="empty-text">{{ emptyText }}</view>
             <view class="empty-subtext">{{ emptySubtext }}</view>
         </view>
@@ -36,6 +36,9 @@
                     <post-item
                         v-for="entry in leftColumnPosts"
                         :key="entry.item && entry.item._id ? entry.item._id : entry.index"
+                        :class="{ 'comment-preview-card': entry.item && entry.item.commentCount > 0 }"
+                        :data-index="entry.index"
+                        preview-enabled
                         :item="entry.item"
                         :index="entry.index"
                         :swiper-height="swiperHeights[entry.index]"
@@ -60,6 +63,9 @@
                     <post-item
                         v-for="entry in rightColumnPosts"
                         :key="entry.item && entry.item._id ? entry.item._id : entry.index"
+                        :class="{ 'comment-preview-card': entry.item && entry.item.commentCount > 0 }"
+                        :data-index="entry.index"
+                        preview-enabled
                         :item="entry.item"
                         :index="entry.index"
                         :swiper-height="swiperHeights[entry.index]"
@@ -85,6 +91,9 @@
                 <post-item
                     v-for="(item, index) in posts"
                     :key="item && item._id ? item._id : index"
+                    :class="{ 'comment-preview-card': item && item.commentCount > 0 }"
+                    :data-index="index"
+                    preview-enabled
                     :item="item"
                     :index="index"
                     :swiper-height="swiperHeights[index]"
@@ -123,6 +132,7 @@
 import skeleton from '@/components/skeleton/skeleton';
 import PostItem from '@/components/PostItem.vue';
 import { getWindowInfoCompat } from '@/utils/system-info.js';
+import { watchVisibleCommentPreviews } from '@/utils/visibleCommentPreviews.js';
 
 export default {
     name: 'FeedList',
@@ -132,6 +142,8 @@ export default {
     },
     emits: ['avatar-error', 'avatar-load', 'navigate-to-user', 'preview-image', 'image-error', 'image-load', 'tag-click', 'vote', 'comment-click', 'like-icon-error', 'inner-swiper-touch-change', 'refresh', 'load-more', 'scroll-top', 'touch-start', 'touch-move', 'touch-end'],
     props: {
+        previewActive: Boolean,
+        hideEmpty: Boolean,
         // 帖子列表
         posts: {
             type: Array,
@@ -253,12 +265,9 @@ export default {
         }
     },
     mounted() {
-        console.log('📋 [FeedList] mounted');
-        console.log('📋 [FeedList] posts:', this.posts);
-        console.log('📋 [FeedList] posts.length:', this.posts?.length || 0);
-        console.log('📋 [FeedList] isLoading:', this.isLoading);
-        console.log('📋 [FeedList] hasEverLoaded:', this.hasEverLoaded);
-        console.log('📋 [FeedList] listType:', this.listType);
+        watchVisibleCommentPreviews(this,
+            () => this.previewActive && !this.refresherTriggered && this.posts,
+            () => this.useTwoColumnLayout);
     },
     watch: {
         posts: {

@@ -3,7 +3,7 @@
     <view class="container favorite-content-page" :class="{ 'favorite-content-page--wide': isWideLayout }" :data-app-theme="appThemeMode" :style="[appThemeVars, readFontVars]">
 
         <!-- 收藏内容列表 -->
-        <view v-if="favorites.length > 0" id="favorite-list-container" class="favorites-container" :class="{ 'favorites-container--masonry': useTwoColumnFavorites, 'favorites-container--single-wide': isSingleWideFavorite }">
+        <view v-if="visibleFavorites.length > 0" id="favorite-list-container" class="favorites-container" :class="{ 'favorites-container--masonry': useTwoColumnFavorites, 'favorites-container--single-wide': isSingleWideFavorite }">
             <view v-if="useTwoColumnFavorites" class="app-masonry-columns favorite-masonry">
                 <view class="app-masonry-column">
                     <view :class="'post-item-wrapper ' + (entry.item.isOriginal ? 'original-post' : '')" v-for="entry in leftColumnFavorites" :key="entry.item.favoriteId || entry.item._id || entry.index">
@@ -207,7 +207,7 @@
             </view>
 
             <block v-else>
-                <view :class="'post-item-wrapper ' + (item.isOriginal ? 'original-post' : '')" v-for="(item, index) in favorites" :key="item.favoriteId || item._id">
+                <view :class="'post-item-wrapper ' + (item.isOriginal ? 'original-post' : '')" v-for="(item, index) in visibleFavorites" :key="item.favoriteId || item._id">
                     <view class="more-menu-btn-top-right" @tap.stop.prevent="showFavoriteActions(item)">
                         <view class="more-menu-dots-small">
                             <view class="dot-small"></view>
@@ -326,13 +326,13 @@
 
 
         <!-- 加载更多 / 没有更多 -->
-        <view v-if="favorites.length > 0 && isLoadingMore" class="loading-more">
+        <view v-if="visibleFavorites.length > 0 && isLoadingMore" class="loading-more">
             <text>加载中...</text>
         </view>
-        <view v-else-if="favorites.length > 0 && hasMore && !isLoading" class="no-more">
+        <view v-else-if="visibleFavorites.length > 0 && hasMore && !isLoading" class="no-more">
             <text class="load-more-action" @tap="onManualLoadMore">加载更多</text>
         </view>
-        <view v-else-if="favorites.length > 0 && !hasMore && !isLoading" class="no-more">
+        <view v-else-if="visibleFavorites.length > 0 && !hasMore && !isLoading" class="no-more">
             <text>没有更多了</text>
         </view>
     </view>
@@ -347,6 +347,7 @@ import { formatRelativeTime } from '../../utils/time.js';
 import { previewImage } from '../../utils/imagePreview.js';
 import { getMyFavorites } from '../../api-cache/favorites.js';
 import FavoriteActionMenu from '@/components/FavoriteActionMenu.vue';
+import { visibleFavoriteRows } from '@/utils/favoriteInteraction.js';
 import postGalleryMixin from '../../mixins/postGallery.js';
 import favoriteRefresh from '@/mixins/favoriteRefresh.js';
 import { captureFavoriteRead, staleFavoriteError } from '@/cache/favorites.js';
@@ -376,18 +377,21 @@ export default {
         };
     },
     computed: {
+        visibleFavorites() {
+            return visibleFavoriteRows(this.favorites);
+        },
         useTwoColumnFavorites() {
-            return !!(this.appLayout && this.appLayout.feedColumns >= 2 && Array.isArray(this.favorites) && this.favorites.length > 1);
+            return !!(this.appLayout && this.appLayout.feedColumns >= 2 && this.visibleFavorites.length > 1);
         },
         isSingleWideFavorite() {
-            return !!(this.appLayout && this.appLayout.feedColumns >= 2 && Array.isArray(this.favorites) && this.favorites.length === 1);
+            return !!(this.appLayout && this.appLayout.feedColumns >= 2 && this.visibleFavorites.length === 1);
         },
         viewportFillWatchKey() {
             const layout = this.appLayout || {};
             return `${layout.feedColumns || 1}:${layout.windowWidth || 0}:${layout.windowHeight || 0}`;
         },
         leftColumnFavorites() {
-            const list = Array.isArray(this.favorites) ? this.favorites : [];
+            const list = this.visibleFavorites;
             const out = [];
             for (let i = 0; i < list.length; i += 2) {
                 out.push({ item: list[i], index: i });
@@ -395,7 +399,7 @@ export default {
             return out;
         },
         rightColumnFavorites() {
-            const list = Array.isArray(this.favorites) ? this.favorites : [];
+            const list = this.visibleFavorites;
             const out = [];
             for (let i = 1; i < list.length; i += 2) {
                 out.push({ item: list[i], index: i });
@@ -531,7 +535,6 @@ export default {
             const current = captureFavoriteRead();
             if (isRefresh) {
                 this.setData({
-                    favorites: [],
                     swiperHeights: {},
                     imageClampHeights: {}
                 });
@@ -595,8 +598,8 @@ export default {
 
                 // 处理分页数据，避免重复
                 const allFavorites = page === 0 || isRefresh ? newFavorites : (() => {
-                    const existingIds = new Set(this.favorites.map(p => p._id));
-                    const uniqueNewList = newFavorites.filter(p => p && p._id && !existingIds.has(p._id));
+                    const existingIds = new Set(this.favorites.map(p => p.favoriteId || p._id));
+                    const uniqueNewList = newFavorites.filter(p => p && !existingIds.has(p.favoriteId || p._id));
                     return this.favorites.concat(uniqueNewList);
                 })();
 
@@ -671,7 +674,7 @@ export default {
             // 获取当前图片的上下文信息
             const { postindex, imgindex } = e.currentTarget.dataset;
             if (postindex !== undefined && imgindex !== undefined) {
-                const favorite = this.favorites[postindex];
+                const favorite = this.visibleFavorites[postindex];
                 console.error('【收藏夹】图片加载失败的上下文:', {
                     postId: favorite ? favorite._id : 'unknown',
                     postTitle: favorite ? favorite.title : 'unknown',
@@ -699,13 +702,8 @@ export default {
             // 设置默认头像
             const { postindex } = e.currentTarget.dataset;
             if (postindex !== undefined) {
-                const favorites = this.favorites;
-                if (favorites[postindex]) {
-                    favorites[postindex].postAuthorAvatar = '/images/avatar.png'; // 使用默认头像
-                    this.setData({
-                        favorites: favorites
-                    });
-                }
+                const favorite = this.visibleFavorites[postindex];
+                if (favorite) favorite.postAuthorAvatar = '/images/avatar.png';
             }
         },
 

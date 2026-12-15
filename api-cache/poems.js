@@ -51,42 +51,10 @@ async function getFollowingPoems({
   const userSuffix = filterByUserId ? `:user:${filterByUserId}` : '';
   const key = buildCacheKey({ page, pageSize }) + userSuffix;
 
-  // 如果强制刷新，使用时间戳作为缓存键的一部分来绕过缓存
-  const cacheKey = forceRefresh && page === 0 ? `${key}:ts:${Date.now()}` : key;
-
-  console.log('🔍 [poems] 请求数据 - key:', cacheKey, 'forceRefresh:', forceRefresh);
-
-  // 第一页且强制刷新时，跳过缓存直接调用云函数
-  if (page === 0 && forceRefresh) {
-    console.log('🔍 [poems] 第一页强制刷新，跳过缓存直接调用云函数');
-    const cloudParams = {
-      skip: page * pageSize,
-      limit: pageSize,
-      excludeAnonymous: true,
-      isPoem: true,
-      isOriginal: true
-    };
-    if (filterByUserId) {
-      cloudParams.filterByUserId = filterByUserId;
-    }
-    const res = await cloudCall(
-      'getFollowingPosts',
-      cloudParams,
-      { pageTag: 'poems', context, requireAuth: true }
-    );
-    console.log('🔍 [poems] 云函数返回 - success:', res?.result?.success, 'posts数量:', res?.result?.posts?.length);
-    if (res && res.result && res.result.success) {
-      const posts = res.result.posts || [];
-      followingNs.delete(key);
-      followingNs.set(key, posts, { ttlMs: TTL_MS });
-      return posts;
-    }
-    return [];
-  }
-
-  // 使用缓存
+  // 强刷也走同一缓存句柄，取消关注或切换账号时才能阻止迟到的旧请求重新写入。
+  if (forceRefresh && page === 0) followingNs.delete(key);
   return followingNs.getOrFetch(
-    cacheKey,
+    key,
     async () => {
       console.log('🔍 [poems] 缓存未命中，调用云函数 - key:', key);
       const cloudParams = {

@@ -11,7 +11,7 @@
       <!-- 内容列表 -->
       <scroll-view v-else class="content-scroll" scroll-y="true" @scrolltolower="loadMore">
       <view class="content-container" :class="{ 'content-container--wide': isWideLayout }">
-        <view v-if="postList.length === 0" class="empty-state">
+        <view v-if="visiblePosts.length === 0" class="empty-state">
           <view class="empty-text">这里还没有内容</view>
           <view class="empty-subtext">添加你的诗歌吧～</view>
         </view>
@@ -61,7 +61,8 @@
                 <view class="vote-section" v-if="entry.item.isExpanded" :style="{ backgroundColor: entry.item.backgroundColor }">
                   <view class="actions-left"></view>
                   <view class="button-group">
-                    <view class="delete-icon-container" @tap.stop.prevent="onDeleteFromPortfolio" :data-portfolioid="entry.item.portfolioId" :data-index="entry.index">
+                    <text v-if="entry.item.adding">添加中</text>
+                    <view v-else class="delete-icon-container" @tap.stop.prevent="onDeleteFromPortfolio" :data-portfolioid="entry.item.portfolioId" :data-index="entry.index">
                       <image class="delete-icon" src="/static/images/delete.png" mode="aspectFit" />
                     </view>
                   </view>
@@ -112,7 +113,8 @@
                 <view class="vote-section" v-if="entry.item.isExpanded" :style="{ backgroundColor: entry.item.backgroundColor }">
                   <view class="actions-left"></view>
                   <view class="button-group">
-                    <view class="delete-icon-container" @tap.stop.prevent="onDeleteFromPortfolio" :data-portfolioid="entry.item.portfolioId" :data-index="entry.index">
+                    <text v-if="entry.item.adding">添加中</text>
+                    <view v-else class="delete-icon-container" @tap.stop.prevent="onDeleteFromPortfolio" :data-portfolioid="entry.item.portfolioId" :data-index="entry.index">
                       <image class="delete-icon" src="/static/images/delete.png" mode="aspectFit" />
                     </view>
                   </view>
@@ -122,7 +124,7 @@
           </view>
 
           <block v-else>
-            <view v-for="(item, index) in postList" :key="item && (item.portfolioId || item._id) ? (item.portfolioId || item._id) : index" class="post-item-wrapper" :style="{ backgroundColor: item.backgroundColor }">
+            <view v-for="(item, index) in visiblePosts" :key="item && (item.portfolioId || item._id) ? (item.portfolioId || item._id) : index" class="post-item-wrapper" :style="{ backgroundColor: item.backgroundColor }">
               <view 
               class="post-content-navigator" 
               :class="{ 'has-vote-section': item.isExpanded }"
@@ -163,7 +165,8 @@
               <view class="vote-section" v-if="item.isExpanded" :style="{ backgroundColor: item.backgroundColor }">
                 <view class="actions-left"><!-- 预留左侧空间 --></view>
                 <view class="button-group">
-                  <view class="delete-icon-container" @tap.stop.prevent="onDeleteFromPortfolio" :data-portfolioid="item.portfolioId" :data-index="index">
+                  <text v-if="item.adding">添加中</text>
+                  <view v-else class="delete-icon-container" @tap.stop.prevent="onDeleteFromPortfolio" :data-portfolioid="item.portfolioId" :data-index="index">
                     <image class="delete-icon" src="/static/images/delete.png" mode="aspectFit" />
                   </view>
                 </view>
@@ -175,8 +178,8 @@
         <!-- 底部加载/结束提示 -->
         <view class="loading-footer">
           <text v-if="isLoadingMore" class="loading-footer-text">加载中...</text>
-          <text v-else-if="hasMore && postList.length > 0" class="loading-footer-action" @tap="loadMore">加载更多</text>
-          <text v-else-if="!hasMore && postList.length > 0">—— 到底啦 ——</text>
+          <text v-else-if="hasMore" class="loading-footer-action" @tap="loadMore">加载更多</text>
+          <text v-else-if="visiblePosts.length > 0">—— 到底啦 ——</text>
         </view>
       </view>
     </scroll-view>
@@ -236,7 +239,8 @@ import dualActionTopBar from '@/components/dual-action-top-bar/dual-action-top-b
 import { cloudCall } from '@/utils/cloudCall.js';
 import likeIcon from '@/utils/likeIcon.js';
 import { togglePostLike } from '../../utils/likeService.js';
-import { notifyPortfolioUpdated } from '../../api-cache/portfolio.js';
+import { changePortfolioItem } from '../../api-cache/portfolio.js';
+import { getOpenid } from '@/utils/app-state.js';
 import { attachPoemDisplayFields } from '../../utils/poemDisplay.js';
 import { syncLikeStatusForPosts, getLatestLikeStatus } from '../../utils/likeStatusSync.js';
 import { getWindowInfoCompat } from '@/utils/system-info.js';
@@ -275,18 +279,21 @@ export default {
     };
   },
   computed: {
+    visiblePosts() {
+      return this.postList.filter(post => !post.removing);
+    },
     useTwoColumnPoems() {
-      return !!(this.appLayout && this.appLayout.poemColumns >= 2 && Array.isArray(this.postList) && this.postList.length > 1);
+      return !!(this.appLayout && this.appLayout.poemColumns >= 2 && this.visiblePosts.length > 1);
     },
     isSingleWidePoem() {
-      return !!(this.appLayout && this.appLayout.poemColumns >= 2 && Array.isArray(this.postList) && this.postList.length === 1);
+      return !!(this.appLayout && this.appLayout.poemColumns >= 2 && this.visiblePosts.length === 1);
     },
     viewportFillWatchKey() {
       const layout = this.appLayout || {};
       return `${layout.poemColumns || 1}:${layout.windowWidth || 0}:${layout.windowHeight || 0}`;
     },
     leftColumnPoems() {
-      const list = Array.isArray(this.postList) ? this.postList : [];
+      const list = this.visiblePosts;
       const out = [];
       for (let i = 0; i < list.length; i += 2) {
         out.push({ item: list[i], index: i });
@@ -294,7 +301,7 @@ export default {
       return out;
     },
     rightColumnPoems() {
-      const list = Array.isArray(this.postList) ? this.postList : [];
+      const list = this.visiblePosts;
       const out = [];
       for (let i = 1; i < list.length; i += 2) {
         out.push({ item: list[i], index: i });
@@ -323,6 +330,7 @@ export default {
     try { this.syncLikeStatusFromCache && this.syncLikeStatusFromCache(); } catch (_) {}
   },
   onUnload() {
+    this._closed = true;
     this.clearPortfolioTimers();
     // 取消全局点赞事件监听
     try { uni.$off && this.onGlobalLikeChanged && uni.$off('like-changed', this.onGlobalLikeChanged); } catch (_) {}
@@ -419,6 +427,11 @@ export default {
       return cloudCall(name, data, Object.assign({ pageTag: 'portfolio-detail', context: this, requireAuth: true }, extraOptions));
     },
     getIndexData(callback) {
+      if (this.isLoadingMore || this.hasPortfolioWrites()) {
+        this._refreshAfterWrite = true;
+        if (typeof callback === 'function') callback();
+        return;
+      }
       console.log('【portfolio-detail】开始获取数据，callback:', typeof callback);
       this.viewportAutoFillCount = 0;
       this.setData({
@@ -451,6 +464,11 @@ export default {
       return pick;
     },
     async getPostList(cb) {
+      if (this.hasPortfolioWrites()) {
+        this._moreAfterWrite = true;
+        if (typeof cb === 'function') cb();
+        return;
+      }
       console.log('【portfolio-detail】getPostList 开始，isLoadingMore:', this.isLoadingMore, 'callback:', typeof cb);
       if (this.isLoadingMore) {
         console.log('【portfolio-detail】正在加载更多，跳过请求');
@@ -458,13 +476,20 @@ export default {
         return;
       }
       this.setData({ isLoadingMore: true });
+      const revision = this._listRevision;
+      const viewer = getOpenid();
       try {
         // 修改云函数调用，使用 getPortfolioItems 而不是 getPostList
         const res = await this.callCloudFunction('getPortfolioItems', {
           folderId: this.folderId,
-          skip: this.page * PAGE_SIZE,
+          skip: this.postList.length,
           limit: PAGE_SIZE
         });
+        if (viewer !== getOpenid() || this._closed) return;
+        if (revision !== this._listRevision) {
+          this._moreAfterWrite = true;
+          return;
+        }
         const list = (res && res.result && res.result.portfolioItems) ? res.result.portfolioItems : [];
         console.log('【portfolio-detail】获取到作品数量:', list.length);
         
@@ -491,7 +516,7 @@ export default {
         });
         
         // 处理分页数据，避免重复
-        const newPostList = this.page === 0 ? list : (() => {
+        const newPostList = !this.postList.length ? list : (() => {
           const existingIds = new Set(this.postList.map(p => p._id));
           const uniqueNewList = list.filter(p => p && p._id && !existingIds.has(p._id));
           return this.postList.concat(uniqueNewList);
@@ -517,10 +542,12 @@ export default {
           console.log('【portfolio-detail】执行回调函数');
           cb();
         }
+        this.resumePortfolioReads();
       }
     },
     togglePostExpansion(e) {
-      const index = e.currentTarget.dataset.index;
+      const index = this.postList.findIndex(post => post._id === e.currentTarget.dataset.postid);
+      if (index < 0) return;
       const post = this.postList[index];
       const next = !post.isExpanded;
 
@@ -664,92 +691,40 @@ export default {
       uni.navigateBack();
     },
 
-    // 打开批量添加弹窗
+    // 两个查询互相独立，打开弹窗后并行读取。旧弹窗的结果不得覆盖新选择。
     async openAddModal() {
-      this.setData({
-        showAddModal: true,
-        selectedPostIds: []
-      });
-      // 先获取当前作品集内的所有帖子ID，过滤掉已经添加过的内容
-      await this.fetchExistingPostIds();
-      this.loadMyPosts();
-    },
-
-    // 隐藏批量添加弹窗
-    hideAddModal() {
-        if (this.$refs?.addMotion?.rendered) {
-            this.$refs.addMotion.dismiss(this.hideAddModal);
-            return;
-        }
-      this.setData({
-        showAddModal: false,
-        selectedPostIds: []
-      });
-    },
-
-    // 获取当前作品集内的所有帖子ID，避免分页导致的重复展示
-    async fetchExistingPostIds() {
+      const viewer = getOpenid();
+      const folderId = this.folderId;
+      const request = this._selectionRequest = (this._selectionRequest || 0) + 1;
+      const current = () => !this._closed && this.showAddModal && this._selectionRequest === request &&
+        this.folderId === folderId && getOpenid() === viewer;
+      this.setData({ showAddModal: true, myPostsLoading: true, myPosts: [], selectedPostIds: [] });
       try {
-        const res = await this.callCloudFunction('getPortfolioItems', {
-          folderId: this.folderId,
-          skip: 0,
-          limit: 500, // 单次取足够多即可覆盖常见规模
-          idsOnly: true
-        });
-        const postIds = (res && res.result && Array.isArray(res.result.postIds)) ? res.result.postIds : [];
-        this.setData({ existingPostIds: postIds });
-        return postIds;
-      } catch (err) {
-        console.error('获取作品集已有帖子ID失败，使用已加载列表兜底:', err);
-        const fallbackIds = this.postList.map(item => item._id).filter(Boolean);
-        this.setData({ existingPostIds: fallbackIds });
-        return fallbackIds;
-      }
-    },
-
-    // 加载我的原创诗歌
-    async loadMyPosts() {
-      this.setData({ myPostsLoading: true });
-      try {
-        const res = await this.callCloudFunction('getMyProfileData', {
-          skip: 0,
-          limit: 50
-        });
-
-        if (res.result && res.result.success && res.result.posts) {
-          console.log('【作品集】获取到的我的帖子:', res.result.posts.length);
-          
-          // 过滤掉已经在作品集中的帖子（需要包含未加载分页的帖子ID）
-          const existingPostIds = this.existingPostIds.length
-            ? this.existingPostIds
-            : this.postList.map(item => item._id).filter(Boolean);
-          console.log('【作品集】已存在的帖子ID:', existingPostIds);
-          
-          // 只显示原创诗歌，使用isOriginal和isPoem字段
-          const filteredPosts = res.result.posts.filter(post => {
-            const isOriginalPoem = post.isOriginal === true && post.isPoem === true;
-            const notInPortfolio = !existingPostIds.includes(post._id);
-            
-            console.log(`【作品集】帖子 ${post._id}: isOriginal=${post.isOriginal}, isPoem=${post.isPoem}, isOriginalPoem=${isOriginalPoem}, notInPortfolio=${notInPortfolio}`);
-            
-            return isOriginalPoem && notInPortfolio;
-          });
-          
-          this.setData({
-            myPosts: filteredPosts
-          });
-          
-          console.log('【作品集】过滤后的我的原创诗歌数量:', filteredPosts.length);
-        }
+        const [items, mine] = await Promise.all([
+          this.callCloudFunction('getPortfolioItems', { folderId, skip: 0, limit: 500, idsOnly: true })
+            .catch(() => null),
+          this.callCloudFunction('getMyProfileData', { skip: 0, limit: 50 })
+        ]);
+        if (!current()) return;
+        if (!mine?.result?.success || !Array.isArray(mine.result.posts)) throw new Error('加载失败');
+        const ids = Array.isArray(items?.result?.postIds) ? items.result.postIds : [];
+        const existing = new Set([...ids, ...this.postList.map(post => post._id)]);
+        const myPosts = mine.result.posts.filter(post => post.isOriginal === true && post.isPoem === true &&
+          !existing.has(post._id));
+        this.setData({ myPosts, existingPostIds: ids });
       } catch (error) {
-        console.error('加载我的原创诗歌失败:', error);
-        uni.showToast({
-          title: '加载失败',
-          icon: 'none'
-        });
+        if (current()) uni.showToast({ title: '加载失败', icon: 'none' });
       } finally {
-        this.setData({ myPostsLoading: false });
+        if (current()) this.myPostsLoading = false;
       }
+    },
+
+    hideAddModal() {
+      if (this.$refs?.addMotion?.rendered) {
+        this.$refs.addMotion.dismiss(this.hideAddModal);
+        return;
+      }
+      this.setData({ showAddModal: false, selectedPostIds: [] });
     },
 
     // 切换选择帖子
@@ -767,58 +742,61 @@ export default {
       });
     },
 
-    // 批量添加到作品集
-    async addToPortfolio() {
-      if (this.selectedPostIds.length === 0) {
-        uni.showToast({
-          title: '请选择要添加的诗歌',
-          icon: 'none'
-        });
-        return;
-      }
+    // 写入期间保留本地行。分页或下拉刷新晚到时，等这批操作结束再继续读取。
+    hasPortfolioWrites() {
+      return this.postList.some(item => item.adding || item.removing);
+    },
 
-      try {
-        uni.showLoading({ title: '添加中...' });
-        
-        // 批量添加选中的诗歌
-        const promises = this.selectedPostIds.map(postId => 
-          this.callCloudFunction('addToPortfolio', {
-            folderId: this.folderId,
-            postId: postId
-          })
-        );
-        
-        const results = await Promise.all(promises);
-        const successCount = results.filter(res => res.result && res.result.success).length;
-        
-        if (successCount > 0) {
-          uni.showToast({
-            title: `成功添加 ${successCount} 首诗歌`,
-            icon: 'success'
-          });
-          this.hideAddModal();
-          notifyPortfolioUpdated({
-            source: 'portfolio-detail:add',
-            folderId: this.folderId || '',
-            delta: successCount
-          });
-          // 重新加载作品集内容
-          this.getIndexData();
-        } else {
-          uni.showToast({
-            title: '添加失败',
-            icon: 'none'
-          });
-        }
-      } catch (error) {
-        console.error('批量添加失败:', error);
-        uni.showToast({
-          title: '添加失败',
-          icon: 'none'
-        });
-      } finally {
-        uni.hideLoading();
+    resumePortfolioReads() {
+      if (this._closed || this.isLoadingMore || this.hasPortfolioWrites()) return;
+      const more = this._moreAfterWrite;
+      this._moreAfterWrite = false;
+      if (this._refreshAfterWrite) {
+        this._refreshAfterWrite = false;
+        this.getIndexData();
+      } else if (this.hasMore && more) {
+        this.getPostList();
       }
+    },
+
+    async addToPortfolio() {
+      const viewer = getOpenid();
+      const folderId = this.folderId;
+      const existing = new Set([...this.existingPostIds, ...this.postList.map(post => post._id)]);
+      const selected = this.myPosts.filter(post => this.selectedPostIds.includes(post._id) && !existing.has(post._id));
+      if (!viewer || !folderId || !selected.length) return;
+      const current = () => !this._closed && this.folderId === folderId && getOpenid() === viewer;
+      this._listRevision = (this._listRevision || 0) + 1;
+      this.isLoading = false;
+      this.postList = selected.map(post => attachPoemDisplayFields({
+        ...post,
+        adding: true,
+        isExpanded: false,
+        backgroundColor: post.backgroundColor || this.generateRandomBackgroundColor(),
+        textColor: post.textColor || '#222'
+      })).concat(this.postList);
+      this.selectedPostIds = [];
+      this.hideAddModal();
+
+      // 独立确认，单首失败只移除这一首，其他已成功的作品不做重放。
+      let failed = 0;
+      await Promise.all(selected.map(async post => {
+        const postId = post._id;
+        try {
+          const result = await changePortfolioItem({ folderId, postId, context: this });
+          if (!current()) return;
+          if (!result.portfolioId) this._refreshAfterWrite = true;
+          this.postList = this.postList.map(item => item._id === postId
+            ? { ...item, adding: false, portfolioId: result.portfolioId } : item);
+        } catch (error) {
+          if (!current()) return;
+          failed++;
+          this.postList = this.postList.filter(item => item._id !== postId);
+        }
+      }));
+      if (!current()) return;
+      if (failed) uni.showToast({ title: failed + ' 首未能添加，请重试', icon: 'none' });
+      this.resumePortfolioReads();
     },
 
     // 格式化日期
@@ -846,55 +824,34 @@ export default {
       this.getPostList();
     },
 
-    // 从作品集中删除帖子
-    async onDeleteFromPortfolio(e) {
-      const portfolioId = e.currentTarget.dataset.portfolioid;
-      const index = e.currentTarget.dataset.index;
-      
-      // 确认对话框
+    onDeleteFromPortfolio(e) {
+      const { portfolioid: portfolioId } = e.currentTarget.dataset;
+      const viewer = getOpenid();
+      const folderId = this.folderId;
+      const current = () => !this._closed && this.folderId === folderId && viewer === getOpenid();
+      if (!portfolioId || !viewer) return;
       uni.showModal({
         title: '确认删除',
         content: '确定要从作品集中移除此诗歌吗？',
-        success: async (res) => {
-          if (res.confirm) {
-            try {
-              uni.showLoading({ title: '删除中...' });
-              
-              // 调用云函数删除
-              const result = await this.callCloudFunction('removeFromPortfolio', {
-                portfolioId: portfolioId
-              });
-              
-              if (result && result.result && result.result.success) {
-                // 从列表中移除
-                const newPostList = this.postList.filter(item => item.portfolioId !== portfolioId);
-                this.setData({ postList: newPostList });
-                notifyPortfolioUpdated({
-                  source: 'portfolio-detail:remove',
-                  folderId: this.folderId || '',
-                  portfolioId,
-                  delta: -1
-                });
-                
-                uni.showToast({
-                  title: '删除成功',
-                  icon: 'success'
-                });
-              } else {
-                uni.showToast({
-                  title: '删除失败',
-                  icon: 'none'
-                });
-              }
-            } catch (error) {
-              console.error('删除失败:', error);
-              uni.showToast({
-                title: '删除失败',
-                icon: 'none'
-              });
-            } finally {
-              uni.hideLoading();
-            }
+        success: async res => {
+          if (!res.confirm || !current()) return;
+          const post = this.postList.find(item => item.portfolioId === portfolioId);
+          if (!post || post.removing || post.adding) return;
+          this._listRevision = (this._listRevision || 0) + 1;
+          post.removing = true;
+          try {
+            await changePortfolioItem({ folderId, postId: post._id, portfolioId, context: this });
+            if (!current()) return;
+            this.postList = this.postList.filter(item => item.portfolioId !== portfolioId);
+            if (!this.postList.length) this._moreAfterWrite = true;
+            this.existingPostIds = this.existingPostIds.filter(id => id !== post._id);
+          } catch (error) {
+            if (!current()) return;
+            this.postList = this.postList.map(item => item.portfolioId === portfolioId
+              ? { ...item, removing: false } : item);
+            uni.showToast({ title: error.message || '移除失败', icon: 'none' });
+          } finally {
+            if (current()) this.resumePortfolioReads();
           }
         }
       });

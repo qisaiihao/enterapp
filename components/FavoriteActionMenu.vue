@@ -10,6 +10,7 @@
 import AppActionSheet from '@/components/overlay/AppActionSheet.vue';
 import FolderSelector from '@/components/folder-selector/folder-selector.vue';
 import { removeFavorite } from '@/api-cache/profile-actions.js';
+import { beginFavoriteChange } from '@/utils/favoriteInteraction.js';
 
 export default {
     name: 'FavoriteActionMenu',
@@ -17,6 +18,10 @@ export default {
     emits: ['close', 'removed'],
     props: { target: { type: Object, default: null } },
     data() { return { folderPostId: '', isRemoving: false }; },
+    watch: {
+        // 打开另一条记录时解除旧菜单的防连点锁。跨页重复请求仍由记录 ID 拦截。
+        target(next) { if (next) this.isRemoving = false; }
+    },
     methods: {
         async onSelect(index) {
             if (!this.target || this.isRemoving || (index !== 0 && index !== 1)) return;
@@ -31,18 +36,19 @@ export default {
                 this.folderPostId = target.postId;
                 return;
             }
+            const change = beginFavoriteChange('remove', target);
+            if (!change) return;
             this.isRemoving = true;
-            uni.showLoading({ title: '取消收藏中...', mask: true });
             try {
                 await removeFavorite(target.favoriteId, this, target);
+                if (!change.isCurrent()) return;
                 this.$emit('removed', target);
-                uni.showToast({ title: '已取消收藏', icon: 'success' });
             } catch (error) {
-                if (error.code === 'FAVORITE_STALE') return;
+                if (!change.canNotify() || error.code === 'FAVORITE_STALE') return;
                 uni.showToast({ title: error.message || '取消收藏失败，请重试', icon: 'none' });
             } finally {
+                change.finish();
                 this.isRemoving = false;
-                uni.hideLoading();
             }
         }
     }

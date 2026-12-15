@@ -36,13 +36,16 @@ export function openActivityNoticeLink(value) {
 
 function navigate(method, url) {
   return new Promise(resolve => {
-    uni[method]({
+    const options = {
       url,
       success: () => resolve(true),
       fail: () => {
         uni.showToast({ title: '暂时无法打开此链接', icon: 'none' });
         resolve(false);
       }
-    });
+    };
+    // H5 发布构建需要静态识别使用的 uni API。
+    if (method === 'switchTab') uni.switchTab(options);
+    else uni.navigateTo(options);
   });
 }

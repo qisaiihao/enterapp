@@ -26,10 +26,10 @@ export function getCachedMessages({ pageSize = 10, type = null } = {}) {
   return viewer ? ns.get(messagePageKey(viewer, type, 0, pageSize)) : undefined;
 }
 
-async function fetchMessagesPage({ viewer, page, pageSize, type, context }) {
+async function fetchMessagesPage({ viewer, skip, pageSize, type, context }) {
   const result = await callCloudAndUnwrap(
     'getMessages',
-    { openid: viewer, skip: page * pageSize, limit: pageSize, type: type || null },
+    { openid: viewer, skip, limit: pageSize, type: type || null },
     { pageTag: 'messages', context, requireAuth: true, silent: true },
     '加载消息失败'
   );
@@ -45,10 +45,10 @@ async function fetchMessagesPage({ viewer, page, pageSize, type, context }) {
 /**
  * 获取消息列表（带缓存）
  */
-export async function getMessages({ page = 0, pageSize = 10, type = null, context, forceRefresh = false } = {}) {
+export async function getMessages({ page = 0, pageSize = 10, skip = page * pageSize, type = null, context, forceRefresh = false } = {}) {
   const viewer = getMessageViewer();
   if (!viewer) throw new Error('请先登录');
-  const key = messagePageKey(viewer, type, page, pageSize);
+  const key = messagePageKey(viewer, type, page, pageSize) + (page ? `:skip:${skip}` : '');
   const running = pending.get(key);
   if (running && running.version === ns.getVersion(key)) return running.promise;
 
@@ -59,7 +59,7 @@ export async function getMessages({ page = 0, pageSize = 10, type = null, contex
 
   const version = ns.getVersion(key);
   const task = { version };
-  task.promise = fetchMessagesPage({ viewer, page, pageSize, type, context }).then((result) => {
+  task.promise = fetchMessagesPage({ viewer, skip, pageSize, type, context }).then((result) => {
     if (getMessageViewer() === viewer && ns.getVersion(key) === version) {
       if (page === 0) ns.set(key, result, { ttlMs: SNAPSHOT_TTL_MS });
       else ns.delete(key);
@@ -127,7 +127,7 @@ export async function deleteMessageById(messageId, context) {
   await callCloudAndUnwrap(
     'deleteMessage',
     { messageId },
-    { pageTag: 'messages', context, requireAuth: true },
+    { pageTag: 'messages', context, requireAuth: true, silent: true },
     '删除失败'
   );
 

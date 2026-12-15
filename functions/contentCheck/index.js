@@ -529,15 +529,23 @@ const dedupeTop3 = (lines = []) => {
       throw new Error('用户openid缺失');
     }
 
-    if (!audit.success || !audit.passed) {
+    const submission = {
+      openid: currentOpenid, source: 'contentCheck', kind: 'post', audit, data: postData,
+      related: { activityId: activityId || joinActivityId }
+    };
+    let receipt;
+    if (event.poemRequestId) {
+      const { commitPoem } = require('./poem-receipt');
+      receipt = await commitPoem(db, event.poemRequestId, submission, author);
+      if (receipt.replay && receipt.postId) return buildSuccess({ postId: receipt.postId });
+    }
+    if (receipt?.review || !audit.success || !audit.passed) {
       if (postData.visibility === 'society') await requirePublicationSociety(db, postData);
-      return await queueModerationReview(db, {
-        openid: currentOpenid, source: 'contentCheck', kind: 'post', audit, data: postData,
-        related: { activityId: activityId || joinActivityId }
-      });
+      if (receipt?.review) submission.audit = receipt.review;
+      return await queueModerationReview(db, submission, receipt?.reviewId);
     }
     
-    const result = await insertPublishedPost(db, postData);
+    const result = receipt ? { _id: receipt.postId } : await insertPublishedPost(db, postData);
 
     // 回写活动统计（官方活动帖或用户参与活动）
     const targetActivityId = activityId || joinActivityId;

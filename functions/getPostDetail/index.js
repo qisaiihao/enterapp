@@ -52,214 +52,119 @@ async function getCardSignature(source) {
   return { success: true, signatureDataUrl: mime ? `data:${mime};base64,${fileContent.toString('base64')}` : '' };
 }
 
+async function readPost(postId) {
+  try {
+    return (await db.collection('posts').doc(postId).get()).data;
+  } catch (error) {
+    // 只把帖子本身缺失归为删除，不能因网络故障或关联数据缺失而清除客户端缓存。
+    const code = error && (error.errCode || error.code);
+    const message = String(error && (error.errMsg || error.message) || error);
+    if (code === 'DATABASE_DOCUMENT_NOT_EXIST' || /document(?: with _id .+)? (?:does not exist|not exists?|not found)/i.test(message)) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+async function readAuthor(post) {
+  if (post.isAnonymous || !post._openid) return {};
+  const result = await db.collection('users').where({ _openid: post._openid })
+    .field({ nickName: true, avatarUrl: true, signatureUrl: true }).limit(1).get();
+  return result.data[0] || {};
+}
+
+async function prepareDisplayPost(post) {
+  const author = post.authorName && post.authorAvatar && post.authorSignature ? {} : await readAuthor(post);
+  const display = {
+    ...post,
+    authorName: post.authorName || author.nickName || '匿名用户',
+    authorAvatar: post.authorAvatar || author.avatarUrl || '',
+    authorSignature: post.isAnonymous ? '' : (post.authorSignature || author.signatureUrl || '')
+  };
+
+  // toPostView 已补齐新旧格式及原图数组。同一图片常同时用于首图、背景和原图，只换链一次。
+  const fields = ['imageUrl', 'originalImageUrl', 'imageUrls', 'originalImageUrls',
+    'poemBgImage', 'authorAvatar', 'authorSignature'];
+  const fileIDs = new Set();
+  for (const field of fields) {
+    const value = display[field];
+    for (const url of Array.isArray(value) ? value : [value]) {
+      if (typeof url === 'string' && url.startsWith('cloud://')) fileIDs.add(url);
+    }
+  }
+  if (!fileIDs.size) return display;
+  let links;
+  try {
+    links = await cloud.getTempFileURL({ fileList: [...fileIDs] });
+  } catch (error) {
+    // 与单个文件换链失败时一致，保留原始文件 ID，客户端仍可显示正文并重试链接。
+    console.warn('[getPostDetail] 图片链接暂不可用', error && error.errCode);
+    return display;
+  }
+  const urls = new Map();
+  for (const item of links.fileList || []) {
+    if (item.status === 0 && item.tempFileURL) urls.set(item.fileID, item.tempFileURL);
+  }
+  const replace = url => urls.get(url) || url;
+  for (const field of fields) {
+    const value = display[field];
+    display[field] = Array.isArray(value) ? value.map(replace) : replace(value);
+  }
+  return display;
+}
+
+async function readCommentCount(post) {
+  if (post.commentCount != null) return post.commentCount;
+  const { total } = await db.collection('comments').where({ postId: post._id }).count();
+  try {
+    // 只补齐仍然缺失的计数，避免覆盖统计期间产生的新评论。
+    await db.collection('posts').where({
+      _id: post._id,
+      commentCount: post.commentCount === undefined ? db.command.exists(false) : null
+    }).update({ data: { commentCount: total } });
+  } catch (error) {
+    console.error('更新commentCount字段失败:', error);
+  }
+  return total;
+}
+
 // 云函数入口函数
 exports.main = async (event, context) => {
-  const wxContext = cloud.getWXContext();
-  const wxCtxOpenid = wxContext.OPENID;
-  const eventOpenid = event.openid;
+  const wxCtxOpenid = cloud.getWXContext().OPENID;
   const signatureOnly = event.action === 'getCardSignature';
-  const openid = signatureOnly ? (wxCtxOpenid || eventOpenid) : (eventOpenid || wxCtxOpenid);
+  const openid = signatureOnly ? (wxCtxOpenid || event.openid) : (event.openid || wxCtxOpenid);
   const { postId } = event;
-
-  if (!openid) {
-    return {
-      success: false,
-      message: '无法获取用户 openid，请重新登录',
-      code: 'NO_OPENID'
-    };
-  }
-  console.log('🔍 [getPostDetail] openid来源:', {
-    eventOpenid: eventOpenid ? '提供' : '未提供',
-    wxCtxOpenid: wxCtxOpenid ? '提供' : '未提供',
-    chosenOpenidSource: eventOpenid ? 'event.openid' : 'wxContext.OPENID',
-    chosenOpenidExists: !!openid
-  });
-
-  if (!postId) {
-    return {
-      success: false,
-      message: 'Post ID is required.'
-    };
-  }
+  if (!openid) return { success: false, message: '无法获取用户 openid，请重新登录', code: 'NO_OPENID' };
+  if (!postId) return { success: false, message: 'Post ID is required.' };
 
   try {
-    // 1. 根据 postId 获取帖子详情
-    const postRes = await db.collection('posts').doc(postId).get();
-    const post = postRes.data;
-    // 如果帖子被隐藏且当前用户不是作者，禁止访问
-    if (post && !await canViewPost(db, post, openid, resolveOwner(post))) {
-      return {
-        success: false,
-        code: 'POST_HIDDEN',
-        message: '该内容已隐藏'
-      };
+    const post = await readPost(postId);
+    if (!post || post.isDeleted) return { success: false, code: 'POST_NOT_FOUND', message: 'Post not found.' };
+    const owner = resolveOwner(post);
+    if (!await canViewPost(db, post, openid, owner)) {
+      return { success: false, code: 'POST_HIDDEN', message: '该内容已隐藏' };
     }
 
-    if (!post) {
-      return {
-        success: false,
-        message: 'Post not found.'
-      };
+    if (signatureOnly) {
+      if (!post.isPoem || !post.isOriginal || post.isAnonymous) return { success: true, signatureDataUrl: '' };
+      return await getCardSignature(post.authorSignature || (await readAuthor(post)).signatureUrl);
     }
 
-    if (signatureOnly && (!post.isPoem || !post.isOriginal || post.isAnonymous)) {
-      return { success: true, signatureDataUrl: '' };
-    }
-
-    console.log('获取到的帖子数据:', {
-      _id: post._id,
-      title: post.title,
-      commentCount: post.commentCount,
-      votes: post.votes
-    });
-
-    // 2. 根据帖子的 _openid 获取作者信息
-    const userRes = await db.collection('users').where({
-      _openid: post._openid
-    }).get();
-    
-    // If author is not found, provide a default object for robustness
-    const author = userRes.data[0] || { 
-        nickName: '匿名用户', 
-        avatarUrl: '',
-        signatureUrl: ''
-    };
-    const authorSignature = post.isAnonymous ? '' : (post.authorSignature || author.signatureUrl || '');
-    if (signatureOnly) return await getCardSignature(authorSignature);
-
-    // 3. 获取当前用户的点赞记录
-    const voteRes = await db.collection('votes_log').where({
-        _openid: openid,
-        postId: postId,
-        type: 'post'
-    }).get();
-
-    // 4. 组合最终结果
-    const resultPost = {
-      ...post,
-      authorName: post.authorName || post.authorNameSnapshot || author.nickName || '匿名用户',
-      authorAvatar: post.authorAvatar || post.authorAvatarSnapshot || author.avatarUrl || '',
-      authorSignature,
-      isAuthor: resolveOwner(post) === openid,
-      isVoted: voteRes.data.length > 0,
-      tags: post.tags || [] // 确保标签字段存在
-    };
-    // 保证 imageUrls、originalImageUrls 一定为数组
-    if (!Array.isArray(resultPost.imageUrls)) resultPost.imageUrls = resultPost.imageUrls ? [resultPost.imageUrls] : [];
-    if (!Array.isArray(resultPost.originalImageUrls)) resultPost.originalImageUrls = resultPost.originalImageUrls ? [resultPost.originalImageUrls] : [];
-
-    // --- Efficiently convert FileIDs to temp URLs ---
-    const fileIDs = [];
-    if (resultPost.imageUrl && resultPost.imageUrl.startsWith('cloud://')) {
-      fileIDs.push(resultPost.imageUrl);
-    }
-    if (resultPost.imageUrls && Array.isArray(resultPost.imageUrls)) {
-      resultPost.imageUrls.forEach(url => {
-        if (url && url.startsWith('cloud://')) {
-          fileIDs.push(url);
-        }
-      });
-    }
-    if (resultPost.originalImageUrl && resultPost.originalImageUrl.startsWith('cloud://')) {
-      fileIDs.push(resultPost.originalImageUrl);
-    }
-    if (resultPost.originalImageUrls && Array.isArray(resultPost.originalImageUrls)) {
-      resultPost.originalImageUrls.forEach(url => {
-        if (url && url.startsWith('cloud://')) {
-          fileIDs.push(url);
-        }
-      });
-    }
-    if (resultPost.authorAvatar && resultPost.authorAvatar.startsWith('cloud://')) {
-      fileIDs.push(resultPost.authorAvatar);
-    }
-    if (resultPost.authorSignature && resultPost.authorSignature.startsWith('cloud://')) {
-      fileIDs.push(resultPost.authorSignature);
-    }
-
-    if (fileIDs.length > 0) {
-      const fileListResult = await cloud.getTempFileURL({ fileList: fileIDs });
-      const urlMap = new Map();
-      fileListResult.fileList.forEach(item => {
-        if (item.status === 0) {
-          urlMap.set(item.fileID, item.tempFileURL);
-        }
-      });
-
-      if (resultPost.imageUrl && urlMap.has(resultPost.imageUrl)) {
-        resultPost.imageUrl = urlMap.get(resultPost.imageUrl);
-      }
-      if (resultPost.imageUrls && Array.isArray(resultPost.imageUrls)) {
-        resultPost.imageUrls = resultPost.imageUrls.map(url => 
-          url && urlMap.has(url) ? urlMap.get(url) : url
-        );
-      }
-      if (resultPost.originalImageUrl && urlMap.has(resultPost.originalImageUrl)) {
-        resultPost.originalImageUrl = urlMap.get(resultPost.originalImageUrl);
-      }
-      if (resultPost.originalImageUrls && Array.isArray(resultPost.originalImageUrls)) {
-        resultPost.originalImageUrls = resultPost.originalImageUrls.map(url => 
-          url && urlMap.has(url) ? urlMap.get(url) : url
-        );
-      }
-      if (resultPost.authorAvatar && urlMap.has(resultPost.authorAvatar)) {
-        resultPost.authorAvatar = urlMap.get(resultPost.authorAvatar);
-      }
-      if (resultPost.authorSignature && urlMap.has(resultPost.authorSignature)) {
-        resultPost.authorSignature = urlMap.get(resultPost.authorSignature);
-      }
-    }
-
-    // 如果帖子没有commentCount字段，则实时计算评论数量
-    let commentCount = resultPost.commentCount;
-    console.log('从数据库获取的commentCount:', commentCount, '类型:', typeof commentCount);
-    
-    if (commentCount === undefined || commentCount === null) {
-      console.log('需要实时计算评论数量');
-      const commentsRes = await db.collection('comments').where({
-        postId: postId
-      }).count();
-      commentCount = commentsRes.total;
-      console.log('实时计算的评论数量:', commentCount);
-      
-      // 同时更新帖子数据库中的commentCount字段，避免下次再计算
-      try {
-        await db.collection('posts').doc(postId).update({
-          data: {
-            commentCount: commentCount
-          }
-        });
-        console.log('已更新数据库中的commentCount字段');
-      } catch (updateError) {
-        console.error('更新commentCount字段失败:', updateError);
-      }
-    } else {
-      console.log('使用数据库中的commentCount:', commentCount);
-    }
-    
-    console.log('最终返回的评论数量:', commentCount);
-    
-    // 【调试】打印返回的帖子数据中的背景颜色
-    console.log('🎨 [getPostDetail] 返回的背景颜色:', {
-      postId: resultPost._id,
-      backgroundColor: resultPost.backgroundColor,
-      textColor: resultPost.textColor,
-      hasBackgroundColor: 'backgroundColor' in resultPost,
-      hasTextColor: 'textColor' in resultPost
-    });
-    
+    // 鉴权通过后，作者及图片处理、当前用户点赞、旧帖评论计数互不依赖。
+    const [display, vote, commentCount] = await Promise.all([
+      prepareDisplayPost(post),
+      db.collection('votes_log').where({ _openid: openid, postId, type: 'post' })
+        .field({ _id: true }).limit(1).get(),
+      readCommentCount(post)
+    ]);
     return {
-      post: resultPost,
-      commentCount: commentCount, // 添加评论数量
+      post: { ...display, isAuthor: owner === openid, isVoted: vote.data.length > 0 },
+      commentCount,
       success: true
     };
-
-  } catch (e) {
-    console.error(e);
-    return {
-      success: false,
-      error: e
-    };
+  } catch (error) {
+    console.error(error);
+    return { success: false, error };
   }
 };
 

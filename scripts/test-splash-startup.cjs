@@ -95,7 +95,8 @@ async function testGate() {
 function runtime({ count = 10, signature = true } = {}) {
   const time = fakeTime(), storage = new Map(), calls = [], images = [], backgroundStarts = [], toasts = [];
   let account = 'viewer';
-  const control = { cloud: null, auth: null, image: null };
+  const readingCalls = [];
+  const control = { cloud: null, reading: null, auth: null, image: null };
   const uni = {
     getStorageSync: key => storage.get(key), setStorageSync: (key, value) => storage.set(key, value),
     removeStorageSync: key => storage.delete(key),
@@ -104,7 +105,7 @@ function runtime({ count = 10, signature = true } = {}) {
       if (control.image) control.image.then(() => success({ path: '/local/signature.png' }));
       else success({ path: '/local/signature.png' });
     },
-    $on() {}, $off() {}, hideTabBar() {}, showToast: options => toasts.push(options.title)
+    $on() {}, $off() {}, hideTabBar() {}, pageScrollTo() {}, showToast: options => toasts.push(options.title)
   };
   const base = { ...time.globals, uni, getAppState: () => ({ _loginProcessCompleted: true }) };
   const cacheManager = load('cache/core/manager.js', base);
@@ -114,6 +115,13 @@ function runtime({ count = 10, signature = true } = {}) {
   const api = load('api-cache/post-list.js', {
     ...base, cacheManager, buildCacheKey, withTimeout,
     callCloudAndUnwrap: async (name, payload, options) => {
+      if (payload.isOriginal === false) {
+        readingCalls.push({ name, payload, options });
+        if (control.reading) return control.reading;
+        return { posts: Array.from({ length: count }, (_, i) => ({
+          _id: `read-${i}`, content: '读诗首屏', votes: 0
+        })) };
+      }
       calls.push({ name, payload, options });
       if (control.cloud) return control.cloud;
       return { posts: Array.from({ length: count }, (_, i) => ({
@@ -122,7 +130,8 @@ function runtime({ count = 10, signature = true } = {}) {
     }
   }, ['getPostList', 'invalidatePostList', 'invalidateAllPostList']);
   const poems = load('api-cache/poems.js', { ...base, cacheManager, buildCacheKey, getPostList: api.getPostList },
-    ['getOriginalPoems', 'peekOriginalPoems', 'getOriginalPoemsVersion', 'invalidateFollowingPoems', 'ORIGINAL_POEMS_PAGE_SIZE']);
+    ['getOriginalPoems', 'peekOriginalPoems', 'getOriginalPoemsVersion', 'getMountainPoems', 'peekMountainPoems',
+      'invalidateFollowingPoems', 'ORIGINAL_POEMS_PAGE_SIZE']);
   const service = load('utils/splashPreload.js', {
     ...base, ...api, ...poems, ...refreshFlags, withTimeout, getOpenid: () => account,
     ensureRuntimeOpenid: async () => { if (control.auth) await control.auth; account = 'viewer'; return account; },
@@ -140,7 +149,12 @@ function runtime({ count = 10, signature = true } = {}) {
     });
     const page = options.data();
     for (const [name, fn] of Object.entries(options.methods)) page[name] = fn.bind(page);
+    for (const name of ['isReadingMode', 'isRandomPoemOrder']) {
+      Object.defineProperty(page, name, { get: options.computed[name] });
+    }
+    page.$refs = {};
     page.applyLocalState = partial => Object.assign(page, partial);
+    page.$nextTick = callback => Promise.resolve().then(callback);
     page.debugSafeArea = () => {};
     page.syncLikeStatusFromCache = () => {};
     return { page, options };
@@ -157,7 +171,7 @@ function runtime({ count = 10, signature = true } = {}) {
     for (const [name, fn] of Object.entries(options.methods)) page[name] = fn.bind(page);
     return { page, options, navigations };
   }
-  return { time, base, calls, images, api, poems, service, square, splash, control, backgroundStarts,
+  return { time, base, calls, readingCalls, images, api, poems, service, square, splash, control, backgroundStarts,
     cacheManager, refreshFlags, toasts, setAccount: value => { account = value; } };
 }
 
@@ -170,7 +184,8 @@ async function testHandoff() {
   assert.equal(app.calls[0].payload.limit, 10);
   assert.equal(app.calls[0].payload.isOriginal, true);
   assert.equal(app.calls[0].options.silent, true);
-  assert.equal(app.images.length, 2, '仅预热首屏可见签名，不请求山页/背景/头像');
+  assert.equal(app.readingCalls.length, 1, '重复启动只准备一次读诗首批');
+  assert.equal(app.images.length, 2, '仅预热原创首屏可见签名，不额外下载读诗图片或头像');
   assert.equal(app.backgroundStarts.length, 0, '开屏预加载本身不启动后台 Tab 请求');
   const { page, options } = app.square();
   page.getIndexData = () => { throw new Error('首屏不应重新获取'); };
@@ -193,6 +208,119 @@ async function testHandoff() {
   assert.equal(again.page.isLoading, false);
   await app.time.tick(1000);
   assert.equal(app.calls.length, 1);
+  assert.equal(app.readingCalls.length, 1);
+}
+
+async function testReadingStartup() {
+  const app = runtime({ signature: false }), original = deferred();
+  app.control.cloud = original.promise;
+  const preparing = app.service.preloadPoemSquare({});
+  await drain();
+  assert.equal(app.calls.length, 1);
+  assert.equal(app.readingCalls.length, 1, '原创未返回时已经并行加载读诗');
+  const { name, payload, options } = app.readingCalls[0];
+  assert.equal(name, 'getPostList');
+  assert.equal(payload.isPoem, true);
+  assert.equal(payload.isOriginal, false);
+  assert.equal(payload.excludeAnonymous, true);
+  assert.equal(payload.author, undefined);
+  assert.equal(payload.skip, 0);
+  assert.equal(payload.limit, 10);
+  assert.equal(options.silent, true);
+  assert.equal(options.timeoutMs, 5000);
+  original.resolve({ posts: [{ _id: 'original', content: '原创' }] });
+  await preparing;
+  for (const entry of ['tap', 'link', 'mountain']) {
+    if (entry === 'mountain') app.base.uni.setStorageSync('poemFeed:openMode', 'reading');
+    const square = app.square(), page = square.page;
+    square.options.onLoad.call(page, entry === 'link' ? { mode: 'reading' } : {});
+    if (entry === 'tap') {
+      assert.equal(page.postList[0]._id, 'original');
+      page.setPoemMode('reading');
+    }
+    assert.equal(page.poemMode, 'reading');
+    assert.equal(page.isLoading, false, entry + ' 同步交接，不等 onShow 或网络');
+    assert.equal(page.postList.length, 10);
+    assert.equal(page.postList[0]._id, 'read-0');
+    assert.equal(page.page, 1);
+    assert.equal(page.hasMore, true);
+    assert.notEqual(page.postList[0], app.poems.peekMountainPoems()[0], '展示状态与列表缓存隔离');
+    square.options.onShow.call(page);
+  }
+  await app.poems.getMountainPoems();
+  assert.equal(app.readingCalls.length, 1, '页面和后台预热复用开屏首批');
+}
+
+async function testReadingPendingAtEntry() {
+  const app = runtime({ signature: false }), network = deferred(), splash = app.splash();
+  app.control.reading = network.promise;
+  const start = app.time.now();
+  splash.options.onLoad.call(splash.page);
+  await app.time.tick(1700);
+  assert.equal(splash.navigations[0].at - start, 1700, '读诗未返回也按原时长进入广场');
+  splash.options.onUnload.call(splash.page);
+  const { page, options } = app.square();
+  options.onLoad.call(page, {});
+  options.onShow.call(page);
+  page.setPoemMode('reading');
+  await drain();
+  assert.equal(app.readingCalls.length, 1, '提前切换复用在途读诗请求');
+  app.control.reading = Promise.resolve({ posts: [{ _id: 'retry', content: '重试结果' }] });
+  await app.time.tick(3300);
+  assert.equal(app.readingCalls.length, 2, '开屏超时后由当前页面重试一次');
+  assert.equal(app.readingCalls[1].options.timeoutMs, undefined);
+  assert.equal(page.postList[0]._id, 'retry');
+  assert.equal(page.isLoading, false);
+  assert.deepEqual(app.toasts, []);
+  network.resolve({ posts: [{ _id: 'late', content: '迟到响应' }] });
+  await drain();
+  assert.equal(app.poems.peekMountainPoems()[0]._id, 'retry');
+}
+
+async function testReadingStartupInvalidation() {
+  const app = runtime({ signature: false }), network = deferred();
+  app.control.reading = network.promise;
+  await app.service.preloadPoemSquare({});
+  app.setAccount('other');
+  network.resolve({ posts: [{ _id: 'old', content: '旧账号' }] });
+  await drain();
+  assert.equal(app.poems.peekMountainPoems(), undefined, '不保留旧账号的迟到响应');
+  app.control.reading = null;
+  await app.service.preloadPoemSquare({});
+  const { page, options } = app.square();
+  options.onLoad.call(page, { mode: 'reading' });
+  assert.equal(page.postList[0]._id, 'read-0');
+  page.setPoemMode('original');
+  app.base.uni.setStorageSync('shouldRefreshMountain', true);
+  app.base.uni.setStorageSync('poemFeed:openMode', 'reading');
+  app.control.reading = Promise.resolve({ posts: [{ _id: 'fresh', content: '发布后' }] });
+  options.onShow.call(page);
+  await drain();
+  assert.equal(page.postList[0]._id, 'fresh', '明确要求刷新时跳过旧缓存和之前保存的读诗列表');
+  assert.equal(app.readingCalls.length, 3, '账号切换与发布后仅各重取一次');
+
+  app.setAccount('next');
+  app.control.reading = Promise.resolve({ posts: [{ _id: 'next', content: '新账号' }] });
+  const direct = app.square();
+  direct.options.onLoad.call(direct.page, { mode: 'reading' });
+  assert.equal(direct.page.postList.length, 0, '直接进入也不能显示上个账号已缓存的首批');
+  await drain();
+  assert.equal(direct.page.postList[0]._id, 'next');
+}
+
+async function testReadingTimeoutAfterSwitchBack() {
+  const app = runtime({ signature: false });
+  app.control.reading = new Promise(() => {});
+  await app.service.preloadPoemSquare({});
+  const { page, options } = app.square();
+  options.onLoad.call(page, {});
+  page.setPoemMode('reading');
+  await drain();
+  page.setPoemMode('original');
+  await app.time.tick(5000);
+  assert.equal(page.postList[0]._id, 'p0');
+  assert.equal(app.readingCalls.length, 1, '已切回原创时无需为读诗重试');
+  assert.deepEqual(app.toasts, []);
 }
 
 async function testEmptyAndShortPages() {
@@ -204,6 +332,10 @@ async function testEmptyAndShortPages() {
     assert.equal(page.isLoading, false);
     assert.equal(page.postList.length, count);
     assert.equal(page.hasMore, false, '不足一页或真实空列表不再误判有下一页');
+    page.setPoemMode('reading');
+    assert.equal(page.isLoading, false);
+    assert.equal(page.postList.length, count);
+    assert.equal(page.hasMore, false);
   }
 }
 
@@ -230,6 +362,7 @@ async function testTimeoutAndRetry() {
   await auth.time.tick(5000);
   assert.equal(await stopped, 'TIMEOUT');
   assert.equal(auth.calls.length, 0);
+  assert.equal(auth.readingCalls.length, 0, '未取得身份时不发读诗请求');
 }
 
 async function testImageAndInvalidation() {
@@ -1091,6 +1224,7 @@ module.exports = { load, fakeTime, deferred, drain };
 
 if (require.main === module) (async () => {
   for (const test of [testGate, testHandoff, testEmptyAndShortPages, testTimeoutAndRetry, testImageAndInvalidation, testSplashLifecycle,
+    testReadingStartup, testReadingPendingAtEntry, testReadingStartupInvalidation, testReadingTimeoutAfterSwitchBack,
     testPendingRefreshBeforePreload, testRefreshArrivingDuringPreload, testAccountChangeReloadsStartupData,
     testSplashRetriesInvalidatedPreload, testRepeatedInvalidationYieldsToLifecycle, testFailedRefreshDoesNotReuseOldCache,
     testReadyCacheExpiresBeforeNavigation, testInvalidatedReadyKeepsOriginalDeadline, testManualSkipRetriesPreloadTimeout,

@@ -27,9 +27,34 @@
                     @like="$emit('like', $event)"
                     @delete="$emit('delete', $event)"
                     @preview-image="$emit('preview-image', $event)"
-                    @toggle-replies="$emit('toggle-replies', $event)"
                     @longpress="$emit('longpress', $event)"
-                />
+                >
+                    <view v-if="item.replies && item.replies.length" class="replies-container">
+                        <comment-item
+                            v-for="(reply, replyIndex) in visibleReplies(item)"
+                            :key="reply._id || replyIndex"
+                            :item="reply"
+                            :is-reply="true"
+                            :comment-index="commentIndex"
+                            :reply-index="replyIndex"
+                            :parent-comment-id="item._id"
+                            @avatar-error="$emit('avatar-error', $event)"
+                            @navigate-to-user="$emit('navigate-to-user', $event)"
+                            @reply-click="$emit('reply-click', $event)"
+                            @like="$emit('like', $event)"
+                            @delete="$emit('delete', $event)"
+                            @preview-image="$emit('preview-image', $event)"
+                            @longpress="$emit('longpress', $event)"
+                        />
+                        <view
+                            v-if="item.replies.length > replyLimit"
+                            class="show-more-replies"
+                            @tap="$emit('toggle-replies', { commentId: item._id })"
+                        >
+                            <text class="show-more-text">{{ item.showAllReplies ? '收起回复' : '显示' + (item.replies.length - replyLimit) + '条回复' }}</text>
+                        </view>
+                    </view>
+                </comment-item>
             </block>
             <block v-else>
                 <view class="no-comment-tip">
@@ -70,6 +95,14 @@ export default {
             type: String,
             default: '暂无评论，快来抢沙发吧！'
         }
+    },
+    data() {
+        return { replyLimit: 3 };
+    },
+    methods: {
+        visibleReplies(item) {
+            return item.showAllReplies ? item.replies : item.replies.slice(0, this.replyLimit);
+        }
     }
 };
 </script>
@@ -90,6 +123,26 @@ export default {
 
 .comment-list {
     margin-top: 20rpx;
+}
+
+.replies-container {
+    margin-top: 15rpx;
+    margin-left: 10rpx;
+    padding-left: 10rpx;
+    border-left: 2rpx solid var(--app-border-color, #f0f0f0);
+}
+
+.show-more-replies {
+    padding: 10rpx 0;
+    transition: opacity 0.2s ease;
+}
+.show-more-replies:active {
+    opacity: 0.7;
+}
+
+.show-more-text {
+    font-size: 24rpx;
+    color: var(--app-link-color, #333333);
 }
 
 /* 评论骨架屏 */

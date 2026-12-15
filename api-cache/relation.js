@@ -22,9 +22,9 @@ function mapListResult(result) {
   };
 }
 
-async function getFollowingList({ page = 0, pageSize = 20, context } = {}) {
+async function getFollowingList({ page = 0, pageSize = 20, offset = page * pageSize, context } = {}) {
   const result = await callFollowAction('getFollowingList', {
-    skip: page * pageSize,
+    skip: offset,
     limit: pageSize
   }, {
     pageTag: 'relation:get-following',

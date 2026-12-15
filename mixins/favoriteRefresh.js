@@ -18,6 +18,7 @@ export default {
     this.favoritePageVisible = true;
     if (this._favoritePageUser !== getOpenid()) {
       this._favoritePageUser = getOpenid();
+      if (Array.isArray(this.favorites)) this.favorites = [];
       this.favoriteRefreshDirty = true;
     }
     this.drainFavoriteRefresh();

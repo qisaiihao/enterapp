@@ -30,7 +30,7 @@ function runtime(overrides = {}) {
   const invalidate = key => userId => calls.invalidations.push([key, userId]);
   const component = vm.runInNewContext(`(${source.slice(options.start, options.end)})`, {
     console: quiet, PAGE_SIZE: 5,
-    skeleton: {}, TimelineView: {}, PortfolioBook: {}, PostItem: {}, postGalleryMixin: {}, favoriteRefresh: {},
+    skeleton: {}, TimelineView: {}, PortfolioBook: {}, PostItem: {}, postGalleryMixin: {}, favoriteRefresh: {}, followInteraction: {},
     getUserInfo(userId, context) { calls.info.push({ userId, context }); return services.info(); },
     getUserPosts(query) { calls.posts.push(query); return services.posts(query); },
     getUserPortfolios(userId, context) { calls.portfolios.push({ userId, context }); return services.portfolios(); },

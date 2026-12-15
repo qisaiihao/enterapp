@@ -40,7 +40,7 @@
 
         <!-- 可点击的内容区域 - 跳转到详情页 -->
         <navigator class="post-content-navigator" :url="'/pages/post-detail/post-detail?id=' + item._id" hover-class="none">
-            <view class="post-item">
+            <view class="post-item" @tap="stageDetailPreview">
                 <view v-if="!profilePreview" class="post-title" :class="{ 'post-title--expanded': expanded }">{{ item.title }} <text v-if="item.isHidden" class="hidden-tag">已隐藏</text></view>
                 <view v-else-if="hasDisplayTitle || item.isHidden" class="post-title" :class="{ 'post-title--expanded': expanded }">
                     <text v-if="hasDisplayTitle">{{ displayTitle }}</text>
@@ -200,6 +200,7 @@ import { resolvePostAuthorAvatar } from '@/utils/defaultAvatar.js';
 import PoemCreationMeta from '@/components/poem/PoemCreationMeta.vue';
 import { getPoemFontVars } from '@/utils/poemTypography.js';
 import PoemRichText from '@/components/poem/PoemRichText.vue';
+import { stagePostPreview } from '@/api-cache/detail-preview.js';
 
 export default {
     components: { PoemRichText, PoemCreationMeta },
@@ -223,6 +224,7 @@ export default {
         }
     },
     props: {
+        previewEnabled: Boolean,
         // 帖子数据
         item: {
             type: Object,
@@ -670,8 +672,13 @@ export default {
                 listType: this.listType
             });
         },
+        // 在内容点击冒泡到 navigator 之前保存快照，标签和图片仍单独处理。
+        stageDetailPreview() {
+            if (this.previewEnabled) stagePostPreview(this.item);
+        },
         // 评论点击
         onCommentClick() {
+            this.stageDetailPreview();
             this.$emit('comment-click', {
                 postId: this.item._id
             });

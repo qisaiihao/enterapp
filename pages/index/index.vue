@@ -27,6 +27,8 @@
                             :key="'home-feed-' + homeFeedRenderKey"
                             class="swiper-page"
                             :posts="homeFeedPosts"
+                            :hide-empty="showingOutbox"
+                            :preview-active="feedVisible && swiperCurrent === 0"
                             :is-loading="homeFeedIsLoading"
                             :is-loading-more="homeFeedIsLoadingMore"
                             :has-more="homeFeedHasMore"
@@ -59,13 +61,19 @@
                             @touch-start="onTouchStart"
                             @touch-move="onTouchMove"
                             @touch-end="onTouchEnd"
-                        />
+                        >
+                            <template #filter>
+                                <poem-outbox :active="feedVisible && swiperCurrent === 0" :post-ids="homeTopPostIds"
+                                    @visibility-change="showingOutbox = $event" />
+                            </template>
+                        </feed-list>
                     </swiper-item>
 
                     <swiper-item>
                         <feed-list
                             class="swiper-page"
                             :posts="followingPostList"
+                            :preview-active="feedVisible && swiperCurrent === 1"
                             :is-loading="followingIsLoading"
                             :is-loading-more="followingIsLoadingMore"
                             :has-more="followingHasMore"
@@ -114,6 +122,7 @@
                         <feed-list
                             class="swiper-page"
                             :posts="discussionPostList"
+                            :preview-active="feedVisible && swiperCurrent === 2"
                             :is-loading="discussionIsLoading"
                             :is-loading-more="discussionIsLoadingMore"
                             :has-more="discussionHasMore"
@@ -227,6 +236,7 @@ import skeleton from '@/components/skeleton/skeleton';
 import pageTabs from '@/components/page-tabs/page-tabs';
 import PostItem from '@/components/PostItem.vue';
 import FeedList from '@/components/FeedList.vue';
+import PoemOutbox from '@/components/PoemOutbox.vue';
 import FollowingAvatarBar from '@/components/following-avatar-bar/following-avatar-bar.vue';
 // #ifndef MP-WEIXIN
 import AppTabBar from '@/custom-tab-bar/index.vue';
@@ -236,6 +246,9 @@ import AppTabBar from '@/custom-tab-bar/index.vue';
 import { getUnreadCount } from '@/api-cache/unread.js';
 import { getContentPoemFeed, invalidateContentPoemFeed } from '@/api-cache/poem-reco.js';
 import { getHomePosts, peekHomePosts, invalidateHomePosts } from '@/api-cache/home-posts.js';
+import { getPostDetail } from '@/api-cache/post.js';
+import { isPublicPreview } from '@/api-cache/detail-preview.js';
+import { poemOutboxRows, dismissPoem } from '@/utils/poemOutbox.js';
 import { getFollowingPosts, invalidateFollowingPosts } from '@/api-cache/following.js';
 import { getDiscussionPosts, invalidateDiscussionPosts } from '@/api-cache/discussion.js';
 
@@ -271,6 +284,7 @@ export default {
         pageTabs,
         PostItem,
         FeedList,
+        PoemOutbox,
         FollowingAvatarBar,
         // #ifndef MP-WEIXIN
         AppTabBar
@@ -295,6 +309,8 @@ export default {
         }
         return {
             postList: [],
+            publishedPoems: [],
+            showingOutbox: false,
             votingInProgress: {},
             page: 0,
             hasMore: true,
@@ -306,7 +322,7 @@ export default {
             imageClampHeights: {},
             displayMode: 'square',
             imageCache: {},
-            visiblePosts: new Set(),
+            feedVisible: false,
             currentTab: 'square',
             currentPage: 'home',
             swiperCurrent: 0,
@@ -362,7 +378,19 @@ export default {
     },
     computed: {
         homeFeedPosts() {
-            return this.useRecommendFeed ? this.discoverPostList : this.postList;
+            if (this.useRecommendFeed) return this.discoverPostList;
+            if (!this.publishedPoems.length || this.showNormalPostsOnly || this.isRandomHomeOrder) return this.postList;
+            // 本次发布的正式卡片只参与当前页面展示，分页游标和持久缓存仍由服务端结果决定。
+            const pinned = new Set(this.publishedPoems.map(post => post._id));
+            return this.publishedPoems.concat(this.postList.filter(post => !pinned.has(post._id)));
+        },
+        homeTopPostIds() {
+            return this.homeFeedPosts.map(post => post._id);
+        },
+        canShowPublishedPoems() {
+            return this.feedVisible && this.swiperCurrent === 0 && !this.useRecommendFeed &&
+                !this.isRandomHomeOrder && !this.showNormalPostsOnly && !this.isRefreshing &&
+                !this.isLoadingMore && this.homeFeedScrollTop < 32;
         },
         homeFeedIsLoading() {
             return this.useRecommendFeed ? this.discoverIsLoading : this.isLoading;
@@ -403,6 +431,11 @@ export default {
             // #endif
         }
     },
+    watch: {
+        canShowPublishedPoems(visible) {
+            if (visible && this._publishedDeferred) this.resumePublishedPoems();
+        }
+    },
     onLoad: function (options) {
         console.log('🚀 [onLoad] 页面开始加载');
         this.debugSafeArea();
@@ -417,6 +450,7 @@ export default {
         console.log('🚀 [onLoad] 页面加载完成');
     },
     onShow() {
+        this.feedVisible = true;
         console.log('🎬 [onShow] 页面显示');
 
         // 【临时修复】如果 onLoad 没有执行，在 onShow 中初始化
@@ -441,6 +475,20 @@ export default {
 
         // 检查是否需要刷新（发布帖子后）
         try {
+            const author = uni.getStorageSync('revealPoemOutbox');
+            if (author && author === getOpenid()) {
+                uni.removeStorageSync('revealPoemOutbox');
+                if (this.swiperCurrent !== 0) this.onTabChange('square');
+                this.homeFeedScrollTop = 0;
+                this.filterScrolledMode = false;
+                this.homeFeedRenderKey++;
+            }
+            // 纯文本可能在 switchTab 完成前就已收到回包，不能只依赖 post-created 事件。
+            if (this.resumePublishedPoems()) {
+                uni.removeStorageSync('shouldRefreshIndex');
+                this.syncLikeStatusFromCache();
+                return;
+            }
             const shouldRefresh = uni.getStorageSync('shouldRefreshIndex');
             if (shouldRefresh) {
                 uni.removeStorageSync('shouldRefreshIndex');
@@ -489,6 +537,7 @@ export default {
 
             },
     onHide() {
+        this.feedVisible = false;
         this.showHomeFilterPanel = false;
         this.isInnerSwiperTouching = false;
         if (this._innerSwiperUnlockTimer) {
@@ -497,6 +546,8 @@ export default {
         }
     },
     onUnload: function () {
+        this.feedVisible = false;
+        this._publishedReads = null;
         this._homeFeedRequestId = (this._homeFeedRequestId || 0) + 1;
         this.releaseGlobalEventBindings();
         if (this.swiperChangeTimer) {
@@ -530,6 +581,9 @@ export default {
                     } catch (_) {}
                 };
             }
+            try { uni.$on && uni.$on('follow-changed', this.onFollowChanged); } catch (_) {}
+            try { uni.$on && uni.$on('post-created', this.onPublishedPoem); } catch (_) {}
+            try { uni.$on && uni.$on('post-visibility-changed', this.onPublishedVisibility); } catch (_) {}
             try { uni.$on && uni.$on('like-changed', this._likeChangedHandler); } catch (_) {}
             try { uni.$on && uni.$on('comment-count-changed', this._commentCountChangedHandler); } catch (_) {}
             this._globalEventsBound = true;
@@ -538,6 +592,10 @@ export default {
             if (!this._globalEventsBound) {
                 return;
             }
+            this._followingRequestId = (this._followingRequestId || 0) + 1;
+            try { uni.$off && uni.$off('follow-changed', this.onFollowChanged); } catch (_) {}
+            try { uni.$off && uni.$off('post-created', this.onPublishedPoem); } catch (_) {}
+            try { uni.$off && uni.$off('post-visibility-changed', this.onPublishedVisibility); } catch (_) {}
             try { uni.$off && this._likeChangedHandler && uni.$off('like-changed', this._likeChangedHandler); } catch (_) {}
             try { uni.$off && this._commentCountChangedHandler && uni.$off('comment-count-changed', this._commentCountChangedHandler); } catch (_) {}
             this._globalEventsBound = false;
@@ -570,6 +628,97 @@ export default {
                     }, 100);
                 });
             }
+        },
+
+        onPublishedPoem({ userId, postId } = {}) {
+            if (!postId || userId !== getOpenid() || !this.feedVisible) return;
+            if (this.resumePublishedPoems()) uni.removeStorageSync('shouldRefreshIndex');
+        },
+
+        onPublishedVisibility({ postId, isHidden } = {}) {
+            if (!isHidden || !postId) return;
+            this.publishedPoems = this.publishedPoems.filter(post => post._id !== postId);
+            this.postList = this.postList.filter(post => post._id !== postId);
+            const row = poemOutboxRows().find(item => item.postId === postId);
+            if (row) {
+                this._publishedReads?.delete(row.id);
+                dismissPoem(row.id);
+            }
+        },
+
+        resumePublishedPoems() {
+            const user = getOpenid();
+            if (this._publishedUser !== user || !this._publishedReads) {
+                this._publishedUser = user;
+                this._publishedReads = new Map();
+                this._publishedOrder = [];
+                this.publishedPoems = [];
+            }
+            const rows = user ? poemOutboxRows().filter(row => row.state === 'published' && row.postId) : [];
+            const reads = this._publishedReads;
+            for (const id of reads.keys()) if (!rows.some(row => row.id === id)) reads.delete(id);
+            this._publishedDeferred = !this.canShowPublishedPoems && rows.length > 0;
+            // 较早发布的详情可能最后才回包。按成功记录原有顺序排，避免覆盖刚刚完成的作品。
+            const ids = rows.map(row => row.postId);
+            const kept = this._publishedOrder.filter(id => ids.includes(id) || this.publishedPoems.some(post => post._id === id));
+            this._publishedOrder = [...ids.filter(id => !kept.includes(id)), ...kept];
+            let pending = false;
+            for (const row of rows) {
+                const entry = reads.get(row.id);
+                if (entry?.failed) continue; // 网络异常保留“查看”，避免每次返回都重复拉取。
+                pending = true;
+                if (this._publishedDeferred) continue;
+                if (entry?.post) this.showPublishedPoem(row, entry.post);
+                else if (!entry) {
+                    const request = {};
+                    reads.set(row.id, request);
+                    this.loadPublishedPoem(user, row, request);
+                }
+            }
+            return pending;
+        },
+
+        async loadPublishedPoem(user, row, entry) {
+            const { postId } = row;
+            const current = () => getOpenid() === user && this._publishedReads?.get(row.id) === entry;
+            let post;
+            try {
+                const detail = await getPostDetail(postId, { silent: true, context: this });
+                if (detail.post?._id === postId) post = { ...detail.post, commentCount: detail.commentCount ?? detail.post.commentCount };
+            } catch (error) {
+                if (['POST_HIDDEN', 'POST_NOT_FOUND', 'NOT_FOUND'].includes(error.code)) {
+                    if (current()) this.onPublishedVisibility({ postId, isHidden: true });
+                    return;
+                }
+            }
+            if (!current()) return;
+            try {
+                // 混排首屏不一定命中新诗。只有详情暂不可用时才尝试从首屏取这一条。
+                if (!post) {
+                    const list = await getHomePosts({ page: 0, pageSize: PAGE_SIZE, forceRefresh: true, silent: true, context: this });
+                    if (!current()) return;
+                    post = list?.find(item => item._id === postId);
+                }
+                if (!post) { entry.failed = true; return; }
+                if (!isPublicPreview(post)) return this.onPublishedVisibility({ postId, isHidden: true });
+                const [card] = await processPostList([post], { useCachedLikeStatus: true });
+                if (!current()) return;
+                if (!this.canShowPublishedPoems) {
+                    entry.post = card;
+                    this._publishedDeferred = true;
+                    return;
+                }
+                this.showPublishedPoem(row, card);
+            } catch (_) { entry.failed = true; }
+        },
+
+        showPublishedPoem(row, card) {
+            if (!poemOutboxRows().some(item => item.id === row.id && item.postId === card._id)) return;
+            const order = this._publishedOrder;
+            this.publishedPoems = [card, ...this.publishedPoems.filter(post => post._id !== card._id)]
+                .sort((a, b) => order.indexOf(a._id) - order.indexOf(b._id)).slice(0, 5);
+            this._publishedReads.delete(row.id);
+            dismissPoem(row.id);
         },
 
         // 首页刷新（FeedList 组件触发）
@@ -1102,7 +1251,8 @@ export default {
               }
           }
 
-          const listKey = listType === 'discover' ? 'discoverPostList' :
+          const listKey = listType === 'home' && this.publishedPoems.some(post => post._id === postId) ? 'publishedPoems' :
+                         listType === 'discover' ? 'discoverPostList' :
                          listType === 'following' ? 'followingPostList' :
                          listType === 'discussion' ? 'discussionPostList' : 'postList';
           const pageTag = listType === 'discover' ? 'discover' :
@@ -1218,12 +1368,9 @@ export default {
         },
 
         updatePostCommentCount: function (postId, newCommentCount) {
-            const postList = this.postList;
-            const postIndex = postList.findIndex((p) => p._id === postId);
-            if (postIndex > -1) {
-                this.setData({
-                    [`postList[${postIndex}].commentCount`]: newCommentCount
-                });
+            for (const key of ['publishedPoems', 'postList']) {
+                const index = this[key].findIndex(post => post._id === postId);
+                if (index >= 0) this.setData({ [`${key}[${index}].commentCount`]: newCommentCount });
             }
         },
 
@@ -1357,7 +1504,7 @@ export default {
             const refreshedPostIds = refresh && !this.showNormalPostsOnly
                 ? this.postList.slice(0, PAGE_SIZE).map(post => post._id) : undefined;
             const excludePostIds = !isFirstLoad && !this.showNormalPostsOnly
-                ? this.postList.map(post => post._id) : undefined;
+                ? (this.homeFeedPosts || this.postList).map(post => post._id) : undefined;
             return getHomePosts({
                 page,
                 pageSize: PAGE_SIZE,
@@ -1395,6 +1542,7 @@ export default {
                     const newPostList = isFirstLoad ? posts : currentPostList.concat(uniqueNewPosts);
                     const updateData = {
                         postList: newPostList,
+                        ...(refresh ? { publishedPoems: [] } : {}),
                         page: page + 1,
                         hasMore: newPostsCount === PAGE_SIZE,
                         homeHasEverLoaded: true
@@ -1464,6 +1612,7 @@ export default {
                 };
 
                 patchList('postList');
+                patchList('publishedPoems');
                 patchList('discoverPostList');
                 patchList('discussionPostList');
                 patchList('followingPostList');
@@ -1554,6 +1703,7 @@ export default {
                 homeFeedRenderKey: this.homeFeedRenderKey + 1,
                 homeFeedScrollTop: 0,
                 filterScrolledMode: false,
+                publishedPoems: [],
                 postList: [],
                 page: 0,
                 hasMore: true,
@@ -2057,6 +2207,7 @@ export default {
 
         // 刷新广场页数据（发布帖子后调用）
         refreshIndexData: function () {
+            this.publishedPoems = [];
             if (this.isRandomHomeOrder) return this.onHomeRefresh();
             console.log('【index】开始刷新广场页数据');
 
@@ -2133,6 +2284,18 @@ export default {
         },
 
         // 加载关注页数据
+        onFollowChanged(change) {
+            if (change.phase !== 'confirmed' || change.userId !== getOpenid()) return;
+            this._followingRequestId = (this._followingRequestId || 0) + 1;
+            this.setData({
+                followingPage: 0, followingHasMore: true, followingIsLoading: false, followingIsLoadingMore: false,
+                followingSelectedUserId: null, followingPostList: [], followingHasEverLoaded: false
+            });
+            if (this.currentPage === 'following') {
+                this.$refs.followingAvatarBar?.refresh();
+                this.loadFollowingPosts();
+            }
+        },
         loadFollowingPosts: function (callback, forceRefresh = false) {
             console.log('开始加载关注页数据', forceRefresh ? '(强制刷新)' : '', this.followingSelectedUserId ? `(筛选用户: ${this.followingSelectedUserId})` : '');
 
@@ -2147,6 +2310,7 @@ export default {
             }
 
             const isInitialLoad = this.followingPage === 0 && this.followingPostList.length === 0;
+            const requestId = this._followingRequestId = (this._followingRequestId || 0) + 1;
             this.setData({
                 followingIsLoading: isInitialLoad,
                 followingIsLoadingMore: !isInitialLoad
@@ -2165,6 +2329,7 @@ export default {
                         try {
                             // 使用统一处理函数，启用缓存点赞状态
                             const processedPosts = await processPostList(newPosts, { useCachedLikeStatus: true });
+                            if (requestId !== this._followingRequestId) return;
                             // 只在数据有变化时更新
                             const currentPostIds = this.followingPostList.slice(0, PAGE_SIZE).map(p => p._id).join(',');
                             const newPostIds = processedPosts.map(p => p._id).join(',');
@@ -2181,9 +2346,11 @@ export default {
                     }
                 }
             }).then(async (posts) => {
+                if (requestId !== this._followingRequestId) return;
                 if (posts && posts.length > 0) {
                     // 使用统一处理函数，优先使用本地缓存中的点赞状态
                     const processedPosts = await processPostList(posts, { useCachedLikeStatus: true });
+                    if (requestId !== this._followingRequestId) return;
 
                     // 处理分页数据，避免重复
                     const currentList = this.followingPage === 0 ? [] : this.followingPostList;
@@ -2253,6 +2420,7 @@ export default {
                     }
                 }
             }).catch((err) => {
+                if (requestId !== this._followingRequestId) return;
                 console.error('加载关注页数据失败:', err);
                 this.setData({
                     followingIsLoading: false,

@@ -5,7 +5,7 @@
     <view
         class="profile-page-root"
         :class="{
-            'profile-page-root--with-background': isFullBackground,
+            'profile-page-root--with-background': profileFullBackground,
             'profile-page-root--wide-rail': hasLeftNavRail,
             'profile-page-root--wide': isWideLayout,
             'profile-page-root--split': isSplitDetailLayout
@@ -15,14 +15,14 @@
     >
         <!-- 主页背景图层 - 全屏模式 -->
         <view
-            v-if="isFullBackground"
+            v-if="profileFullBackground"
             class="profile-bg-image"
             :style="appBackgroundPageStyle"
         ></view>
-        <view v-if="isFullBackground" class="profile-bg-overlay"></view>
+        <view v-if="profileFullBackground" class="profile-bg-overlay"></view>
 
         <!-- pages/profile/profile.wxml -->
-        <view :class="['profile-container', { 'profile-container--with-background': isFullBackground }]">
+        <view :class="['profile-container', { 'profile-container--with-background': profileFullBackground }]">
             <!-- 骨架屏：当 isLoading 为 true 时，显示骨架屏，其他所有内容都不渲染 -->
             <view v-if="!hasInitialSnapshot && isLoading">
                 <skeleton pageType="profile" />
@@ -31,25 +31,27 @@
             <!-- 真实内容：当 isLoading 为 false 时，显示真实页面 -->
             <view
                 v-else
-                :class="['profile-scroll-container', { 'profile-scroll-container--with-background': isFullBackground }]"
+                :class="['profile-scroll-container', { 'profile-scroll-container--with-background': profileFullBackground }]"
             >
                 <!-- Main Content -->
                 <view
                     class="profile-main-content"
                     :class="{
-                        'profile-main-content--with-background': isFullBackground,
-                        'profile-main-content--header-background': isHeaderBackground,
+                        'profile-main-content--with-background': profileFullBackground,
+                        'profile-main-content--header-background': profileHeaderBackground,
                         'profile-main-content--search': isProfileSearchActive
                     }"
                 >
                     <view class="profile-left-column">
                         <view
                             class="profile-hero-section"
-                            :class="{ 'profile-hero-section--with-background': isHeaderBackground }"
+                            :class="{ 'profile-hero-section--with-background': profileHeaderBackground }"
                             :style="profileHeroStyle"
                         >
-                            <view v-if="isHeaderBackground" class="profile-hero-bg-image"></view>
-                            <view v-if="isHeaderBackground" class="profile-hero-bg-overlay"></view>
+                            <image v-if="backgroundPreview && backgroundPreview.url" class="profile-hero-bg-image profile-hero-bg-preview"
+                                :src="backgroundPreview.url" mode="aspectFill" />
+                            <view v-else-if="profileHeaderBackground" class="profile-hero-bg-image"></view>
+                            <view v-if="profileHeaderBackground" class="profile-hero-bg-overlay"></view>
                             <view class="profile-tap-area" @tap="handleManageBackground">
                             <ProfileCard
                                 :user-info="userInfo"
@@ -102,10 +104,10 @@
                         </view>
                     </view>
 
-                    <view v-if="isHeaderBackground && !isProfileSearchActive" class="profile-body-shell-cap"></view>
+                    <view v-if="profileHeaderBackground && !isProfileSearchActive" class="profile-body-shell-cap"></view>
                     <view
                         class="profile-body-shell"
-                        :class="{ 'profile-body-shell--header-background': isHeaderBackground, 'profile-body-shell--search': isProfileSearchActive }"
+                        :class="{ 'profile-body-shell--header-background': profileHeaderBackground, 'profile-body-shell--search': isProfileSearchActive }"
                     >
                     <view v-if="isProfileSearchActive" class="profile-search-results">
                         <view v-if="profileSearchKeyword.trim() && profileSearchResults.length" class="profile-search-result-list">
@@ -175,9 +177,9 @@
 
                     <!-- Favorites Section -->
                     <view class="favorites-section" v-if="currentTab === 'favorites'">
-                        <block v-if="favoriteList.length > 0">
+                        <block v-if="visibleFavoriteList.length > 0">
                             <PostItem
-                                v-for="(item, index) in favoriteList"
+                                v-for="(item, index) in visibleFavoriteList"
                                 :key="item.favoriteId || item._id"
                                 :item="item"
                                 :index="index"
@@ -197,7 +199,7 @@
                             />
                             <!-- 加载更多提示 -->
                             <view class="loading-footer">
-                                <block v-if="!favoriteHasMore && favoriteList.length > 0">
+                                <block v-if="!favoriteHasMore && visibleFavoriteList.length > 0">
                                     <text>--- 我是有底线的 ---</text>
                                 </block>
                             </view>
@@ -348,13 +350,14 @@ import PostItem from '@/components/PostItem.vue';
 import ProfileCard from '@/components/ProfileCard.vue';
 import ActionMenu from '@/components/ActionMenu.vue';
 import FavoriteActionMenu from '@/components/FavoriteActionMenu.vue';
+import { visibleFavoriteRows } from '@/utils/favoriteInteraction.js';
 import AppActionSheet from '@/components/overlay/AppActionSheet.vue';
 import DeleteModal from '@/components/DeleteModal.vue';
 import ShareModal from '@/components/ShareModal.vue';
 import { captureFavoriteRead } from '@/cache/favorites.js';
 import { getMyPosts, getMyFavorites, invalidateMyFavorites, invalidateMyPosts, invalidateMyInfo, getMyInfo, getCachedMyProfile, getMyFollowerCount } from '@/api-cache/my.js';
 import { togglePostVisibility, deletePost as deletePostApi, saveDraft, getPostDetail, updateUserInfo, logout } from '@/api-cache/profile-actions.js';
-import { getPortfolioFolders, notifyPortfolioUpdated, invalidatePortfolioCache } from '@/api-cache/portfolio.js';
+import { getPortfolioFolders, notifyPortfolioUpdated, invalidatePortfolioCache, portfolioChangesPending } from '@/api-cache/portfolio.js';
 import { resetAllCachesOnAccountChange } from '@/utils/accountCacheReset.js';
 import { clearCachedAdminFlag } from '@/utils/admin.js';
 import { navigateToUserProfile } from '@/utils/navigation.js';
@@ -378,7 +381,7 @@ import { updateTabBarStatus } from '@/utils/tabBarCompatibility.js';
 import { invalidateMyProfile } from '@/api-cache/profile.js';
 import { emitPostVisibilityChanged } from '@/utils/events.js';
 import { getShareAppMessageConfig, getShareTimelineConfig } from '@/utils/shareHelper.js';
-import { applyUserInfoWithAppBackground, normalizeAppBackgroundMode } from '@/utils/appBackground.js';
+import { applyUserInfoWithAppBackground, normalizeAppBackgroundMode, updateCurrentUserAppBackground, getCachedAppBackgroundUrl } from '@/utils/appBackground.js';
 import { clearUserSession, getAppState, getOpenid, patchAppState } from '@/utils/app-state.js';
 import { getUserAvatarSeed, resolveUserAvatar } from '@/utils/defaultAvatar.js';
 import { colorPalettes } from '@/utils/colorPalettes.js';
@@ -766,6 +769,7 @@ export default {
                 isHidden: false
             },
             // 花草成长统计
+            backgroundPreview: null,
             backgroundActionSheet: {
                 visible: false,
                 items: []
@@ -781,6 +785,9 @@ export default {
         };
     },
     computed: {
+        visibleFavoriteList() {
+            return visibleFavoriteRows(this.favoriteList);
+        },
         profileSearchResults() {
             const keyword = this.profileSearchKeyword.trim().toLocaleLowerCase();
             if (!keyword) return [];
@@ -799,7 +806,7 @@ export default {
                 results.push({ key, id, type, title, excerpt });
             };
             (this.myPosts || []).forEach(post => add(post, '笔记'));
-            (this.favoriteList || []).forEach(post => add(post, '收藏'));
+            (this.visibleFavoriteList || []).forEach(post => add(post, '收藏'));
             return results;
         },
         profileTabIndicatorStyle() {
@@ -824,14 +831,20 @@ export default {
                 ...this.readFontVars
             };
         },
+        profileFullBackground() {
+            return !this.backgroundPreview && this.isFullBackground;
+        },
+        profileHeaderBackground() {
+            return this.backgroundPreview ? !!this.backgroundPreview.url : this.isHeaderBackground;
+        },
         profileForegroundStyle() {
-            if (!this.isFullBackground) {
+            if (!this.profileFullBackground) {
                 return {};
             }
             return this.isDarkTheme ? PROFILE_BACKGROUND_DARK_THEME_VARS : PROFILE_BACKGROUND_THEME_VARS;
         },
         profileHeroStyle() {
-            return this.isHeaderBackground ? { ...PROFILE_HEADER_THEME_VARS, ...this.appBackgroundPageStyle } : {};
+            return this.profileHeaderBackground ? { ...PROFILE_HEADER_THEME_VARS, ...this.appBackgroundPageStyle } : {};
         },
         timelineShareImageUrls() {
             return (this.timelineShareImagePages || [])
@@ -865,7 +878,7 @@ export default {
                     '--app-tab-active-text-color': '#f4f1ea'
                 };
             }
-            if (!this.isFullBackground) {
+            if (!this.profileFullBackground) {
                 return {};
             }
             return {
@@ -918,6 +931,11 @@ export default {
         this.getProfileData();
     },
     onShow: function () {
+        this._profilePageVisible = true;
+        if (this._backgroundError && this._backgroundError.userId === getOpenid()) {
+            uni.showToast({ title: this._backgroundError.message, icon: 'none' });
+        }
+        this._backgroundError = null;
         this._profileFavoritesVisible = true;
         applyThemeMode(this.appThemeMode || getThemeMode());
         // #ifndef MP-WEIXIN
@@ -978,7 +996,7 @@ export default {
             this.loadFavorites();
         }
     },
-    onHide() { this.isSidebarOpen = false; this._profileFavoritesVisible = false; this.closeProfileSearch(); },
+    onHide() { this._profilePageVisible = false; this.isSidebarOpen = false; this._profileFavoritesVisible = false; this.closeProfileSearch(); },
     onBackPress() {
         if (this.isProfileSearchActive) {
             this.closeProfileSearch();
@@ -1058,6 +1076,18 @@ export default {
             }
             if (!this._portfolioUpdatedHandler) {
                 this._portfolioUpdatedHandler = (event = {}) => {
+                    if (event.userId && event.userId !== getOpenid()) return;
+                    this._portfolioRevision = (this._portfolioRevision || 0) + 1;
+                    if (event.folderId && (event.delta || event.name)) {
+                        const portfolioList = this.portfolioList.map(folder => {
+                            if (folder._id !== event.folderId) return folder;
+                            if (event.name) return { ...folder, name: event.name };
+                            const count = Math.max(0, Number(folder.itemCount ?? folder.postCount ?? 0) + event.delta);
+                            return { ...folder, itemCount: count, postCount: count };
+                        });
+                        this.setData({ portfolioList });
+                    }
+                    if (event.source === 'portfolio:items' && event.pending) return;
                     try {
                         if (!event || event.source !== 'portfolio:reorder') {
                             invalidatePortfolioCache();
@@ -1084,11 +1114,11 @@ export default {
                         // 丢弃保存前已经发起的页面快照，防止旧头像迟到后覆盖新头像。
                         this.pendingRefreshToken = (this.pendingRefreshToken || 0) + 1;
                         this.isAtomicRefreshing = false;
-                        if (e.avatarUrl) {
+                        if (e.avatarUrl || e.profile) {
                             this.setData({ userInfo: {
                                 ...this.userInfo,
-                                avatarUrl: e.avatarUrl,
-                                avatarFileID: e.avatarFileID || ''
+                                ...e.profile,
+                                ...(e.avatarUrl ? { avatarUrl: e.avatarUrl, avatarFileID: e.avatarFileID || '' } : {})
                             } });
                         }
                         invalidateMyInfo();
@@ -1114,10 +1144,11 @@ export default {
                         this.favoriteLoading = false;
                         this.favoritePage = 0;
                         this.favoriteHasMore = true;
-                        this.favoriteList = [];
                         if (this.currentTab === 'favorites' && this._profileFavoritesVisible !== false) {
+                            if (e.kind === 'removed') this.handleFavoriteRemoved(e);
+                            if (e.kind === 'folder-deleted') this.favoriteList = [];
                             this.loadFavorites();
-                        }
+                        } else this.favoriteList = [];
                     }
                 };
             }
@@ -1703,6 +1734,7 @@ export default {
         },
 
         resetProfileView: function () {
+            this._backgroundWriteToken = (this._backgroundWriteToken || 0) + 1;
             this.pendingRefreshToken += 1;
             this.postsRequestToken += 1;
             this._followerRequestToken = (this._followerRequestToken || 0) + 1;
@@ -1713,7 +1745,7 @@ export default {
                 growthStats: { seed: 0, leaf: 0, flower: 0, peach: 0 }, collapsedMonths: {}, isSidebarOpen: false,
                 hasMore: true, favoriteHasMore: true, hasInitialSnapshot: false,
                 isLoading: true, isAtomicRefreshing: false, currentTab: 'posts',
-                swiperHeights: {}, imageClampHeights: {}, appBackgroundResolvedUrl: '', appBackgroundMode: ''
+                swiperHeights: {}, imageClampHeights: {}, appBackgroundResolvedUrl: '', appBackgroundMode: '', backgroundPreview: null
             });
         },
 
@@ -1985,6 +2017,7 @@ export default {
             this.fetchFollowCounts({ forceRefresh });
             const tab = this.currentTab;
             const favoriteReadCurrent = tab === 'favorites' ? captureFavoriteRead() : () => true;
+            const portfolioRevision = this._portfolioRevision;
             const isCurrent = () => !this._profileUnloaded && userId === getOpenid() && token === this.pendingRefreshToken;
             if (tab === 'posts' && !preservePagedPosts) {
                 // 刷新后，旧的分页结果不能再写入当前列表。
@@ -2023,6 +2056,10 @@ export default {
                     return false;
                 }
 
+                // 个人资料和时间轴可照常刷新，书架保留读请求之后发生的修改。
+                if (tab === 'portfolio' && (portfolioRevision !== this._portfolioRevision || portfolioChangesPending())) {
+                    delete snapshot.updates.portfolioList;
+                }
                 this.setData(snapshot.updates);
                 this._profileRefreshedAt = Date.now();
                 this._hasFirstShow = true;
@@ -2634,6 +2671,10 @@ export default {
         handleManageBackground: async function () {
             // 搜索态下易误触，禁用背景管理入口
             if (this.isProfileSearchActive) return;
+            if (this.backgroundPreview) {
+                uni.showToast({ title: '背景同步中', icon: 'none' });
+                return;
+            }
             const hasBackground = !!(this.appBackgroundResolvedUrl || (this.userInfo && this.userInfo.appBackgroundUrl));
             // 无背景图：直接进入图片选择（不弹窗）
             if (!hasBackground) {
@@ -2671,58 +2712,82 @@ export default {
                 throw err;
             }
         },
-        handleReplaceBackground: async function () {
-            // 直接进入图片选择，默认使用 header 模式（顶部图片）
+        handleReplaceBackground: function () {
+            const userId = getOpenid();
+            if (!userId || this._profileUnloaded || this.backgroundPreview) return;
             uni.chooseImage({
                 count: 1,
                 sizeType: ['compressed'],
                 sourceType: ['album', 'camera'],
-                success: async (res) => {
-                    let filePath = res.tempFilePaths[0];
-                    uni.showLoading({ title: '压缩中...' });
-                    // 压缩背景图：按1080px宽度压缩，节省云存储空间
-                    try {
-                        const compressResult = await new Promise((resolve, reject) => {
-                            uni.compressImage({
-                                src: filePath,
-                                quality: 60,
-                                width: 1080,
-                                success: (r) => resolve(r),
-                                fail: (err) => {
-                                    console.warn('[profile] background compressImage failed, use original:', err);
-                                    resolve({ tempFilePath: filePath });
-                                }
-                            });
-                        });
-                        filePath = compressResult.tempFilePath;
-                        console.log('[profile] background compressed, path:', filePath);
-                    } catch (compressErr) {
-                        console.warn('[profile] background compress exception, use original:', compressErr);
-                    }
-                    uni.showLoading({ title: '上传中...' });
-                    try {
-                        const fileID = await uploadFile(
-                            `user_backgrounds/${Date.now()}_${Math.floor(Math.random() * 1000)}.jpg`,
-                            filePath
-                        );
-                        await cloudCall('updateUserProfile', {
-                            appBackgroundUrl: fileID,
-                            appBackgroundMode: 'header'
-                        });
-                        invalidateMyInfo();
-                        await this.refreshProfileAtomically({ reason: 'background-changed', forceRefresh: true });
-                        await this.refreshAppBackground();
-                        uni.showToast({ title: '背景已更新', icon: 'success' });
-                    } catch (err) {
-                        console.error('[profile] background upload failed', err);
-                        uni.showToast({ title: '上传失败', icon: 'none' });
-                    } finally {
-                        uni.hideLoading();
-                    }
+                success: res => {
+                    const path = res.tempFilePaths?.[0];
+                    if (path) return this.saveProfileBackground(path, userId);
                 }
             });
         },
+
+        // 空路径代表已确认移除。预览只作用于本页，不把本地选图路径写入用户资料或全局缓存。
+        saveProfileBackground: async function (path, userId) {
+            if (!userId || userId !== getOpenid() || this._profileUnloaded || this.backgroundPreview) return;
+            const token = (this._backgroundWriteToken || 0) + 1;
+            this._backgroundWriteToken = token;
+            const current = () => !this._profileUnloaded && this._backgroundWriteToken === token && getOpenid() === userId;
+            this.backgroundPreview = { url: path };
+            let fileID = '';
+            const mode = path ? 'header' : '';
+            try {
+                if (path) {
+                    // 压缩失败沿用原图，预览和其他页面操作不等待压缩或上传。
+                    const filePath = await new Promise(resolve => {
+                        try {
+                            uni.compressImage({
+                                src: path, quality: 60, width: 1080,
+                                success: result => resolve(result.tempFilePath || path),
+                                fail: () => resolve(path)
+                            });
+                        } catch (_) { resolve(path); }
+                    });
+                    if (!current()) return;
+                    fileID = await uploadFile(
+                        `user_backgrounds/${Date.now()}_${Math.floor(Math.random() * 1000)}.jpg`, filePath
+                    );
+                    if (!fileID) throw new Error('背景上传失败');
+                }
+                if (!current()) return;
+                const data = fileID ? { appBackgroundUrl: fileID, appBackgroundMode: mode } : { clearAppBackground: true };
+                const response = await cloudCall('updateUserProfile', data, { requireAuth: true, silent: true, pageTag: 'profile-background' });
+                const result = response?.result || response;
+                if (!result?.success) throw new Error(result?.message || '背景保存失败');
+                if (!current()) return;
+
+                // 资料已写入。旧的资料读取失效，仅同步背景，不重读整页或重置列表分页。
+                invalidateMyInfo();
+                this._profileHeaderVersion = (this._profileHeaderVersion || 0) + 1;
+                this._appBackgroundRequestId = (this._appBackgroundRequestId || 0) + 1;
+                this.pendingRefreshToken = (this.pendingRefreshToken || 0) + 1;
+                this.isAtomicRefreshing = false;
+                await updateCurrentUserAppBackground(fileID, { mode });
+                if (!current()) return;
+                const url = fileID ? getCachedAppBackgroundUrl() : '';
+                this.appBackgroundResolvedUrl = url;
+                this.appBackgroundMode = mode;
+                this.userInfo = { ...this.userInfo, appBackgroundUrl: url || fileID, appBackgroundMode: mode };
+                if (this._profilePageVisible !== false) {
+                    uni.showToast({ title: fileID ? '背景已更新' : '背景已移除', icon: 'success' });
+                }
+            } catch (error) {
+                if (current()) {
+                    const message = path ? '背景更新失败，请重试' : '移除背景失败，请重试';
+                    if (this._profilePageVisible === false) this._backgroundError = { userId, message };
+                    else uni.showToast({ title: message, icon: 'none' });
+                }
+            } finally {
+                if (this._backgroundWriteToken === token) this.backgroundPreview = null;
+            }
+        },
         handleClearBackground: async function () {
+            const userId = getOpenid();
+            if (!userId || this._profileUnloaded || this.backgroundPreview) return;
             const hasBackground = !!(this.appBackgroundResolvedUrl || (this.userInfo && this.userInfo.appBackgroundUrl));
             if (!hasBackground) {
                 uni.showToast({ title: '当前没有背景图', icon: 'none' });
@@ -2741,18 +2806,7 @@ export default {
                 return;
             }
 
-            uni.showLoading({ title: '移除中...' });
-            try {
-                await cloudCall('updateUserProfile', { clearAppBackground: true });
-                invalidateMyInfo();
-                await this.refreshProfileAtomically({ reason: 'background-cleared', forceRefresh: true });
-                uni.showToast({ title: '背景已移除', icon: 'success' });
-            } catch (err) {
-                console.error('[profile] clear background failed', err);
-                uni.showToast({ title: '移除失败', icon: 'none' });
-            } finally {
-                uni.hideLoading();
-            }
+            return this.saveProfileBackground('', userId);
         },
         goToSeriesCompose: function () {
             uni.navigateTo({ url: '/pages-publish/series-compose/series-compose' });
@@ -3155,7 +3209,7 @@ export default {
         },
 
         handleFavoriteActionMenu(data) {
-            const item = this.favoriteList[data.index];
+            const item = this.visibleFavoriteList[data.index];
             if (!item) return;
             this.favoriteActionTarget = { favoriteId: item.favoriteId, postId: item.postId || item._id, folderId: item.folderId };
         },
@@ -3203,15 +3257,23 @@ export default {
 
         // 加载作品集列表
         loadPortfolios(cb, forceRefresh = false) {
+            const revision = this._portfolioRevision;
+            const viewer = getOpenid();
             this.setData({ portfolioLoading: true });
             getPortfolioFolders({ context: this, forceRefresh })
                 .then((folders) => {
+                    if (viewer !== getOpenid()) return;
+                    if (revision !== this._portfolioRevision || portfolioChangesPending()) {
+                        this.portfolioLoading = false;
+                        return;
+                    }
                     this.setData({
                         portfolioList: folders,
                         portfolioLoading: false
                     });
                 })
                 .catch((error) => {
+                    if (viewer !== getOpenid()) return;
                     console.error('加载作品集失败:', error);
                     uni.showToast({ title: '作品集加载失败', icon: 'none' });
                     this.setData({ portfolioLoading: false });
@@ -3392,6 +3454,12 @@ export default {
     background-size: cover;
     background-position: center top;
     z-index: 0;
+}
+
+.profile-hero-bg-preview {
+    width: 100%;
+    height: 100%;
+    background-image: none;
 }
 
 .profile-hero-bg-overlay {

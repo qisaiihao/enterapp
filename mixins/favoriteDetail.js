@@ -4,7 +4,7 @@ export default {
   onLoad() {
     this._detailFavoriteHandler = event => {
       if (event.userId !== getOpenid() || (event.postId && event.postId !== this.currentPostId)) return;
-      if (event.kind === 'folder-created' || event.kind === 'folder-updated') return;
+      if (event.kind === 'folder-created' || event.kind === 'folder-updated' || event.kind === 'folder-reordered') return;
       // 删除记录后是否仍在其他夹中未知，不伪造“全部取消收藏”。
       this.isFavorited = typeof event.favored === 'boolean' ? event.favored : null;
       if (this.post) {

@@ -189,6 +189,7 @@ async function testPage() {
   const batch = prefix => Array.from({ length: 10 }, (_, i) => ({ _id: `${prefix}-${i}` }));
   let response = batch('first'), cached, urlWait;
   const options = load('pages/poem-square/poem-square.vue', {
+    ...fakeTime().globals,
     ORIGINAL_POEMS_PAGE_SIZE: 10,
     getOriginalPoems: async params => { calls.push(params); return response; },
     cacheManager: { namespace: () => ({ get: () => cached }) },
@@ -198,6 +199,7 @@ async function testPage() {
   const page = options.data();
   for (const [name, fn] of Object.entries(options.methods)) page[name] = fn.bind(page);
   page.applyLocalState = patch => Object.assign(page, patch);
+  page.$nextTick = callback => Promise.resolve().then(callback);
   page.normalizePoemCardPost = value => value;
   page.syncLikeStatusFromCache = () => {};
   page.convertCloudUrls = async () => { if (urlWait) await urlWait; };

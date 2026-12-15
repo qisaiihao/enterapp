@@ -3,6 +3,7 @@ import { resetAllCachesOnAccountChange } from '@/utils/accountCacheReset.js';
 import { getOpenid } from '@/utils/app-state.js';
 import { callCloudAndUnwrap, getResult } from './_shared/cloud-wrapper.js';
 import { removeFavoriteRecord } from './favorite-actions.js';
+import { invalidatePostDetail } from './post.js';
 import {
   invalidateMyInfo,
   invalidateMyPosts
@@ -27,6 +28,7 @@ export async function togglePostVisibility(postId, context, hidden) {
   );
 
   invalidateMyPosts();
+  invalidatePostDetail(postId);
 
   return {
     success: true,
@@ -50,6 +52,7 @@ export async function deletePost(postId, context) {
   );
 
   invalidateMyPosts();
+  invalidatePostDetail(postId);
 
   return { success: true };
 }

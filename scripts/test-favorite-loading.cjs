@@ -83,7 +83,7 @@ async function main() {
     return direct ? result : { result };
   };
   const wrapper = moduleFrom(read('api-cache/_shared/cloud-wrapper.js'), { cloudCall });
-  const api = moduleFrom(read('api-cache/favorites.js'), { cloudCall, callCloudAndUnwrap: wrapper.callCloudAndUnwrap, captureFavoriteRead: () => () => true });
+  const api = moduleFrom(read('api-cache/favorites.js'), { cloudCall, callCloudAndUnwrap: wrapper.callCloudAndUnwrap, captureFavoriteRead: () => () => true, rememberFavoriteRows() {} });
   const context = { $tcb: { app: true } };
   const query = { folderId: 'folder-a', pageSize: 10, context };
   const first = await api.getMyFavorites(query);
@@ -143,10 +143,14 @@ async function main() {
     }, invalidateMyFavorites() {}
   });
   const actionsApi = moduleFrom(read('api-cache/profile-actions.js') + '\nexport default { removeFavorite };', { removeFavoriteRecord: mutationApi.removeFavoriteRecord });
+  const { beginFavoriteChange, visibleFavoriteRows } = moduleFrom(read('utils/favoriteInteraction.js') + '\nexport default { beginFavoriteChange, visibleFavoriteRows };', {
+    shallowReactive: value => value, captureFavoriteSession: () => ({ userId: 'me', isCurrent: () => true })
+  });
   const menuComponent = moduleFrom(read('components/FavoriteActionMenu.vue').match(/<script>([\s\S]*?)<\/script>/)[1], {
+    beginFavoriteChange,
     AppActionSheet: {}, FolderSelector: {}, removeFavorite: actionsApi.removeFavorite,
     getOpenid: () => 'me', emitFavoriteChanged: value => events.push(value),
-    uni: { showLoading() {}, hideLoading() {}, showToast: value => notices.push(value) }
+    uni: { showToast: value => notices.push(value) }
   });
   const profileSource = read('pages/profile/profile.vue').match(/<script>([\s\S]*?)<\/script>/)[1];
   const profileOptions = parse(profileSource, { sourceType: 'module' }).program.body.find(node => node.type === 'ExportDefaultDeclaration').declaration;
@@ -156,7 +160,7 @@ async function main() {
     ['favoriteList', profileMethods, page => page.handleFavoriteActionMenu({ index: 0 })],
     ['favorites', component.methods, page => page.showFavoriteActions(page.favorites[0])]
   ]) {
-    const owner = { ...methods, [listName]: [
+    const owner = { ...methods, get visibleFavoriteList() { return visibleFavoriteRows(this.favoriteList); }, [listName]: [
       { _id: 'post-target', favoriteId: 'favorite-target' },
       { _id: 'post-other', favoriteId: 'favorite-other' },
       { _id: 'post-target', favoriteId: 'same-post-another-folder' }
@@ -169,6 +173,7 @@ async function main() {
       }
     };
     const pending = menu.onSelect(1);
+    assert.deepEqual(visibleFavoriteRows(owner[listName]).map(row => row.favoriteId), ['favorite-other', 'same-post-another-folder']);
     assert.equal(writes.at(-1).data.action, 'removeFromFavorite', 'use the supported singular backend action');
     assert.equal(writes.at(-1).data.favoriteId, 'favorite-target', 'send the collection record ID, not the post ID');
     assert.equal(writes.at(-1).options.context, menu, 'forward the App component context');
@@ -188,8 +193,10 @@ async function main() {
     menu.target = owner.favoriteActionTarget;
     const beforeFailure = owner[listName].slice();
     const failed = menu.onSelect(1);
+    assert.equal(visibleFavoriteRows(owner[listName]).length, beforeFailure.length - 1);
     rejectWrite(new Error('网络错误'));
     await failed;
+    assert.deepEqual(visibleFavoriteRows(owner[listName]), beforeFailure);
     assert.deepEqual(owner[listName], beforeFailure, 'failed removal keeps the row available for retry');
     assert.equal(menu.isRemoving, false);
     assert.equal(notices.at(-1).title, '网络错误');

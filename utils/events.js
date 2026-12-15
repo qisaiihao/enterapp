@@ -26,8 +26,8 @@ export function emitAppBackgroundUpdated(payload = {}) {
   } catch (_) {}
 }
 
-export function emitPostCreated(userId) {
-  try { if (userId && uni && uni.$emit) uni.$emit(EVENTS.POST_CREATED, { userId }); } catch (_) {}
+export function emitPostCreated(userId, postId) {
+  try { if (userId && uni && uni.$emit) uni.$emit(EVENTS.POST_CREATED, postId ? { userId, postId } : { userId }); } catch (_) {}
 }
 
 export function emitPostUpdated(postId) {

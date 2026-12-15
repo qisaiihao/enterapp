@@ -48,6 +48,138 @@ function instance(component) {
   return result;
 }
 
+function testCarouselMotion(card) {
+  const source = read('components/activity/ActivityNoticeCarousel.vue')
+    .match(/<script module="noticeCarouselView" lang="renderjs">([\s\S]*?)<\/script>/)[1];
+  let now = 0;
+  let autoplay;
+  const frames = new Set();
+  const globals = {
+    performance: { now: () => now },
+    requestAnimationFrame(fn) { frames.add(fn); return fn; },
+    cancelAnimationFrame(fn) { frames.delete(fn); },
+    setTimeout(fn) { autoplay = fn; return fn; },
+    clearTimeout(fn) { if (autoplay === fn) autoplay = null; }
+  };
+  const frame = ms => {
+    now += ms;
+    const pending = [...frames];
+    frames.clear();
+    for (const fn of pending) fn(now);
+  };
+  const advance = ms => {
+    while (ms > 16) {
+      frame(16);
+      ms -= 16;
+    }
+    frame(ms);
+  };
+  vm.runInNewContext(source.replace('export default', 'globalThis.view ='), globals);
+  const ctrl = globals.view.methods.createController(card.viewportId, {
+    callMethod: (name, payload) => card[name](payload)
+  });
+  const track = { style: {}, getBoundingClientRect: () => ({ width: 1000 }) };
+  const offset = () => Number(track.style.transform.match(/translate3d\(([-.\d]+)%/)[1]);
+  ctrl.ensureElements = () => true;
+  ctrl.trackEl = track;
+  card.active = true;
+  ctrl.update(card.carouselConfig);
+  assert.equal(offset(), -100);
+  autoplay();
+  advance(120);
+  const interrupted = offset();
+  assert.ok(interrupted < -100 && interrupted > -150);
+  ctrl.handlePointerStart(500, 50, 'touch');
+  advance(100);
+  assert.equal(offset(), interrupted, 'touch catches the moving track without jumping to the target');
+  assert.equal(autoplay, null);
+  ctrl.handlePointerMove(550, 50);
+  ctrl.handlePointerMove(600, 50);
+  assert.equal(frames.size, 1, 'multiple moves share a paint frame');
+  advance(16);
+  assert.ok(Math.abs(offset() - interrupted - 10) < 0.001, 'track follows the finger from the interrupted position');
+  ctrl.handlePointerEnd(false);
+  advance(500);
+  assert.equal(card.activeIndex, 0);
+
+  for (const hold of [250, 0]) {
+    ctrl.handlePointerStart(500, 50, 'mouse');
+    advance(16);
+    ctrl.handlePointerMove(458, 50);
+    advance(hold);
+    ctrl.handlePointerEnd(false);
+    advance(500);
+    assert.equal(card.activeIndex, hold ? 0 : 1, 'only a fresh flick advances on a short drag');
+  }
+
+  card.handleDotTap(2);
+  ctrl.update(card.carouselConfig);
+  advance(500);
+  card.handleDotTap(0);
+  ctrl.update(card.carouselConfig);
+  advance(100);
+  assert.ok(offset() < -200 && offset() > -250, 'last to first moves forward by one card');
+  advance(500);
+  assert.equal(offset(), -100);
+
+  // 同样拖到半张，检验松手瞬间、滑行中途和最终吸附的位置，不能只检查终点索引。
+  const releaseHalfway = stepMs => {
+    ctrl.handlePointerStart(600, 50, 'touch');
+    for (let i = 1; i <= 10; i++) {
+      advance(stepMs);
+      ctrl.handlePointerMove(600 - i * 25, 50);
+    }
+    ctrl.handlePointerEnd(false);
+    assert.equal(offset(), -125, 'release preserves the fractional drag position');
+  };
+  releaseHalfway(25);
+  advance(16);
+  const firstStep = -125 - offset();
+  assert.ok(firstStep > 1.4 && firstStep < 1.7, '1 px/ms release carries about 16 px into the next frame');
+  advance(64);
+  const moving = offset();
+  advance(16);
+  assert.ok(moving - offset() > 0 && moving - offset() < firstStep, 'coasting decelerates');
+  advance(240);
+  assert.ok(offset() < moving && offset() > -150, 'still approaching the snap point after 336 ms');
+  advance(900);
+  assert.equal(offset(), -150);
+  assert.equal(frames.size, 0);
+
+  card.handleDotTap(0);
+  ctrl.update(card.carouselConfig);
+  advance(500);
+  releaseHalfway(8);
+  frame(550);
+  assert.ok(offset() < -125 && offset() > -150, 'a delayed first frame cannot teleport to the snap point');
+  advance(1250);
+  assert.equal(offset(), -200, 'higher release speed carries the same drag to a farther card');
+  card.handleDotTap(0);
+  ctrl.update(card.carouselConfig);
+  advance(500);
+  releaseHalfway(8);
+  advance(60);
+  const caught = offset();
+  ctrl.handlePointerStart(500, 50, 'touch');
+  advance(150);
+  assert.equal(offset(), caught, 'a new touch arrests inertia at the visible position');
+  ctrl.handlePointerEnd(false);
+  advance(500);
+  assert.equal(offset(), -150, 'a stopped fling rests at the nearest card');
+  card.handleDotTap(0);
+  ctrl.update(card.carouselConfig);
+  advance(500);
+
+  ctrl.handlePointerStart(500, 50, 'touch');
+  ctrl.handlePointerMove(498, 90, { preventDefault: assert.fail, stopPropagation: assert.fail, cancelable: true });
+  assert.equal(offset(), -100, 'vertical scroll leaves the carousel in place');
+  autoplay();
+  ctrl.update({ ...card.carouselConfig, active: false });
+  assert.equal(frames.size, 0);
+  assert.equal(autoplay, null);
+  ctrl.destroy();
+}
+
 async function main() {
   const link = loadLink(false);
   const valid = [
@@ -199,6 +331,7 @@ async function main() {
   assert.equal(landscapeThree.swiperCurrent, 2);
   assert.equal(landscapeThree.jumpIndex, 2);
   assert.equal(landscapeThree.jumpSeq, 1);
+  testCarouselMotion(carouselCtx(threeNotices, true));
 
   // 4) 横屏 two-up 恰好 2 卡：静态并排展示，不克隆不循环
   const landscapeTwo = carouselCtx(threeNotices.slice(0, 2), true);

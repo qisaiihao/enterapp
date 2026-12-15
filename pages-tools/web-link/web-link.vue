@@ -21,7 +21,12 @@ export default {
     this.url = /^https?:\/\//i.test(url) ? url : '';
   },
   methods: {
-    copyLink() { uni.setClipboardData({ data: this.url }); }
+    copyLink() {
+      uni.setClipboardData({
+        data: this.url,
+        success: () => uni.showToast({ title: '链接已复制', icon: 'success' })
+      });
+    }
   }
 };
 </script>

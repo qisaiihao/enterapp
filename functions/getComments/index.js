@@ -1,312 +1,185 @@
-const { createPostsDatabase, withPostResponse, resolveOwner, isRestricted, canViewPost } = require('./_lib/posts');
-// 云函数 getComments 的入口文件
+const { createPostsDatabase, withPostResponse, resolveOwner, canViewPost } = require('./_lib/posts');
 const cloud = require('wx-server-sdk');
 
-cloud.init({
-  env: cloud.DYNAMIC_CURRENT_ENV
-});
-
+cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV });
 const db = createPostsDatabase(cloud.database());
-const _ = db.command; // 获取数据库查询指令
+const _ = db.command;
+const MAX_PREVIEW_POSTS = 3;
+const MAX_PREVIEW_COMMENTS = 3;
+const DEFAULT_AVATAR = '/static/images/avatar.png';
 
-// 云函数入口函数
-exports.main = async (event, context) => {
-  const { postId } = event;
-  console.log('🔍 [云函数DEBUG] getComments被调用，参数:', { postId, event, context });
+async function loadPosts(ids) {
+  // 评论可见性与匿名判断只需要元数据，不读取正文、组诗和图片。
+  const { data } = await db.collection('posts').where({ _id: _.in(ids) }).field({
+    _id: true, _openid: true, realAuthorOpenid: true, isAnonymous: true, commentCount: true,
+    visibility: true, visibilitySocietyId: true, hideAt: true, isHidden: true, isDeleted: true, auditStatus: true
+  }).get();
+  return new Map(data.map(post => [post._id, post]));
+}
 
-  if (!postId) {
-    return { success: false, message: 'Post ID is required.' };
+function isPublicPreview(post) {
+  // 即使当前用户有权阅读，也不预取仅自己可见、诗社或定时隐藏的内容。
+  return post && !post.isHidden && !post.isDeleted &&
+    (post.visibility === undefined || post.visibility === 'public') &&
+    (!post.auditStatus || post.auditStatus === 'approved');
+}
+
+async function loadComments(post, preview) {
+  const postId = post._id;
+  if (preview && post.commentCount === 0) return [];
+  const filter = preview
+    ? _.and([{ postId }, _.or([{ parentId: _.exists(false) }, { parentId: null }, { parentId: '' }])])
+    : { postId };
+  let query = db.collection('comments').where(filter).orderBy('createTime', 'asc');
+  if (preview) {
+    query = query.limit(MAX_PREVIEW_COMMENTS).field({
+      _id: true, _openid: true, postId: true, content: true, createTime: true, likes: true,
+      isAnonymous: true, authorDeleted: true, imageUrls: true, originalImageUrls: true, hasImages: true
+    });
+  }
+  const { data } = await query.get();
+  for (const comment of data) {
+    if (post.isAnonymous || comment.isAnonymous || comment._openid === '123456') {
+      comment.isAnonymous = true;
+      comment.anonymousAuthorName = '匿名用户';
+      comment.replyToAuthorName = '匿名用户';
+    }
+  }
+  return data;
+}
+
+async function resolveMedia(comments) {
+  const ids = new Set();
+  const collect = id => {
+    if (typeof id === 'string' && id.startsWith('cloud://')) ids.add(id);
+  };
+  for (const comment of comments) {
+    collect(comment.authorAvatar);
+    if (Array.isArray(comment.imageUrls)) comment.imageUrls.forEach(collect);
+    if (Array.isArray(comment.originalImageUrls)) comment.originalImageUrls.forEach(collect);
+  }
+  if (!ids.size) return;
+  const urls = new Map();
+  const files = [...ids];
+  const batches = [];
+  for (let i = 0; i < files.length; i += 50) batches.push(files.slice(i, i + 50));
+  await Promise.all(batches.map(async fileList => {
+    try {
+      const result = await cloud.getTempFileURL({ fileList });
+      for (const item of result.fileList) {
+        if (item.status === 0 && item.tempFileURL) urls.set(item.fileID, item.tempFileURL);
+      }
+    } catch (error) {
+      // 保留原文件 ID，图片服务暂时失败时仍返回评论文字。
+      console.warn('getComments media unavailable', error.errCode || error.code);
+    }
+  }));
+  const resolve = id => urls.get(id) || id;
+  for (const comment of comments) {
+    comment.authorAvatar = resolve(comment.authorAvatar);
+    if (Array.isArray(comment.imageUrls)) comment.imageUrls = comment.imageUrls.map(resolve);
+    if (Array.isArray(comment.originalImageUrls)) comment.originalImageUrls = comment.originalImageUrls.map(resolve);
+  }
+}
+
+async function attachAuthors(comments) {
+  const ids = new Set();
+  for (const comment of comments) {
+    if (!comment.isAnonymous && !comment.authorDeleted && comment._openid) ids.add(comment._openid);
+  }
+  const users = ids.size ? await db.collection('users').where({ _openid: _.in([...ids]) })
+    .field({ _openid: true, nickName: true, avatarUrl: true }).get() : { data: [] };
+  const byId = new Map(users.data.map(user => [user._openid, user]));
+  for (const comment of comments) {
+    if (comment.isAnonymous || comment.authorDeleted) {
+      comment.authorName = comment.isAnonymous ? '匿名用户' : '已注销用户';
+      comment.authorAvatar = DEFAULT_AVATAR;
+    } else {
+      const user = byId.get(comment._openid);
+      comment.authorName = user && user.nickName || '匿名用户';
+      comment.authorAvatar = user && user.avatarUrl || '';
+    }
+  }
+  await resolveMedia(comments);
+}
+
+async function attachViewerState(comments, openid) {
+  const result = await db.collection('votes_log').where({
+    _openid: openid, commentId: _.in(comments.map(comment => comment._id)), type: 'comment'
+  }).field({ commentId: true }).get();
+  const liked = new Set(result.data.map(row => row.commentId));
+  for (const comment of comments) {
+    comment.liked = liked.has(comment._id);
+    comment.likes = comment.likes || 0;
+    // 在 withPostResponse 隐去匿名身份之前计算本人权限。
+    comment.canDelete = comment._openid === openid;
+  }
+}
+
+function threads(comments) {
+  const replies = new Map();
+  for (const comment of comments) {
+    if (!comment.parentId) continue;
+    if (!replies.has(comment.parentId)) replies.set(comment.parentId, []);
+    replies.get(comment.parentId).push(comment);
+  }
+  return comments.filter(comment => !comment.parentId)
+    .map(comment => ({ ...comment, replies: replies.get(comment._id) || [] }));
+}
+
+function totalComments(post, comments) {
+  // 单次查询可能受服务端条数上限影响，不能用已读条数覆盖更大的总数。
+  return Math.max(Number(post.commentCount) || 0, comments.length);
+}
+
+exports.main = withPostResponse(async (event = {}) => {
+  const openid = cloud.getWXContext().OPENID || event.openid;
+  if (typeof openid !== 'string' || !openid.trim()) {
+    return { success: false, code: 'NO_OPENID', message: '无法获取用户 openid，请重新登录' };
   }
 
-  const wxContext = cloud.getWXContext();
-  const openid = wxContext.OPENID || event.openid;
-  console.log('🔍 [云函数DEBUG] 获取到的openid:', openid);
-
-  if (!openid) {
-    return {
-      success: false,
-      message: '无法获取用户 openid，请重新登录',
-      code: 'NO_OPENID'
-    };
+  const preview = event.previewPostIds !== undefined;
+  const requested = preview ? event.previewPostIds : [event.postId];
+  if (!Array.isArray(requested) || !requested.length || requested.length > MAX_PREVIEW_POSTS ||
+      requested.some(id => typeof id !== 'string' || !id.trim() || id.length > 128)) {
+    return { success: false, message: preview ? '无效的预览帖子列表' : 'Post ID is required.' };
   }
 
   try {
-    const { data: post } = await db.collection('posts').doc(postId).get();
-    if (isRestricted(post) && !await canViewPost(db, post, openid, resolveOwner(post))) {
-      return { success: false, code: 'POST_HIDDEN', message: '该内容已隐藏' };
+    const ids = [...new Set(requested)];
+    const posts = await loadPosts(ids);
+    const selected = ids.map(id => posts.get(id));
+    if (!preview) {
+      const post = selected[0];
+      if (!post || post.isDeleted) return { success: false, code: 'POST_NOT_FOUND', message: '帖子不存在' };
+      if (!await canViewPost(db, post, openid, resolveOwner(post))) {
+        return { success: false, code: 'POST_HIDDEN', message: '该内容已隐藏' };
+      }
     }
-    // 1. 获取帖子的所有评论
-    const commentsRes = await db.collection('comments')
-      .where({
-        postId: postId
-      })
-      .orderBy('createTime', 'asc') // 按时间升序，旧评论在前
-      .get();
-    
-    let allComments = commentsRes.data;
 
-    if (allComments.length === 0) {
-      // 如果没有评论，直接返回空数组
+    // 每帖在数据库侧单独限制条数，防止热门帖挤掉同批其他帖的首评。
+    const visible = preview ? selected.filter(isPublicPreview) : selected;
+    const groups = await Promise.all(visible.map(post => loadComments(post, preview)));
+    const comments = [].concat(...groups);
+    if (comments.length) {
+      // 同批帖子共享一次作者、一次点赞查询，两者并行。
+      await Promise.all([attachAuthors(comments), attachViewerState(comments, openid)]);
+    }
+    if (!preview) {
       return {
-        success: true,
-        comments: []
+        success: true, comments: threads(comments),
+        commentCount: comments.length ? totalComments(selected[0], comments) : 0
       };
     }
-
-    // 2. 分离父评论和子评论
-    const parentComments = allComments.filter(comment => !comment.parentId);
-    const childComments = allComments.filter(comment => comment.parentId);
-
-    // 3. 获取所有评论者的 openid
-    const openids = allComments.map(comment => comment._openid);
-    const uniqueOpenids = [...new Set(openids)]; // 去重
-
-    // 4. 一次性获取所有评论者的用户信息
-    const usersRes = await db.collection('users').where({
-      _openid: _.in(uniqueOpenids)
-    }).get();
-    
-    const usersMap = new Map();
-    usersRes.data.forEach(user => {
-      usersMap.set(user._openid, {
-        nickName: user.nickName,
-        avatarUrl: user.avatarUrl
-      });
-    });
-
-    // 5. 获取帖子信息，判断是否为匿名帖子
-    const isPostAnonymous = post && post.isAnonymous;
-    console.log('【getComments】判断帖子匿名性:', {
-        postId: postId,
-        isAnonymous: post && post.isAnonymous,
-        isPostAnonymous: isPostAnonymous,
-        anonymousType: typeof (post && post.isAnonymous)
-    });
-
-    // 6. 定义一个函数，用于将用户信息合并到评论中
-    const processComments = (comments) => {
-      return comments.map(comment => {
-        console.log('【getComments】处理评论:', {
-          commentId: comment._id,
-          commentOpenid: comment._openid,
-          commentIsAnonymous: comment.isAnonymous,
-          isPostAnonymous: isPostAnonymous,
-          replyToAuthorName: comment.replyToAuthorName
-        });
-        
-        // 如果帖子是匿名的，所有评论都显示为匿名
-        if (isPostAnonymous) {
-          const processed = {
-            ...comment,
-            authorName: '匿名用户',
-            authorAvatar: '/static/images/avatar.png',
-            isAnonymous: true, // 标记为匿名，用于前端判断
-            _openid: comment._openid || '', // 保留原始_openid用于头像点击
-            replyToAuthorName: '匿名用户' // 匿名帖子中的回复目标也显示为匿名
-          };
-          console.log('【getComments】帖子匿名，评论处理为匿名:', {
-            commentId: processed._id,
-            hasOpenid: !!processed._openid,
-            replyToAuthorName: processed.replyToAuthorName
-          });
-          return processed;
-        }
-        
-        // 如果评论本身是匿名的，使用匿名信息
-        if (comment.isAnonymous) {
-          const processed = {
-            ...comment,
-            authorName: '匿名用户',
-            authorAvatar: '/static/images/avatar.png',
-            _openid: comment._openid || '', // 保留原始_openid
-            replyToAuthorName: '匿名用户' // 匿名评论的回复目标也显示为匿名
-          };
-          console.log('【getComments】评论本身匿名:', {
-            commentId: processed._id,
-            hasOpenid: !!processed._openid,
-            replyToAuthorName: processed.replyToAuthorName
-          });
-          return processed;
-        }
-        
-        // 非匿名评论，使用真实用户信息；已注销账号保留注销标记
-        const author = comment.authorDeleted
-          ? { nickName: '已注销用户', avatarUrl: '/static/images/avatar.png' }
-          : usersMap.get(comment._openid) || {
-            nickName: '匿名用户',
-            avatarUrl: '' // 如果找不到用户信息，提供默认值
-          };
-        const processed = {
-          ...comment,
-          authorName: author.nickName,
-          authorAvatar: author.avatarUrl,
-          _openid: comment._openid || '' // 保留原始_openid
-        };
-        console.log('【getComments】非匿名评论:', {
-          commentId: processed._id,
-          authorName: processed.authorName,
-          hasOpenid: !!processed._openid,
-          replyToAuthorName: processed.replyToAuthorName
-        });
-        return processed;
-      });
-    };
-
-    const processedParentComments = processComments(parentComments);
-    const processedChildComments = processComments(childComments);
-
-    // 6. 将子评论按 parentId 组织成 Map，方便查找
-    const childCommentsMap = new Map();
-    processedChildComments.forEach(child => {
-      if (!childCommentsMap.has(child.parentId)) {
-        childCommentsMap.set(child.parentId, []);
-      }
-      childCommentsMap.get(child.parentId).push(child);
-    });
-
-    // 7. 将子评论（回复）添加到对应的父评论的 replies 数组中
-    const resultComments = processedParentComments.map(parent => ({
-      ...parent,
-      replies: childCommentsMap.get(parent._id) || []
+    const previews = visible.map((post, index) => ({
+      postId: post._id,
+      isAnonymous: post.isAnonymous,
+      comments: threads(groups[index]),
+      commentCount: totalComments(post, groups[index])
     }));
-
-    // 8. 获取当前用户对这些评论的点赞状态
-    const allCommentIds = allComments.map(c => c._id);
-    
-    // [关键修改] 从 votes_log 集合中查询，并且 type 必须是 'comment'
-    const likesRes = await db.collection('votes_log').where({
-      _openid: openid,
-      commentId: _.in(allCommentIds),
-      type: 'comment' 
-    }).get();
-    
-    // 创建一个 Set，存放用户点赞过的所有评论ID，方便快速查询
-    const userLikedCommentIds = new Set(likesRes.data.map(like => like.commentId));
-
-    // 9. 递归函数：将点赞状态、点赞数和删除权限附加到每条评论上
-    const addLikeStatus = (comments) => {
-      console.log('🔍 [云函数DEBUG] 开始处理评论权限，当前用户openid:', openid);
-      comments.forEach(comment => {
-        comment.liked = userLikedCommentIds.has(comment._id);
-        comment.likes = comment.likes || 0; // 如果没有 likes 字段，默认为 0
-        comment.canDelete = comment._openid === openid; // 只有评论作者可以删除
-        console.log('🔍 [云函数DEBUG] 评论权限设置:', {
-          commentId: comment._id,
-          commentOpenid: comment._openid,
-          currentOpenid: openid,
-          canDelete: comment.canDelete
-        });
-        // 如果有子评论，也对子评论进行同样的操作
-        if (comment.replies && comment.replies.length > 0) {
-          addLikeStatus(comment.replies);
-        }
-      });
-    };
-    addLikeStatus(resultComments);
-
-    // 10. (可选，但建议保留) 转换头像的 FileID 为临时 HTTPS 链接
-    // (这段代码来自你的原始函数，逻辑是正确的)
-    const getAllAvatars = (comments) => {
-      let avatars = [];
-      comments.forEach(comment => {
-        if (comment.authorAvatar && comment.authorAvatar.startsWith('cloud://')) {
-          avatars.push(comment.authorAvatar);
-        }
-        if (comment.replies) {
-          avatars = avatars.concat(getAllAvatars(comment.replies));
-        }
-      });
-      return avatars;
-    };
-    const getAllImageFileIds = (comments) => {
-      let imageIds = [];
-      comments.forEach(comment => {
-        if (Array.isArray(comment.imageUrls) && comment.imageUrls.length > 0) {
-          imageIds = imageIds.concat(comment.imageUrls);
-        }
-        if (Array.isArray(comment.originalImageUrls) && comment.originalImageUrls.length > 0) {
-          imageIds = imageIds.concat(comment.originalImageUrls);
-        }
-        if (comment.replies && comment.replies.length > 0) {
-          imageIds = imageIds.concat(getAllImageFileIds(comment.replies));
-        }
-      });
-      return imageIds;
-    };
-
-    const avatarFileIDs = getAllAvatars(resultComments);
-    const imageFileIDs = getAllImageFileIds(resultComments);
-    const combinedFileIDs = [...new Set([...avatarFileIDs, ...imageFileIDs])];
-
-    if (combinedFileIDs.length > 0) {
-      const fileListResult = await cloud.getTempFileURL({ fileList: combinedFileIDs });
-      const urlMap = new Map();
-      fileListResult.fileList.forEach(item => {
-        if (item.status === 0) {
-          urlMap.set(item.fileID, item.tempFileURL);
-        }
-      });
-
-      const updateAvatars = (comments) => {
-        comments.forEach(comment => {
-          if (comment.authorAvatar && urlMap.has(comment.authorAvatar)) {
-            comment.authorAvatar = urlMap.get(comment.authorAvatar);
-          }
-          if (comment.replies) {
-            updateAvatars(comment.replies);
-          }
-        });
-      };
-
-      const updateImages = (comments) => {
-        comments.forEach(comment => {
-          if (Array.isArray(comment.imageUrls) && comment.imageUrls.length > 0) {
-            comment.imageUrls = comment.imageUrls.map(id => urlMap.get(id) || id);
-          }
-          if (Array.isArray(comment.originalImageUrls) && comment.originalImageUrls.length > 0) {
-            comment.originalImageUrls = comment.originalImageUrls.map(id => urlMap.get(id) || id);
-          }
-          if (comment.replies) {
-            updateImages(comment.replies);
-          }
-        });
-      };
-
-      updateAvatars(resultComments);
-      updateImages(resultComments);
-    }
-
-    // 11. 返回最终处理好的评论数据
-    console.log('getComments返回数据:', {
-      commentsCount: resultComments.length,
-      allCommentsLength: allComments.length,
-      commentCount: allComments.length
-    });
-    console.log('【getComments】最终返回的评论数据_openid检查:');
-    resultComments.forEach((comment, index) => {
-      console.log(`评论${index}: _openid=${comment._openid}, isAnonymous=${comment.isAnonymous}, authorName=${comment.authorName}`);
-      if (comment.replies) {
-        comment.replies.forEach((reply, replyIndex) => {
-          console.log(`  回复${replyIndex}: _openid=${reply._openid}, isAnonymous=${reply.isAnonymous}, authorName=${reply.authorName}`);
-        });
-      }
-    });
-    
-    return {
-      success: true,
-      comments: resultComments,
-      commentCount: allComments.length // 添加评论总数
-    };
-
-  } catch (e) {
-    console.error('getComments error', e);
-    return {
-      success: false,
-      message: 'Failed to get comments.',
-      error: e.toString() // 返回更具体的错误信息
-    };
+    return { success: true, previews };
+  } catch (error) {
+    console.error('getComments error', error);
+    return { success: false, message: 'Failed to get comments.', error: error.toString() };
   }
-};
-
-
-exports.main = withPostResponse(exports.main);
+});

@@ -31,7 +31,7 @@
 
         <!-- 诗歌模式：使用折叠卡片样式（与poem-square完全一致） -->
 
-        <view v-if="post.editData && post.editData.publishMode === 'poem'" class="post-item-wrapper" :style="[poemFontVars, { backgroundColor: post.backgroundColor }]">
+        <view v-if="post.editData && post.editData.publishMode === 'poem'" class="post-item-wrapper" :class="{ 'poem-horizontal': !post.poemVertical }" :style="[poemFontVars, { backgroundColor: post.backgroundColor }]">
 
           <view class="post-content-navigator" @tap="togglePostExpansion">
 
@@ -475,6 +475,8 @@ import { attachPoemDisplayFields } from '@/utils/poemDisplay.js';
 import { applyThemeMode, getThemeMode } from '@/utils/theme.js';
 
 import { clearPublishDraftStorage } from '@/utils/publishDraft.js';
+import { queuePoem } from '@/utils/poemOutbox.js';
+import { getOpenid } from '@/utils/app-state.js';
 import { submitPublishedPoemToSociety } from '@/utils/societySubmission.js';
 import { societyRequest } from '@/api-cache/societies.js';
 import PoemCreationMeta from '@/components/poem/PoemCreationMeta.vue';
@@ -547,7 +549,8 @@ export default {
 
     currentPreviewSeriesPoem() {
       if (!this.isPreviewSeries || !this.post.seriesExpanded) return null;
-      return this.previewSeriesPoems[this.post.currentSeriesIndex] || this.previewSeriesPoems[0];
+      const poem = this.previewSeriesPoems[this.post.currentSeriesIndex] || this.previewSeriesPoems[0];
+      return !this.post.poemVertical && poem.sourceContent ? { ...poem, content: poem.sourceContent } : poem;
     },
 
     previewCardContent() {
@@ -556,6 +559,8 @@ export default {
         const firstPoem = this.previewSeriesPoems[0];
         return firstPoem.content || firstPoem.subtitle || '';
       }
+      // 展开时保留原文开头的空行和空白段的格式，折叠摘要仍使用整理后的内容。
+      if (this.post.isExpanded && !this.post.poemVertical) return this.post.content || '';
       return this.post.displayContent || this.post.content || '';
     },
 
@@ -1706,6 +1711,7 @@ export default {
     // 从发布页面获取数据并发布
 
     publishFromAddPage() {
+      if (this._queueingPoem || this._checkingPoem) return;
 
       const pages = getCurrentPages();
 
@@ -1922,6 +1928,8 @@ export default {
         isEditMode: addData.isEditMode || false,
 
         editingPostId: addData.editingPostId || '',
+        societyCallId: addData.societyCallId || '',
+        seriesSourceMode: addData.seriesSourceMode || '',
 
         isActivityMode: !!addData.isActivityMode,
 
@@ -2048,46 +2056,28 @@ export default {
     // 执行发布逻辑
 
     async executePublish(addData) {
-
-      // 非原创诗歌：诗人名字从未在非原创板块出现过时，提示将新增诗人主页
-      if (await this.shouldConfirmNewPoet(addData)) {
-        return;
+      if (this._checkingPoem || this._queueingPoem) return;
+      if (!addData.__skipNewPoetConfirm) {
+        this._publishOrigin = getCurrentPages().slice(-1)[0];
+        this._publishUser = getOpenid();
       }
-
-      uni.showLoading({
-
-        title: '发布中...'
-
-      });
-
-
-
-      // 如果是非原创诗歌，先检查重复
-
-      if ((addData.publishMode === 'poem' || addData.isSeries) && !addData.isOriginal) {
-
-        this.checkDuplicatePoem(addData);
-
-      } else {
-
-        // 直接发布
-
-        const hasImages = addData.imageList && Array.isArray(addData.imageList) && addData.imageList.length > 0;
-
-        if (hasImages) {
-
-          this.uploadImagesAndSubmit(addData);
-
-        } else {
-
-          this.submitTextOnly(addData);
-
+      if (!this.isCurrentPublish()) return;
+      this._checkingPoem = true;
+      try {
+        if (await this.shouldConfirmNewPoet(addData) || !this.isCurrentPublish()) return;
+        if ((addData.publishMode === 'poem' || addData.isSeries) && !addData.isOriginal) {
+          uni.showLoading({ title: '检测中...' });
+          return await this.checkDuplicatePoem(addData);
         }
-
+        return await this.proceedWithPublish(addData);
+      } finally {
+        this._checkingPoem = false;
       }
-
     },
 
+    isCurrentPublish() {
+      return this._publishUser === getOpenid() && this._publishOrigin === getCurrentPages().slice(-1)[0];
+    },
 
 
     // 非原创诗歌：若诗人名字从未出现在非原创板块，弹窗确认
@@ -2134,7 +2124,7 @@ export default {
 
       uni.hideLoading();
 
-      if (!isNewPoet) return false;
+      if (!isNewPoet || !this.isCurrentPublish()) return false;
 
       this.pendingPublishData = addData;
 
@@ -2175,8 +2165,7 @@ export default {
     // 检查重复诗歌
 
     checkDuplicatePoem(addData) {
-
-      checkDuplicatePoemApi(
+      return checkDuplicatePoemApi(
 
         addData.title.trim(),
 
@@ -2190,13 +2179,14 @@ export default {
 
         uni.hideLoading();
 
+        if (!this.isCurrentPublish()) return;
         if (result.isDuplicate) {
 
           this.showDuplicateConfirmDialog(result.duplicateCount, addData);
 
         } else {
 
-          this.proceedWithPublish(addData);
+          return this.proceedWithPublish(addData);
 
         }
 
@@ -2261,6 +2251,13 @@ export default {
     // 继续发布流程
 
     proceedWithPublish(addData) {
+      if (!this.isCurrentPublish()) return;
+      // 编辑、权限受限、投稿和合并已发布单诗仍由原流程处理，保留相应跳转和确认。
+      if (addData.publishMode === 'poem' && !addData.isEditMode && !addData.societyCallId &&
+          !addData.isActivityMode && !(addData.isSeries && addData.seriesSourceMode === 'existing-posts') &&
+          (!addData.visibility || addData.visibility === 'public')) {
+        return this.submitToDatabase(addData, [], true);
+      }
 
       uni.showLoading({
 
@@ -2448,7 +2445,7 @@ export default {
 
     // 提交到数据库
 
-    submitToDatabase(addData, uploadResults) {
+    submitToDatabase(addData, uploadResults, background = false) {
 
       // 检查是否是编辑模式
 
@@ -2870,7 +2867,7 @@ export default {
 
       // 调用云函数提交数据
 
-      return contentAudit({
+      const payload = {
         ...getCreationFields(addData),
         ...getPoemTypographyFields(addData),
         ...(addData.visibility ? { visibility: addData.visibility } : {}),
@@ -2936,7 +2933,9 @@ export default {
 
         realAuthorOpenid: this.post.isAnonymous ? (uni.getStorageSync('openid') || uni.getStorageSync('userOpenId')) : null
 
-      }, { pageTag: 'preview', context: this }).then((result) => {
+      };
+      if (background) return this.queuePublicPoem(payload, addData.imageList || []);
+      return contentAudit(payload, { pageTag: 'preview', context: this }).then((result) => {
 
         const ok = result.code === 0 || result.success === true;
 
@@ -2969,6 +2968,33 @@ export default {
 
 
 
+    async queuePublicPoem(payload, images) {
+      if (this._queueingPoem) return;
+      const user = getOpenid();
+      if (!user) return uni.showToast({ title: '请先登录', icon: 'none' });
+      const origin = getCurrentPages().slice(-1)[0];
+      const sessionId = this._submittedDraftSessionId;
+      const revision = this._submittedDraftRevision;
+      this._queueingPoem = true;
+      try {
+        await queuePoem(payload, images, sessionId && sessionId + ':' + revision);
+      } catch (error) {
+        this._queueingPoem = false;
+        if (getCurrentPages().slice(-1)[0] === origin) {
+          uni.showToast({ title: '未能在本机保存作品，请检查存储后重试', icon: 'none' });
+        }
+        return;
+      }
+      if (user !== getOpenid()) {
+        this._queueingPoem = false;
+        return;
+      }
+      this.finishDraftSession(sessionId, revision);
+      if (getCurrentPages().slice(-1)[0] !== origin) return;
+      try { uni.setStorageSync('revealPoemOutbox', user); } catch (_) {}
+      uni.switchTab({ url: '/pages/index/index', fail: () => uni.reLaunch({ url: '/pages/index/index' }) });
+    },
+
     // 发布成功
 
     publishSuccess(res) {
@@ -2997,7 +3023,13 @@ export default {
 
       const revision = this._submittedDraftRevision ?? editData.draftRevision ?? (addVm && addVm.draftRevision) ?? 0;
 
-      // 在刷新事件和页面跳转前结束原编辑会话，防止生命周期再次保存已发布内容。
+      this.finishDraftSession(sessionId, revision);
+      this.finishPublishNavigation(res, { isEditMode, isActivityMode, fromAdminActivity, societyCallId });
+    },
+
+    finishDraftSession(sessionId, revision) {
+      const addVm = this.getAddPageVm();
+      // 后台任务已持久化或前台提交成功，避免退回时重存同一份草稿。
       try {
 
         if (sessionId) {
@@ -3035,6 +3067,9 @@ export default {
 
 
 
+    },
+
+    finishPublishNavigation(res, { isEditMode, isActivityMode, fromAdminActivity, societyCallId }) {
       const successMessage = isEditMode ? '编辑成功！' : '发布成功！';
 
       uni.showToast({

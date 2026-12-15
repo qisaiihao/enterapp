@@ -52,7 +52,11 @@
             @tap.stop="openUserProfile(comment)"
           ></image>
           <view class="comment-bubble">
-            <text class="comment-text">{{ comment.content }}</text>
+            <text v-if="comment.content" class="comment-text">{{ comment.content }}</text>
+            <view v-if="comment.imageUrls && comment.imageUrls.length" class="comment-thumbnails">
+              <image v-for="(url, i) in comment.imageUrls" :key="i" class="comment-thumbnail" :src="url" mode="aspectFill" />
+            </view>
+            <text v-if="comment.sending" class="comment-status">发送中</text>
           </view>
           <image
             v-if="index % 2 === 0"
@@ -65,10 +69,17 @@
       </view>
     </view>
 
+    <view v-for="draft in failedCommentDrafts" :key="draft._id" class="comment-failure">
+      <text class="comment-failure-summary">评论失败 · {{ draft.content || '[图片]' }}</text>
+      <text class="comment-failure-action" @tap.stop="retryComment(draft)">重试</text>
+      <text class="comment-failure-action" @tap.stop="removeCommentDraft(draft._id)">放弃</text>
+    </view>
+
     <WeeklyFeatureActionBar
       v-if="postItems.length"
       :like-icon-src="selectedLikeIcon"
       :is-voted="selectedIsVoted"
+      :is-favorited="favoriteMarked"
       @like="handleVote"
       @favorite="openFavoriteModal"
       @save="openShareCard"
@@ -157,7 +168,6 @@
       :show="showFavoriteModal"
       :post-id="favoritePostId"
       @hide="hideFavoriteModal"
-      @favoriteSuccess="hideFavoriteModal"
     />
 
     <!-- 分享/保存卡片弹窗 -->
@@ -174,7 +184,8 @@ import WeeklyFeatureActionBar from '@/pages-content/components/weekly/WeeklyFeat
 import PoemStack from '@/components/poem/PoemStack.vue';
 import WeeklyShareCardModal from '@/pages-content/components/weekly/WeeklyShareCardModal.vue';
 import FolderSelector from '@/components/folder-selector/folder-selector.vue';
-import { isUserLoggedIn, requireLogin } from '@/utils/authHelper.js';
+import { favoriteActive } from '@/utils/favoriteInteraction.js';
+import { getCurrentUser, isUserLoggedIn, requireLogin } from '@/utils/authHelper.js';
 import { getComments, submitComment } from '@/api-cache/comment.js';
 import { getPostDetail } from '@/api-cache/post.js';
 import { getSystemInfoCompat, getWindowInfoCompat } from '@/utils/system-info.js';
@@ -193,6 +204,10 @@ import { requestAndroidStoragePermission } from '@/utils/permissions.js';
 import { emitCommentCountChanged } from '@/utils/events.js';
 
 const fallbackPoemColors = ['#a4c4bd', '#c9cfcf', '#906161', '#909388'];
+
+function newestSubmissionFirst(a, b) {
+  return (b.localOrder || 0) - (a.localOrder || 0);
+}
 
 export default {
   name: 'WeeklyFeatureDetailView',
@@ -219,6 +234,9 @@ export default {
       appThemeVars: getThemeVars(),
       commentsByPostId: {},
       commentLoadingByPostId: {},
+      commentCounts: {},
+      commentDrafts: [],
+      commentSequence: 0,
       commentRequestKey: '',
       currentPostIndex: 0,
       authorProfileLoading: false,
@@ -233,7 +251,6 @@ export default {
       commentImages: [],
       maxCommentImages: 3,
       isSubmitDisabled: true,
-      isSubmittingComment: false,
       isInputExpanded: false,
       isFocus: false,
       keyboardHeight: 0,
@@ -245,6 +262,9 @@ export default {
     };
   },
   computed: {
+    favoriteMarked() {
+      return favoriteActive(this.selectedPostId, this.selectedPost?.isFavorited);
+    },
     featurePageStyle() {
       return {
         ...this.appThemeVars,
@@ -265,9 +285,22 @@ export default {
       return this.getPostId(this.selectedPost);
     },
 
+    selectedCommentDrafts() {
+      const userId = getCurrentUserId(this);
+      return this.commentDrafts.filter(item => item.postId === this.selectedPostId && item.userId === userId);
+    },
+
+    failedCommentDrafts() {
+      return this.selectedCommentDrafts.filter(item => !item.sending);
+    },
+
     selectedPostComments() {
-      const comments = this.selectedPostId ? this.commentsByPostId[this.selectedPostId] : [];
-      return Array.isArray(comments) ? comments.slice(0, 3) : [];
+      // 临时评论只叠加在本页，失败或进入审核时原来的三条预览会自动恢复。
+      const pending = this.selectedCommentDrafts.filter(item => item.sending);
+      const comments = this.commentsByPostId[this.selectedPostId] || [];
+      // 首次读取与发送并行时，列表可能已含新评论，拿到真实 ID 后再合并以免重复。
+      const visible = pending.some(item => item.awaitingPreview) ? comments.filter(item => item.localOrder) : comments;
+      return pending.concat(visible).sort(newestSubmissionFirst).slice(0, 3);
     },
 
     // 当前选中的诗歌快照点赞状态（含当前页面的点赞覆盖与本地缓存）
@@ -588,12 +621,14 @@ export default {
       };
 
       try {
-        const comments = await this.getPostComments(post);
+        const { comments, commentCount } = await this.getPostComments(post);
         if (this.commentRequestKey && this.commentRequestKey !== requestKey) return;
-        this.commentsByPostId = {
-          ...this.commentsByPostId,
-          [postId]: comments
-        };
+        // 首次加载可能晚于提交成功。保留已确认的本地评论，按真实 ID 去重。
+        const confirmed = this.commentsByPostId[postId] || [];
+        this.setCommentPreview(postId, confirmed.concat(comments));
+        if (this.commentCounts[postId] == null && Number.isFinite(commentCount)) {
+          this.commentCounts[postId] = commentCount;
+        }
       } catch (error) {
         console.warn('[WeeklyFeatureDetailView] load comment preview failed:', {
           postId,
@@ -602,7 +637,7 @@ export default {
         if (this.commentRequestKey && this.commentRequestKey !== requestKey) return;
         this.commentsByPostId = {
           ...this.commentsByPostId,
-          [postId]: []
+          [postId]: this.commentsByPostId[postId] || []
         };
       } finally {
         if (!this.commentRequestKey || this.commentRequestKey === requestKey) {
@@ -616,92 +651,30 @@ export default {
 
     async getPostComments(post) {
       const postId = this.getPostId(post);
-      if (!postId) return [];
-
       const result = await getComments(postId, {
         context: this,
         pageTag: 'weekly-feature-detail',
-        injectOpenId: false,
         silent: true
       });
-      const comments = this.resolveCommentList(result);
-      return comments
-        .filter(comment => comment && String(comment.content || '').trim())
-        .slice()
+      const comments = this.resolveCommentList(result)
+        .filter(comment => comment && (String(comment.content || '').trim() || comment.imageUrls?.length))
         .reverse()
-        // 云函数按时间正序返回，这里取最近发布的 3 条评论（新评论在最前，保证发布后能看到）
         .slice(0, 3);
+      return { comments, commentCount: result.commentCount };
     },
 
-    // 把刚发布成功的评论立即插入到预览最前面（去重，最多保留 3 条）
-    prependCommentToPreview(postId, commentItem) {
-      if (!postId || !commentItem) return;
-      const contentText = String(commentItem.content || '').trim();
-      if (!contentText) return; // 与预览过滤逻辑一致：仅展示含文字的评论
-      const commentId = commentItem._id || commentItem.id || '';
-      const previous = Array.isArray(this.commentsByPostId[postId])
-        ? this.commentsByPostId[postId].slice()
-        : [];
-      const merged = previous.filter((item) => {
-        const itemId = item && (item._id || item.id || '');
-        return !itemId || !commentId || itemId !== commentId;
+    setCommentPreview(postId, comments) {
+      const seen = new Set();
+      const unique = comments.filter(item => {
+        const id = item._id || item.id;
+        if (id && seen.has(id)) return false;
+        seen.add(id);
+        return true;
       });
-      merged.unshift(commentItem);
       this.commentsByPostId = {
         ...this.commentsByPostId,
-        [postId]: merged.slice(0, 3)
+        [postId]: unique.sort(newestSubmissionFirst).slice(0, 3)
       };
-    },
-
-    // 发布评论成功后刷新评论预览：先把服务端返回的新评论插入预览保证立即可见，
-    // 再后台静默拉取最新列表并合并（避免服务端读后写延迟把刚发的评论覆盖掉）
-    async refreshCommentsAfterSubmit(post, newComment) {
-      const postId = this.getPostId(post);
-      if (!postId) return;
-      const requestKey = this.commentRequestKey || this.postItemsSignature;
-
-      this.prependCommentToPreview(postId, newComment);
-
-      this.commentLoadingByPostId = {
-        ...this.commentLoadingByPostId,
-        [postId]: true
-      };
-      try {
-        const freshComments = await this.getPostComments(post);
-        if (this.commentRequestKey && this.commentRequestKey !== requestKey) return;
-        const freshList = Array.isArray(freshComments) ? freshComments : [];
-        const newCommentId = newComment && (newComment._id || newComment.id || '');
-        const hasNewComment = newCommentId && freshList.some((item) => {
-          const itemId = item && (item._id || item.id || '');
-          return itemId === newCommentId;
-        });
-        let mergedList;
-        if (newCommentId && !hasNewComment) {
-          // 服务端列表暂时还没包含刚发布的评论，把它保留在最前面
-          mergedList = [newComment].concat(
-            freshList.filter((item) => {
-              const itemId = item && (item._id || item.id || '');
-              return itemId !== newCommentId;
-            })
-          );
-        } else {
-          mergedList = freshList;
-        }
-        this.commentsByPostId = {
-          ...this.commentsByPostId,
-          [postId]: mergedList.slice(0, 3)
-        };
-      } catch (error) {
-        console.warn('[WeeklyFeatureDetailView] 发布评论后刷新失败，保留本地预览:', {
-          postId,
-          error
-        });
-      } finally {
-        this.commentLoadingByPostId = {
-          ...this.commentLoadingByPostId,
-          [postId]: false
-        };
-      }
     },
 
     resolveCommentList(result) {
@@ -990,7 +963,7 @@ export default {
     updateCommentSubmitState() {
       const hasText = (this.newComment || '').trim().length > 0;
       const hasImages = Array.isArray(this.commentImages) && this.commentImages.length > 0;
-      const disabled = (!hasText && !hasImages) || this.isSubmittingComment;
+      const disabled = !hasText && !hasImages;
       if (this.isSubmitDisabled !== disabled) {
         this.isSubmitDisabled = disabled;
       }
@@ -1097,49 +1070,24 @@ export default {
       uni.previewImage({ current, urls });
     },
 
-    getUploadUserKey() {
-      try {
-        const userId = getCurrentUserId(this);
-        if (userId) return userId;
-      } catch (_) {}
-      try {
-        const app = getApp();
-        if (app && app.globalData && app.globalData.openid) {
-          return app.globalData.openid;
-        }
-      } catch (_) {}
-      return 'guest';
-    },
-
-    async uploadCommentImages() {
-      const images = this.commentImages || [];
-      if (!images.length) return [];
-      const userKey = this.getUploadUserKey();
+    uploadCommentImages({ images, userId, localOrder }) {
       const timestamp = Date.now();
-
-      return Promise.all(
-        images.map((image, index) => {
-          const uniqueKey = `${userKey}_${timestamp}_${index}`;
-          const compressedCloudPath = 'comment_images/' + uniqueKey + '_compressed.jpg';
-          return uploadFile(compressedCloudPath, image.compressedPath || image.previewUrl || image.originalPath)
-            .then((compressedFileID) => {
-              return {
-                compressedUrl: compressedFileID,
-                originalUrl: compressedFileID
-              };
-            });
-        })
-      );
+      return Promise.all(images.map(async (image, order) => {
+        const path = `comment_images/${userId}_${timestamp}_${localOrder}_${order}_compressed.jpg`;
+        const url = await uploadFile(path, image.compressedPath || image.previewUrl || image.originalPath);
+        if (!url) throw new Error('图片上传失败');
+        return { url, originalUrl: url, order };
+      }));
     },
 
-    async onSubmitComment() {
+    onSubmitComment() {
       const postId = this.selectedPostId;
       const post = this.selectedPost;
       if (!postId || !post) {
         uni.showToast({ title: '帖子信息缺失', icon: 'none' });
         return;
       }
-      if (this.isSubmitDisabled || this.isSubmittingComment) return;
+      if (this.isSubmitDisabled) return;
 
       const trimmedContent = (this.newComment || '').trim();
       const validationResult = validateCommentInput(trimmedContent, this.commentImages || []);
@@ -1148,59 +1096,107 @@ export default {
         return;
       }
 
-      this.isSubmittingComment = true;
+      const userId = getCurrentUserId(this);
+      if (!userId) {
+        requireLogin({ content: '评论需要登录，请先登录' });
+        return;
+      }
+      // 周刊旧快照可能缺少匿名标记。取得原帖信息前只展示匿名占位。
+      const isAnonymous = post.isAnonymous == null || post.isAnonymous === true || post.isAnonymous === 'true';
+      const user = isAnonymous ? {} : getCurrentUser() || {};
+      const images = this.commentImages.slice();
+      const localOrder = ++this.commentSequence;
+      const draft = {
+        _id: 'weekly-pending-' + localOrder,
+        localOrder,
+        postId,
+        userId,
+        _openid: isAnonymous ? '' : userId,
+        authorAvatar: user.avatarUrl || '',
+        authorName: isAnonymous ? '匿名用户' : user.nickName,
+        content: trimmedContent,
+        images,
+        imageUrls: images.map(image => image.previewUrl || image.originalPath),
+        parentId: this.replyToComment || null,
+        replyToAuthorName: this.replyToAuthor || null,
+        isAnonymous
+      };
+      this.newComment = '';
+      this.commentImages = [];
       this.updateCommentSubmitState();
-      uni.showLoading({ title: '提交中...' });
+      this.collapseCommentInput();
+      return this.sendWeeklyComment(post, draft);
+    },
 
+    removeCommentDraft(id) {
+      this.commentDrafts = this.commentDrafts.filter(item => item._id !== id);
+    },
+
+    retryComment(draft) {
+      const failed = this.failedCommentDrafts.find(item => item._id === draft._id);
+      if (!failed || failed.userId !== getCurrentUserId(this)) return;
+      this.removeCommentDraft(failed._id);
+      return this.sendWeeklyComment(this.selectedPost, { ...failed, localOrder: ++this.commentSequence });
+    },
+
+    async sendWeeklyComment(post, draft) {
+      const { _id, userId, postId, content, parentId, replyToAuthorName } = draft;
+      let isAnonymous = draft.isAnonymous;
+      const origin = getCurrentPages().slice(-1)[0];
+      this.commentDrafts.unshift({ ...draft, sending: true, awaitingPreview: !!this.commentLoadingByPostId[postId] });
+      let result;
       try {
-        const imageUploadResults = await this.uploadCommentImages();
-        const imageUrls = imageUploadResults.map(item => item.compressedUrl);
-        const originalImageUrls = imageUploadResults.map(item => item.originalUrl);
-
-        const commentData = {
-          postId,
-          content: trimmedContent,
-          images: imageUrls.map((url, index) => ({
-            url,
-            originalUrl: originalImageUrls[index],
-            order: index
-          })),
-          parentId: this.replyToComment || null,
-          replyToAuthorName: this.replyToAuthor || null,
-          isAnonymous: post.isAnonymous === true
-        };
-
-        const result = await submitComment(commentData, {
-          pageTag: 'weekly-feature-detail'
-        });
-        uni.hideLoading();
-
-        if (result) {
-          uni.showToast({ title: '评论成功' });
-          // 发送评论数变更事件，便于详情页等处同步
-          try {
-            const commentCount = Math.max(0, Number(post.comments) || 0) + 1;
-            emitCommentCountChanged({ postId, commentCount });
-          } catch (_) {}
-
-          this.newComment = '';
-          this.commentImages = [];
-          this.updateCommentSubmitState();
-          this.collapseCommentInput();
-
-          // 立刻刷新评论预览：先将服务端返回的新评论插入预览，再静默拉取最新列表合并。
-          // （旧逻辑先置空再调用 ensureCommentPreview，会命中其“已缓存数组”守卫导致不刷新）
-          const newComment = (result && result.comment) || null;
-          this.refreshCommentsAfterSubmit(post, newComment);
+        const [images, detail] = await Promise.all([
+          this.uploadCommentImages(draft),
+          post.isAnonymous == null ? getPostDetail(postId, { silent: true, pageTag: 'weekly-feature-detail' }) : null
+        ]);
+        if (post.isAnonymous == null) {
+          if (detail?.post?._id !== postId) throw new Error('无法确认原帖信息');
+          isAnonymous = !!detail.post.isAnonymous;
+        }
+        if (userId !== getCurrentUserId(this)) return this.removeCommentDraft(_id);
+        result = await submitComment({
+          postId, content, parentId, replyToAuthorName, isAnonymous, images
+        }, { pageTag: 'weekly-feature-detail', silent: true });
+        if (!result || result.success === false || result.reviewQueued) {
+          throw Object.assign(new Error('评论失败'), { result });
         }
       } catch (error) {
-        uni.hideLoading();
-        console.error('[WeeklyFeatureDetailView] 提交评论失败:', error);
-        uni.showToast({ title: '评论失败', icon: 'none' });
-      } finally {
-        this.isSubmittingComment = false;
-        this.updateCommentSubmitState();
+        if (userId !== getCurrentUserId(this)) return this.removeCommentDraft(_id);
+        if (error?.result?.reviewQueued) {
+          this.removeCommentDraft(_id);
+          if (origin === getCurrentPages().slice(-1)[0]) {
+            uni.showModal({
+              title: '已提交审核',
+              content: '您发布的内容已进入人工审核，通过后将自动发布',
+              showCancel: false,
+              confirmText: '知道了'
+            });
+          }
+          return;
+        }
+        if (error?.result?.code === 'REVIEW_ALREADY_APPROVED') {
+          this.removeCommentDraft(_id);
+          if (origin === getCurrentPages().slice(-1)[0]) uni.showToast({ title: error.result.message, icon: 'none' });
+          return;
+        }
+        this.commentDrafts = this.commentDrafts.map(item => item._id === _id ? { ...draft, sending: false } : item);
+        return;
       }
+
+      this.removeCommentDraft(_id);
+      if (userId !== getCurrentUserId(this)) return;
+      const confirmed = result.comment || {
+        _id: result.commentId || _id, content, isAnonymous,
+        _openid: draft._openid, authorAvatar: draft.authorAvatar, imageUrls: draft.imageUrls
+      };
+      const comments = this.commentsByPostId[postId] || [];
+      const alreadyCounted = confirmed._id && comments.some(item => item._id === confirmed._id);
+      this.setCommentPreview(postId, [{ ...confirmed, localOrder: draft.localOrder }, ...comments]);
+      const previous = this.commentCounts[postId] ?? post.commentCount ?? post.comments;
+      const commentCount = Math.max(0, Number(previous) || 0) + (alreadyCounted ? 0 : 1);
+      this.commentCounts[postId] = commentCount;
+      emitCommentCountChanged({ postId, commentCount });
     }
   }
 };
@@ -1417,6 +1413,45 @@ export default {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+}
+
+.comment-thumbnails {
+  display: flex;
+  gap: 8rpx;
+}
+
+.comment-thumbnail {
+  width: 72rpx;
+  height: 72rpx;
+  border-radius: 8rpx;
+}
+
+.comment-status {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  color: #495542;
+}
+
+.comment-failure {
+  display: flex;
+  align-items: center;
+  margin: 16rpx 38rpx 0;
+  font-size: 24rpx;
+}
+
+.comment-failure-summary {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--app-secondary-text, #666666);
+}
+
+.comment-failure-action {
+  padding: 16rpx;
+  color: var(--app-link-color, #333333);
 }
 
 .comment-bubble-empty {

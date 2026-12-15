@@ -24,7 +24,6 @@
             v-if="currentTab === 'following'"
             :users="displayFollowings"
             :load-state="currentListState.status"
-            :pending-openid="pendingOpenid"
             :default-avatar="defaultAvatar"
             empty-text="还没有关注任何人，去广场看看吧～"
             action-text="取消关注"
@@ -40,7 +39,6 @@
             v-if="currentTab === 'followers'"
             :users="displayFollowers"
             :load-state="currentListState.status"
-            :pending-openid="pendingOpenid"
             :default-avatar="defaultAvatar"
             default-bio="这个人很懒，什么都没留下~"
             empty-text="还没有粉丝，快去多发点内容吧~"
@@ -63,11 +61,7 @@
 import RelationUserList from '@/components/relation/user-list.vue';
 import followListMixin from '../../mixins/follow-list.js';
 import { formatRelativeTime } from '../../utils/time.js';
-import {
-    toggleFollowRelation,
-    checkFollowRelation,
-    markFollowNotificationsRead
-} from '../../api-cache/relation.js';
+import { markFollowNotificationsRead } from '../../api-cache/relation.js';
 
 export default {
     mixins: [followListMixin],
@@ -77,13 +71,12 @@ export default {
     data() {
         return {
             currentTab: 'followers', // 默认显示被关注页面
-            pendingOpenid: null,
             defaultAvatar: '/images/avatar.png'
         };
     },
     computed: {
         displayFollowings() {
-            return (this.followings || []).map((item) => ({
+            return this.visibleFollowings.map((item) => ({
                 _openid: item && item._openid ? item._openid : '',
                 nickName: item && item.nickName ? item.nickName : '',
                 avatarUrl: item && item.avatarUrl ? item.avatarUrl : '',
@@ -114,60 +107,11 @@ export default {
             });
         },
 
-        async onToggleFollow(payload) {
-            const openid = payload && payload.openid;
-            const index = payload && payload.index;
-            if (!openid || index === undefined || this.pendingOpenid) {
-                return;
-            }
-            const listKey = this.currentTab === 'following' ? 'followings' : 'followers';
-            this.setData({
-                pendingOpenid: openid
-            });
-            try {
-                const { isFollowing } = await toggleFollowRelation({
-                    targetOpenid: openid,
-                    context: this,
-                    pageTag: 'fans:toggle-follow'
-                });
-                this.setData({
-                    [`${listKey}[${index}].isMutual`]: isFollowing
-                });
-                uni.showToast({
-                    title: isFollowing ? '关注成功' : '已取消关注',
-                    icon: 'success'
-                });
-                this.refreshUserStatus(openid, index, listKey);
-            } catch (err) {
-                console.error('操作关注状态失败:', err);
-                uni.showToast({
-                    title: err.message || '操作失败',
-                    icon: 'none'
-                });
-            } finally {
-                this.setData({
-                    pendingOpenid: null
-                });
-            }
-        },
-
-        refreshUserStatus(openid, index, listKey) {
-            checkFollowRelation({
-                targetOpenid: openid,
-                context: this,
-                pageTag: 'fans:check-follow'
-            }).then((result) => {
-                this.setData({
-                    [`${listKey}[${index}].isMutual`]: !!result.isMutual
-                });
-            }).catch((err) => {
-                    console.error('刷新用户状态失败:', err);
-            });
-        },
-
         onAvatarError(payload) {
-            const index = payload && payload.index;
-            if (index === undefined) {
+            const index = this.currentTab === 'following'
+                ? this.followings.indexOf(this.visibleFollowings[payload.index])
+                : payload.index;
+            if (index === undefined || index < 0) {
                 return;
             }
             const listKey = this.currentTab === 'following' ? 'followings' : 'followers';

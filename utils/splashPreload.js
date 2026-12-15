@@ -1,4 +1,4 @@
-import { getOriginalPoems, peekOriginalPoems, getOriginalPoemsVersion, invalidateFollowingPoems, ORIGINAL_POEMS_PAGE_SIZE } from '@/api-cache/poems.js';
+import { getOriginalPoems, peekOriginalPoems, getOriginalPoemsVersion, getMountainPoems, invalidateFollowingPoems, ORIGINAL_POEMS_PAGE_SIZE } from '@/api-cache/poems.js';
 import { invalidatePostList } from '@/api-cache/post-list.js';
 import { FEED_REFRESH_KEYS, consumeFeedRefreshFlags } from '@/utils/refresh-flags.js';
 import { ensureRuntimeOpenid } from '@/utils/runtime-bootstrap.js';
@@ -11,6 +11,23 @@ let snapshot = null;
 const DATA_BUDGET_MS = 5000;
 const IMAGE_BUDGET_MS = 800;
 const HANDOFF_TTL_MS = 30000;
+const READING_FILTER = { isPoem: true, isOriginal: false, excludeAnonymous: true };
+let feedAccount = null;
+
+// 与读诗页和后台 Tab 共用同一个首批缓存及在途请求。读诗不参与开屏放行判断。
+async function preloadReading(context, account) {
+  if (!account) return;
+  feedAccount = account;
+  try {
+    await getMountainPoems({
+      page: 0, pageSize: ORIGINAL_POEMS_PAGE_SIZE, context, silent: true, timeoutMs: DATA_BUDGET_MS
+    });
+  } finally {
+    if (feedAccount === account && account !== getOpenid()) {
+      invalidatePostList(READING_FILTER);
+    }
+  }
+}
 
 function clonePosts(posts) {
   return posts.filter(Boolean).map(post => ({ ...post }));
@@ -23,11 +40,19 @@ function hasPendingRefresh() {
 /** 在请求之前消费刷新标记；请求期间新产生的标记留给下一轮处理。 */
 export function consumePoemSquareRefresh() {
   const flags = consumeFeedRefreshFlags();
-  if (!Object.values(flags).some(Boolean)) return false;
-  snapshot = null;
-  invalidatePostList({ isPoem: true, isOriginal: true });
-  invalidateFollowingPoems();
-  return true;
+  // 从旧入口直达读诗时也要检查账号，发布后的刷新仍属于当前账号。
+  const account = getOpenid();
+  const accountChanged = !!feedAccount && feedAccount !== account;
+  feedAccount = account;
+  const reading = flags.shouldRefreshMountain || accountChanged;
+  const original = Object.values(flags).some(Boolean) || accountChanged;
+  if (reading) invalidatePostList(READING_FILTER);
+  if (original) {
+    snapshot = null;
+    invalidatePostList({ isPoem: true, isOriginal: true });
+    invalidateFollowingPoems();
+  }
+  return { original, reading };
 }
 
 function isCurrent(entry) {
@@ -79,9 +104,15 @@ export function preloadPoemSquare(context) {
     if (!Array.isArray(source)) {
       if (!getOpenid()) await withTimeout(ensureRuntimeOpenid(), DATA_BUDGET_MS, '启动认证超时');
       if (!getOpenid()) throw new Error('启动身份尚未就绪');
-      const account = getOpenid();
-      source = await getOriginalPoems({ page: 0, pageSize: ORIGINAL_POEMS_PAGE_SIZE, context,
-        silent: true, timeoutMs: Math.max(1, deadline - Date.now()) });
+    }
+    const account = getOpenid();
+    const originalRequest = Array.isArray(source) ? null : getOriginalPoems({
+      page: 0, pageSize: ORIGINAL_POEMS_PAGE_SIZE, context,
+      silent: true, timeoutMs: Math.max(1, deadline - Date.now())
+    });
+    preloadReading(context, account).catch(() => {});
+    if (originalRequest) {
+      source = await originalRequest;
       if (account !== getOpenid()) {
         invalidatePostList({ isPoem: true, isOriginal: true });
         throw invalidatedPreload();

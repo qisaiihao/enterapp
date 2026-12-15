@@ -66,7 +66,8 @@
         :display-multiple-items="displayCount"
         :autoplay="canLoop && active"
         :interval="4200"
-        :duration="360"
+        :duration="400"
+        easing-function="easeOutCubic"
         :circular="mpCanCircular"
         @change="handleChange"
       >
@@ -248,7 +249,7 @@ export default {
         canLoop: this.canLoop,
         active: !!this.active,
         interval: 4200,
-        duration: 320,
+        autoplayDuration: 480,
         signature: this.noticesSignature,
         jumpIndex: this.jumpIndex,
         jumpSeq: this.jumpSeq
@@ -313,10 +314,40 @@ export default {
 
 <!-- #ifdef APP-PLUS || H5 -->
 <script module="noticeCarouselView" lang="renderjs">
-const DEADZONE_PX = 8;
-const SWIPE_DISTANCE_RATIO = 0.22;
-const SWIPE_VELOCITY_THRESHOLD = 0.3;
-const SWIPE_VELOCITY_MIN_DX = 12;
+const DEADZONE_PX = 5;
+const VELOCITY_WINDOW_MS = 90;
+const FRICTION_MS = 220;
+const MAX_THROW_CARDS = 1.6;
+const MAX_GLIDE_MS = 240;
+
+function inputTime(event) {
+  return event && event.timeStamp > 0 ? event.timeStamp : performance.now();
+}
+
+// 位置以卡宽为单位，速度以卡宽/毫秒为单位。先按指数阻力滑行，再以交接时的速度做临界阻尼吸附。
+function releaseMotion(start, velocity) {
+  const projection = velocity * FRICTION_MS;
+  const target = Math.round(start + projection);
+  const distance = target - start;
+  // 落点很近时提前开始制动，避免滑过一张卡后又反向拉回。
+  const glideMs = velocity * distance > 0
+    ? Math.min(MAX_GLIDE_MS * Math.min(1, Math.abs(projection)), 0.65 * distance / velocity)
+    : 0;
+  const decay = Math.exp(-glideMs / FRICTION_MS);
+  const remaining = distance - projection * (1 - decay);
+  const entrySpeed = velocity * decay;
+  const damping = Math.min(0.018, Math.max(0.011, remaining ? entrySpeed / remaining : 0));
+  return {
+    target,
+    positionAt(ms) {
+      if (ms < glideMs) {
+        return start + velocity * FRICTION_MS * (1 - Math.exp(-ms / FRICTION_MS));
+      }
+      const t = ms - glideMs;
+      return target - (remaining + (damping * remaining - entrySpeed) * t) * Math.exp(-damping * t);
+    }
+  };
+}
 
 export default {
   beforeUnmount() {
@@ -352,7 +383,8 @@ export default {
         bound: false,
         destroyed: false,
         realIndex: 0,
-        trackIndex: 0,
+        position: 0,
+        dragOrigin: 0,
         lastSignature: '',
         lastJumpSeq: 0,
         slideWidth: 0,
@@ -361,12 +393,9 @@ export default {
         axis: '',
         startX: 0,
         startY: 0,
-        lastX: 0,
-        lastTime: 0,
+        samples: [],
         dx: 0,
-        velocity: 0,
-        isAnimating: false,
-        settleTimer: null,
+        frame: null,
         autoplayTimer: null,
         mountRetryTimer: null,
         suppressClickUntil: 0,
@@ -387,17 +416,8 @@ export default {
           return true;
         },
 
-        getStepPercent() {
-          const count = this.config && this.config.displayCount > 0 ? this.config.displayCount : 1;
-          return 100 / count;
-        },
-
         measureSlideWidth() {
-          if (!this.viewportEl || !this.config) return 0;
-          const width = this.viewportEl.clientWidth || 0;
-          if (width <= 0) return 0;
-          const count = this.config.displayCount > 0 ? this.config.displayCount : 1;
-          return width / count;
+          return this.trackEl.getBoundingClientRect().width / this.config.displayCount;
         },
 
         normalizeRealIndex(index) {
@@ -406,10 +426,10 @@ export default {
           return ((Math.round(index) % count) + count) % count;
         },
 
-        clearSettleTimer() {
-          if (this.settleTimer) {
-            clearTimeout(this.settleTimer);
-            this.settleTimer = null;
+        cancelFrame() {
+          if (this.frame !== null) {
+            cancelAnimationFrame(this.frame);
+            this.frame = null;
           }
         },
 
@@ -422,7 +442,7 @@ export default {
 
         scheduleAutoplay() {
           this.stopAutoplay();
-          if (this.destroyed || !this.config || !this.config.canLoop || !this.config.active) return;
+          if (this.destroyed || this.dragging || !this.config || !this.config.canLoop || !this.config.active) return;
           if (typeof document !== 'undefined' && document.hidden) return;
           const interval = Math.max(1500, Number(this.config.interval) || 4200);
           this.autoplayTimer = setTimeout(() => {
@@ -430,14 +450,9 @@ export default {
             if (this.destroyed || this.dragging || !this.config || !this.config.canLoop || !this.config.active) return;
             if (typeof document !== 'undefined' && document.hidden) return;
             if (!this.ensureElements()) return;
-            const width = this.measureSlideWidth();
-            if (width <= 0) {
-              this.scheduleAutoplay();
-              return;
+            if (this.measureSlideWidth() > 0) {
+              this.animateTo(this.realIndex + 1, { autoplay: true });
             }
-            this.slideWidth = width;
-            this.normalizeTrackPositionIfNeeded(true);
-            this.animateToTrackIndex(this.trackIndex + 1);
             this.scheduleAutoplay();
           }, interval);
         },
@@ -456,230 +471,152 @@ export default {
           } catch (_) {}
         },
 
-        applyRestTransform() {
-          if (!this.trackEl || !this.config) return;
-          this.clearSettleTimer();
-          this.isAnimating = false;
-          const stepPct = this.getStepPercent();
-          const xPct = -this.trackIndex * stepPct;
-          this.trackEl.style.transition = 'none';
-          this.trackEl.style.webkitTransition = 'none';
-          const transform = `translate3d(${xPct}%, 0, 0)`;
-          this.trackEl.style.webkitTransform = transform;
-          this.trackEl.style.transform = transform;
+        // position 以卡片宽度为单位，保留小数。仅在绘制时映射到首尾副本，跨界拖动也能连续接手。
+        paint(position) {
+          this.position = position;
+          const { count, cloneCount, displayCount } = this.config;
+          let visible = position;
+          if (count > 0 && (visible < -cloneCount || visible > count)) {
+            visible = ((visible % count) + count) % count;
+          }
+          const offset = -(cloneCount + visible) * 100 / displayCount;
+          this.trackEl.style.transform = `translate3d(${offset}%, 0, 0)`;
         },
 
-        normalizeTrackPositionIfNeeded(forceFlush = false) {
-          if (!this.config || !this.config.canLoop || !this.trackEl) return;
-          const clones = this.config.cloneCount;
+        resetMotion() {
+          this.cancelFrame();
+          this.dragging = false;
+          this.dragMode = '';
+          this.axis = '';
+          this.paint(this.realIndex);
+        },
+
+        nearestTarget(index) {
           const count = this.config.count;
-          if (count <= 0 || clones <= 0) return;
-          if (this.trackIndex < clones || this.trackIndex >= clones + count) {
-            this.realIndex = this.normalizeRealIndex(this.trackIndex - clones);
-            this.trackIndex = clones + this.realIndex;
-            this.applyRestTransform();
-            if (forceFlush) {
-              void this.trackEl.offsetWidth;
+          return index + Math.round((this.position - index) / count) * count;
+        },
+
+        animateTo(target, { motion, autoplay = false } = {}) {
+          this.cancelFrame();
+          const next = this.normalizeRealIndex(target);
+          if (next !== this.realIndex) {
+            this.realIndex = next;
+            this.notifyIndex(next);
+          }
+          const start = this.position;
+          const delta = target - start;
+          const distance = Math.abs(delta);
+          if (distance < 0.001 && !motion) {
+            this.paint(next);
+            return;
+          }
+
+          const duration = autoplay ? this.config.autoplayDuration : Math.min(480, 150 + 220 * Math.sqrt(distance));
+          // 使用同一时钟。首帧延迟或 WebView 短暂卡顿时，不能一帧跳过整个吸附过程。
+          let last = performance.now();
+          let elapsed = 0;
+          const tick = () => {
+            const now = performance.now();
+            const dt = Math.min(48, now - last);
+            elapsed += dt;
+            last = now;
+            const t = Math.min(1, elapsed / duration);
+            const position = motion ? motion.positionAt(elapsed) : start + delta * t * t * (3 - 2 * t);
+            const settled = motion
+              ? elapsed >= 48 && Math.abs(target - position) * this.slideWidth < 0.35
+                && Math.abs(position - this.position) * this.slideWidth < 0.1
+              : t >= 1;
+            if (settled) {
+              this.frame = null;
+              this.paint(next);
+              return;
             }
-          }
+            this.paint(position);
+            this.frame = requestAnimationFrame(tick);
+          };
+          this.frame = requestAnimationFrame(tick);
         },
 
-        settleAnimation() {
-          if (this.destroyed || !this.trackEl || !this.config) return;
-          this.clearSettleTimer();
-          this.isAnimating = false;
-          if (this.config.canLoop) {
-            const clones = this.config.cloneCount;
-            this.realIndex = this.normalizeRealIndex(this.trackIndex - clones);
-            this.trackIndex = clones + this.realIndex;
-          } else {
-            this.realIndex = 0;
-            this.trackIndex = 0;
-          }
-          this.applyRestTransform();
-        },
-
-        animateToTrackIndex(targetTrackIndex, options = {}) {
-          if (!this.trackEl || !this.config) return;
-          const fromDrag = !!options.fromDrag;
-          const currentVisualDx = fromDrag ? Number(options.currentDx) || 0 : 0;
-          const prevTrackIndex = this.trackIndex;
-          const clones = this.config.cloneCount;
-          const count = this.config.count;
-          const displayCount = this.config.displayCount;
-          const totalSlides = count + clones * 2;
-          const maxTrackIndex = Math.max(0, totalSlides - displayCount);
-          const clampedTarget = Math.min(Math.max(0, Math.round(targetTrackIndex)), maxTrackIndex);
-
-          const nextReal = this.config.canLoop
-            ? this.normalizeRealIndex(clampedTarget - clones)
-            : 0;
-          const indexChanged = nextReal !== this.realIndex;
-          this.trackIndex = clampedTarget;
-          this.realIndex = nextReal;
-          if (indexChanged) {
-            this.notifyIndex(nextReal);
-          }
-
-          const width = this.slideWidth > 0 ? this.slideWidth : this.measureSlideWidth();
-          if (width <= 0) {
-            this.settleAnimation();
-            return;
-          }
-          this.slideWidth = width;
-
-          const startX = -prevTrackIndex * width + currentVisualDx;
-          const targetX = -this.trackIndex * width;
-          if (Math.abs(targetX - startX) < 0.5) {
-            this.settleAnimation();
-            return;
-          }
-
-          if (!fromDrag) {
-            const startTransform = `translate3d(${startX}px, 0, 0)`;
-            this.trackEl.style.webkitTransition = 'none';
-            this.trackEl.style.transition = 'none';
-            this.trackEl.style.webkitTransform = startTransform;
-            this.trackEl.style.transform = startTransform;
-            void this.trackEl.offsetWidth;
-          }
-
-          const duration = Math.max(160, Number(this.config.duration) || 320);
-          const transition = `transform ${duration}ms cubic-bezier(0.22, 1, 0.36, 1)`;
-          const transform = `translate3d(${targetX}px, 0, 0)`;
-
-          this.clearSettleTimer();
-          this.isAnimating = true;
-          this.trackEl.style.webkitTransition = transition;
-          this.trackEl.style.transition = transition;
-          this.trackEl.style.webkitTransform = transform;
-          this.trackEl.style.transform = transform;
-
-          this.settleTimer = setTimeout(() => {
-            this.settleAnimation();
-          }, duration + 50);
-        },
-
-        handlePointerStart(x, y, mode) {
-          if (!this.config || !this.config.canLoop || !this.trackEl) return;
-          this.stopAutoplay();
-          if (this.isAnimating) {
-            this.settleAnimation();
-          } else {
-            this.normalizeTrackPositionIfNeeded(false);
-          }
+        handlePointerStart(x, y, mode, event) {
+          if (this.dragging || !this.config || !this.config.active || !this.config.canLoop || !this.trackEl) return;
           const width = this.measureSlideWidth();
-          if (width <= 0) {
-            this.scheduleAutoplay();
-            return;
-          }
+          if (width <= 0) return;
+          this.stopAutoplay();
+          this.cancelFrame();
           this.slideWidth = width;
-          // 切换到像素基准，保证拖拽与松手动画同单位无缝衔接。
-          const baseTransform = `translate3d(${-this.trackIndex * width}px, 0, 0)`;
-          this.trackEl.style.webkitTransition = 'none';
-          this.trackEl.style.transition = 'none';
-          this.trackEl.style.webkitTransform = baseTransform;
-          this.trackEl.style.transform = baseTransform;
-
+          this.dragOrigin = this.position;
           this.dragging = true;
           this.dragMode = mode;
           this.axis = '';
           this.startX = x;
           this.startY = y;
-          this.lastX = x;
-          this.lastTime = Date.now();
+          this.samples = [{ x, time: inputTime(event) }];
           this.dx = 0;
-          this.velocity = 0;
         },
 
         handlePointerMove(x, y, event) {
           if (!this.dragging || !this.trackEl || !this.config) return;
           const moveDx = x - this.startX;
           const moveDy = y - this.startY;
-
           if (!this.axis) {
-            if (Math.abs(moveDx) < DEADZONE_PX && Math.abs(moveDy) < DEADZONE_PX) {
+            if (Math.abs(moveDx) < DEADZONE_PX && Math.abs(moveDy) < DEADZONE_PX) return;
+            if (Math.abs(moveDx) <= Math.abs(moveDy) * 1.05) {
+              this.handlePointerEnd(true);
               return;
             }
-            if (Math.abs(moveDx) > Math.abs(moveDy) * 1.05) {
-              this.axis = 'x';
-            } else {
-              this.axis = 'y';
-              this.dragging = false;
-              this.dragMode = '';
-              this.dx = 0;
-              this.velocity = 0;
-              this.applyRestTransform();
-              this.scheduleAutoplay();
-              return;
-            }
+            this.axis = 'x';
           }
-
-          if (this.axis !== 'x') return;
-          if (event) {
+          if (event && event.type !== 'touchend' && event.type !== 'mouseup') {
             if (event.cancelable) event.preventDefault();
             event.stopPropagation();
           }
 
-          const now = Date.now();
-          const dt = Math.max(1, now - this.lastTime);
-          const instVelocity = (x - this.lastX) / dt;
-          this.velocity = this.velocity * 0.65 + instVelocity * 0.35;
-          this.lastX = x;
-          this.lastTime = now;
-
-          const width = this.slideWidth;
-          const maxShift = width * (this.config.cloneCount >= 2 ? 1.45 : 1.05);
-          let visualDx = moveDx;
-          if (Math.abs(visualDx) > width) {
-            const sign = visualDx > 0 ? 1 : -1;
-            const excess = Math.abs(visualDx) - width;
-            visualDx = sign * Math.min(maxShift, width + excess * 0.35);
+          const now = inputTime(event);
+          // 用最近一段位移估速，避免最后两个事件挤在同一帧时把速度放大。
+          this.samples.push({ x, time: now });
+          while (this.samples.length > 2 && now - this.samples[0].time > VELOCITY_WINDOW_MS
+            && now - this.samples[1].time >= 8) {
+            this.samples.shift();
           }
+          this.dx = moveDx;
 
-          this.dx = visualDx;
-          const transform = `translate3d(${-this.trackIndex * width + visualDx}px, 0, 0)`;
-          this.trackEl.style.webkitTransform = transform;
-          this.trackEl.style.transform = transform;
+          // 高频触摸和鼠标事件只保留每一帧的最后一次位移。
+          if (this.frame === null) {
+            this.frame = requestAnimationFrame(() => {
+              this.frame = null;
+              this.paint(this.dragOrigin - this.dx / this.slideWidth);
+            });
+          }
         },
 
-        handlePointerEnd(isCancel) {
+        handlePointerEnd(isCancel, event) {
           if (!this.dragging) return;
-          const wasHorizontal = this.axis === 'x';
-          const finalDx = this.dx;
-          const finalVelocity = this.velocity;
-          const width = this.slideWidth;
-
           this.dragging = false;
           this.dragMode = '';
-          this.axis = '';
-          this.dx = 0;
-          this.velocity = 0;
-
-          if (!wasHorizontal || width <= 0) {
-            this.applyRestTransform();
+          if (this.axis !== 'x') {
+            // 按住滑行中的卡片再放开时，就近停靠，不再追逐被打断的远端目标。
+            this.animateTo(Math.round(this.position));
             this.scheduleAutoplay();
             return;
           }
-
+          this.axis = '';
           this.suppressClickUntil = Date.now() + 300;
           this.notifyDragEnd();
 
-          let step = 0;
-          if (isCancel) {
-            if (Math.abs(finalDx) > width * 0.5) {
-              step = finalDx < 0 ? 1 : -1;
-            }
-          } else {
-            const distanceThreshold = width * SWIPE_DISTANCE_RATIO;
-            if (finalDx < -distanceThreshold || (finalVelocity < -SWIPE_VELOCITY_THRESHOLD && finalDx < -SWIPE_VELOCITY_MIN_DX)) {
-              step = 1;
-            } else if (finalDx > distanceThreshold || (finalVelocity > SWIPE_VELOCITY_THRESHOLD && finalDx > SWIPE_VELOCITY_MIN_DX)) {
-              step = -1;
-            }
-          }
-
-          this.animateToTrackIndex(this.trackIndex + step, { fromDrag: true, currentDx: finalDx });
+          const release = this.dragOrigin - this.dx / this.slideWidth;
+          const first = this.samples[0];
+          const last = this.samples[this.samples.length - 1];
+          const age = Math.max(0, inputTime(event) - last.time);
+          const freshness = Math.max(0, 1 - Math.max(0, age - 16) / (VELOCITY_WINDOW_MS - 16));
+          const speed = (first.x - last.x) / Math.max(32, last.time - first.time) / this.slideWidth;
+          // 只有两三张公告时，限制惯性追加的距离，避免一次甩动转回原卡。
+          const traveled = (release - Math.round(this.dragOrigin)) * Math.sign(speed);
+          const available = Math.max(0, this.config.count - 1 - traveled);
+          const limit = Math.min(MAX_THROW_CARDS, available) / FRICTION_MS;
+          const velocity = isCancel ? 0 : Math.max(-limit, Math.min(limit, speed * freshness));
+          const motion = releaseMotion(release, velocity);
+          this.paint(release);
+          this.animateTo(motion.target, { motion });
           this.scheduleAutoplay();
         },
 
@@ -688,7 +625,7 @@ export default {
           const onTouchStart = (e) => {
             if (!e.touches || e.touches.length !== 1) return;
             const touch = e.touches[0];
-            this.handlePointerStart(touch.clientX, touch.clientY, 'touch');
+            this.handlePointerStart(touch.clientX, touch.clientY, 'touch', e);
           };
           const onTouchMove = (e) => {
             if (!this.dragging || this.dragMode !== 'touch') return;
@@ -699,9 +636,13 @@ export default {
             const touch = e.touches[0];
             this.handlePointerMove(touch.clientX, touch.clientY, e);
           };
-          const onTouchEnd = () => {
+          const onTouchEnd = (e) => {
             if (this.dragging && this.dragMode === 'touch') {
-              this.handlePointerEnd(false);
+              const touch = e.changedTouches && e.changedTouches[0];
+              if (touch && touch.clientX !== this.startX + this.dx) {
+                this.handlePointerMove(touch.clientX, touch.clientY, e);
+              }
+              this.handlePointerEnd(false, e);
             }
           };
           const onTouchCancel = () => {
@@ -711,16 +652,19 @@ export default {
           };
           const onMouseDown = (e) => {
             if (e.button !== 0) return;
-            this.handlePointerStart(e.clientX, e.clientY, 'mouse');
+            this.handlePointerStart(e.clientX, e.clientY, 'mouse', e);
           };
           const onMouseMove = (e) => {
             if (this.dragging && this.dragMode === 'mouse') {
               this.handlePointerMove(e.clientX, e.clientY, e);
             }
           };
-          const onMouseUp = () => {
+          const onMouseUp = (e) => {
             if (this.dragging && this.dragMode === 'mouse') {
-              this.handlePointerEnd(false);
+              if (e.clientX !== this.startX + this.dx) {
+                this.handlePointerMove(e.clientX, e.clientY, e);
+              }
+              this.handlePointerEnd(false, e);
             }
           };
           const onClickCapture = (e) => {
@@ -729,28 +673,15 @@ export default {
               e.stopPropagation();
             }
           };
-          const onTransitionEnd = (e) => {
-            if (e.target !== this.trackEl) return;
-            if (e.propertyName && e.propertyName !== 'transform' && e.propertyName !== '-webkit-transform') return;
-            if (this.isAnimating) {
-              this.settleAnimation();
-            }
-          };
           const onResize = () => {
-            if (this.destroyed || !this.trackEl || !this.config) return;
-            if (this.dragging) {
-              this.handlePointerEnd(true);
-              return;
-            }
-            this.settleAnimation();
+            if (this.dragging) this.handlePointerEnd(true);
           };
           const onVisibilityChange = () => {
             if (this.destroyed) return;
             if (typeof document !== 'undefined' && document.hidden) {
-              if (this.dragging) this.handlePointerEnd(true);
+              this.resetMotion();
               this.stopAutoplay();
             } else {
-              this.settleAnimation();
               this.scheduleAutoplay();
             }
           };
@@ -766,7 +697,6 @@ export default {
           this.viewportEl.addEventListener('touchcancel', onTouchCancel, { passive: true });
           this.viewportEl.addEventListener('mousedown', onMouseDown);
           this.viewportEl.addEventListener('click', onClickCapture, true);
-          this.trackEl.addEventListener('transitionend', onTransitionEnd);
           window.addEventListener('mousemove', onMouseMove);
           window.addEventListener('mouseup', onMouseUp);
           window.addEventListener('resize', onResize);
@@ -782,7 +712,6 @@ export default {
             onMouseMove,
             onMouseUp,
             onClickCapture,
-            onTransitionEnd,
             onResize,
             onBlur,
             onVisibilityChange
@@ -800,9 +729,6 @@ export default {
             this.viewportEl.removeEventListener('touchcancel', h.onTouchCancel);
             this.viewportEl.removeEventListener('mousedown', h.onMouseDown);
             this.viewportEl.removeEventListener('click', h.onClickCapture, true);
-          }
-          if (this.trackEl) {
-            this.trackEl.removeEventListener('transitionend', h.onTransitionEnd);
           }
           window.removeEventListener('mousemove', h.onMouseMove);
           window.removeEventListener('mouseup', h.onMouseUp);
@@ -829,41 +755,25 @@ export default {
           const signatureChanged = nextConfig.signature !== this.lastSignature;
           if (signatureChanged) {
             this.lastSignature = nextConfig.signature;
-            this.dragging = false;
-            this.dragMode = '';
-            this.axis = '';
-            this.dx = 0;
-            this.velocity = 0;
-            this.realIndex = nextConfig.canLoop ? this.normalizeRealIndex(this.realIndex) : 0;
-            this.trackIndex = nextConfig.canLoop ? nextConfig.cloneCount + this.realIndex : 0;
-            this.applyRestTransform();
+            this.realIndex = nextConfig.canLoop ? Math.min(this.realIndex, nextConfig.count - 1) : 0;
+          }
+          if (signatureChanged || !nextConfig.active) {
+            this.resetMotion();
           }
 
           if (nextConfig.jumpSeq && nextConfig.jumpSeq !== this.lastJumpSeq) {
             this.lastJumpSeq = nextConfig.jumpSeq;
-            if (nextConfig.canLoop && !this.dragging) {
-              this.stopAutoplay();
-              const targetReal = this.normalizeRealIndex(nextConfig.jumpIndex);
-              this.normalizeTrackPositionIfNeeded(true);
-              this.slideWidth = this.measureSlideWidth();
-              this.animateToTrackIndex(nextConfig.cloneCount + targetReal);
+            if (nextConfig.canLoop && nextConfig.active && !this.dragging) {
+              this.animateTo(this.nearestTarget(nextConfig.jumpIndex));
             }
           }
-
-          if (nextConfig.canLoop && nextConfig.active) {
-            if (!this.dragging) this.scheduleAutoplay();
-          } else {
-            this.stopAutoplay();
-            if (!this.dragging && !this.isAnimating) {
-              this.applyRestTransform();
-            }
-          }
+          this.scheduleAutoplay();
         },
 
         destroy() {
           this.destroyed = true;
           this.stopAutoplay();
-          this.clearSettleTimer();
+          this.cancelFrame();
           if (this.mountRetryTimer) {
             clearTimeout(this.mountRetryTimer);
             this.mountRetryTimer = null;
@@ -937,13 +847,26 @@ export default {
   -webkit-backface-visibility: hidden;
 }
 
+.notice-viewport--draggable .notice-track {
+  /* 首帧先越过前置副本，避免视图层初始化时闪到最后一张。 */
+  transform: translate3d(-100%, 0, 0);
+}
+
+.notice-viewport--draggable:not(.notice-viewport--two-up) .notice-track {
+  left: -8rpx;
+  width: calc(100% + 16rpx);
+}
+
+.notice-viewport--draggable:not(.notice-viewport--two-up) .notice-slide-slot {
+  padding: 0 8rpx;
+}
+
 .notice-track-item {
   width: 100%;
   height: 100%;
   flex: 0 0 100%;
   min-width: 100%;
   box-sizing: border-box;
-  transform: translateZ(0);
 }
 
 .notice-viewport--two-up .notice-track-item {
@@ -986,7 +909,6 @@ export default {
   border-radius: 8rpx;
   background: #efe7d6;
   box-sizing: border-box;
-  transform: translateZ(0);
 }
 
 .notice-card:not(.has-image)::before {
@@ -1115,19 +1037,27 @@ export default {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 18rpx;
 }
 
 .notice-dot {
+  width: 34rpx;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.notice-dot::before {
+  content: '';
   width: 16rpx;
   height: 16rpx;
   border-radius: 50%;
   background: #e6e6e6;
-  cursor: pointer;
-  transition: background 0.2s ease, transform 0.2s ease;
+  transition: background-color 0.2s ease, transform 0.2s ease;
 }
 
-.notice-dot.active {
+.notice-dot.active::before {
   background: #cfcfcf;
   transform: scale(1.08);
 }

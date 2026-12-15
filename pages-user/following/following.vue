@@ -24,7 +24,6 @@
             v-if="currentTab === 'following'"
             :users="displayFollowings"
             :load-state="currentListState.status"
-            :pending-openid="pendingOpenid"
             :default-avatar="defaultAvatar"
             empty-text="还没有关注任何人，去广场看看吧～"
             action-text="取消关注"
@@ -40,7 +39,6 @@
             v-if="currentTab === 'followers'"
             :users="displayFollowers"
             :load-state="currentListState.status"
-            :pending-openid="pendingOpenid"
             :default-avatar="defaultAvatar"
             default-bio="这个人很懒，什么都没留下~"
             empty-text="还没有粉丝，快去多发点内容吧~"
@@ -62,7 +60,6 @@
 <script>
 import RelationUserList from '@/components/relation/user-list.vue';
 import followListMixin from '../../mixins/follow-list.js';
-import { toggleFollowRelation } from '../../api-cache/relation.js';
 
 export default {
     mixins: [followListMixin],
@@ -72,13 +69,12 @@ export default {
     data() {
         return {
             currentTab: 'following', // 当前选中的标签页
-            pendingOpenid: null,
             defaultAvatar: '/images/avatar.png'
         };
     },
     computed: {
         displayFollowings() {
-            return (this.followings || []).map((item) => ({
+            return this.visibleFollowings.map((item) => ({
                 _openid: item && item._openid ? item._openid : '',
                 nickName: item && item.nickName ? item.nickName : '',
                 avatarUrl: item && item.avatarUrl ? item.avatarUrl : '',
@@ -99,71 +95,11 @@ export default {
         }
     },
     methods: {
-        async onToggleFollow(payload) {
-            const openid = payload && payload.openid;
-            const index = payload && payload.index;
-            if (!openid || this.pendingOpenid) {
-                return;
-            }
-            const tab = this.currentTab;
-            this.setData({
-                pendingOpenid: openid
-            });
-            try {
-                const { isFollowing } = await toggleFollowRelation({
-                    targetOpenid: openid,
-                    context: this,
-                    pageTag: 'following:toggle-follow'
-                });
-                if (tab === 'following') {
-                    if (!isFollowing) {
-                        const list = this.followings.filter((item, idx) => idx !== index);
-                        this.setData({
-                            followings: list
-                        });
-                        uni.showToast({
-                            title: '已取消关注',
-                            icon: 'success'
-                        });
-                        const state = this.followListState.following;
-                        if (state.hasMore && list.length < this.PAGE_SIZE) {
-                            this.loadFollowList(false, tab);
-                        }
-                        if (list.length === 0 && !state.hasMore) {
-                            state.page = 0;
-                        }
-                    } else {
-                        uni.showToast({
-                            title: '已关注',
-                            icon: 'success'
-                        });
-                    }
-                } else {
-                    const listKey = 'followers';
-                    this.setData({
-                        [`${listKey}[${index}].isMutual`]: isFollowing
-                    });
-                    uni.showToast({
-                        title: isFollowing ? '关注成功' : '已取消关注',
-                        icon: 'success'
-                    });
-                }
-            } catch (err) {
-                console.error('取消关注失败:', err);
-                uni.showToast({
-                    title: err.message || '操作失败',
-                    icon: 'none'
-                });
-            } finally {
-                this.setData({
-                    pendingOpenid: null
-                });
-            }
-        },
-
         onAvatarError(payload) {
-            const index = payload && payload.index;
-            if (index === undefined) {
+            const index = this.currentTab === 'following'
+                ? this.followings.indexOf(this.visibleFollowings[payload.index])
+                : payload.index;
+            if (index === undefined || index < 0) {
                 return;
             }
             const listKey = this.currentTab === 'following' ? 'followings' : 'followers';

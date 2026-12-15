@@ -193,8 +193,10 @@ import AppMotion from '@/components/overlay/AppMotion.vue';
 import AppActionSheet from '@/components/overlay/AppActionSheet.vue';
 import dualActionTopBar from '@/components/dual-action-top-bar/dual-action-top-bar.vue';
 import { readFileAsBase64 } from '@/utils/fileReader.js';
+import folderRename from '@/utils/folderRename.js';
 import {
   getPortfolioFolders,
+  portfolioChangesPending,
   createPortfolioFolder,
   updatePortfolioFolder,
   updatePortfolioFolderOrder,
@@ -285,7 +287,7 @@ export default {
     },
 
     handlePortfolioUpdated(event = {}) {
-      if (event && event.source === 'portfolio:reorder') {
+      if (event && (event.source === 'portfolio:reorder' || event.source === 'portfolio:rename')) {
         return;
       }
       try {
@@ -309,6 +311,10 @@ export default {
           });
         }
 
+        if (event.source === 'portfolio:items') {
+          this._itemVersion = (this._itemVersion || 0) + 1;
+          if (event.pending || portfolioChangesPending()) return;
+        }
         this.loadFolders(null, true);
       } catch (error) {
         console.error('【portfolio】处理作品集更新事件失败:', error);
@@ -319,10 +325,10 @@ export default {
       uni.navigateBack();
     },
 
-    _applyFolders(folders) {
+    _applyFolders(folders, startedAt) {
       console.log('【portfolio】_applyFolders 原始数据:', JSON.stringify((folders || []).map(f => ({ _id: f._id, name: f.name, itemCount: f.itemCount, postCount: f.postCount }))));
       this.folders = (folders || []).map(f => {
-        const normalizedFolder = normalizePortfolioFolder(f || {});
+        const normalizedFolder = normalizePortfolioFolder(folderRename.currentName(this, f || {}, startedAt));
         return {
           ...normalizedFolder,
           isSwipeOpen: false,
@@ -333,7 +339,8 @@ export default {
     },
 
     async loadFolders(callback, forceRefresh = false) {
-      if (this.loading) {
+      if (this.loading || (this.folders.length && portfolioChangesPending())) {
+        if (this.loading && forceRefresh) this._refreshAgain = true;
         if (typeof callback === 'function') callback();
         return;
       }
@@ -341,16 +348,18 @@ export default {
       this.loading = true;
       try {
         const self = this;
+        const startedAt = this._nameVersion || 0;
+        const itemsAtStart = this._itemVersion;
         const folders = await getPortfolioFolders({
           forceRefresh: forceRefresh,
           context: this,
           onBackgroundUpdate(newFolders) {
             console.log('【portfolio】SWR后台更新完成，刷新UI');
-            self._applyFolders(newFolders);
+            if (itemsAtStart === self._itemVersion) self._applyFolders(newFolders, startedAt);
           }
         });
 
-        this._applyFolders(folders);
+        if (itemsAtStart === this._itemVersion) this._applyFolders(folders, startedAt);
         console.log('【portfolio】作品集加载成功，数量:', this.folders.length);
       } catch (error) {
         console.error('加载作品集失败:', error);
@@ -360,6 +369,10 @@ export default {
         });
       } finally {
         this.loading = false;
+        if (this._refreshAgain) {
+          this._refreshAgain = false;
+          this.loadFolders(null, true);
+        }
         if (typeof callback === 'function') {
           callback();
         }
@@ -713,6 +726,7 @@ export default {
 
     // 编辑作品集名字
     editFolderName(folder) {
+      if (folderRename.pending(this, folder?._id)) return;
       // 关闭滑动操作
       this.closeAllSwipeActions();
 
@@ -739,6 +753,7 @@ export default {
 
     // 保存作品集名字
     async saveFolderName() {
+      if (!this.editingFolder || folderRename.pending(this, this.editingFolder._id)) return;
       if (!this.editingFolderName.trim()) {
         uni.showToast({
           title: '请输入作品集名称',
@@ -755,6 +770,15 @@ export default {
         return;
       }
 
+      if ((this.editingFolder.coverUrl || '') === this.editingFolderCover) {
+        const folderId = this.editingFolder._id;
+        const name = this.editingFolderName.trim();
+        const saved = await folderRename.save(this, name, (id, value, cover) =>
+          updatePortfolioFolder(id, value, cover, { context: this, silent: true }));
+        invalidatePortfolioCache();
+        if (saved) uni.$emit('portfolio-updated', { type: 'edit', source: 'portfolio:rename', folderId, name });
+        return;
+      }
       try {
         uni.showLoading({ title: '保存中...' });
 

@@ -3,6 +3,7 @@
  */
 import { callCloudAndUnwrap } from './_shared/cloud-wrapper.js';
 import { invalidatePostDetail } from './post.js';
+import { invalidateCommentPreview } from './detail-preview.js';
 
 function getComments(postId, options = {}) {
   if (!postId) {
@@ -103,7 +104,10 @@ function likeComment(commentId, postId, isLiked, options = {}) {
       requireAuth: true
     }, options),
     '点赞失败'
-  );
+  ).then(result => {
+    invalidateCommentPreview(postId);
+    return result;
+  });
 }
 
 function getCommentDetail(commentId, options = {}) {

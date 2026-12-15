@@ -3,7 +3,7 @@ import fileUrlCache from '@/_utils/file-url-cache';
 import { normalizeAppBackgroundMode } from '@/utils/appBackground.js';
 import { getOpenid } from '@/utils/app-state.js';
 import { callCloudAndUnwrap } from './_shared/cloud-wrapper.js';
-import { captureFavoriteRead, staleFavoriteError } from '@/cache/favorites.js';
+import { captureFavoriteRead, staleFavoriteError, rememberFavoriteRows } from '@/cache/favorites.js';
 import avatarCache from '@/cache/stores/avatar.js';
 
 // 我的资料缓存
@@ -213,6 +213,7 @@ export async function getMyFavorites({ page = 0, pageSize = 10, context }) {
     { ttlMs: 60 * 1000, swrMs: 0 }
   );
   if (!current()) throw staleFavoriteError();
+  rememberFavoriteRows(favorites);
   return favorites;
 }
 

@@ -95,7 +95,7 @@ async function mutate(name, data, change, context) {
   const session = captureFavoriteSession();
   if (!session.userId) throw new Error('请先登录');
   const result = await callCloudAndUnwrap(name, { ...data, openid: session.userId }, {
-    context, pageTag: 'favorites:write', requireAuth: true
+    context, pageTag: 'favorites:write', requireAuth: true, silent: change.kind === 'added' || change.kind === 'removed'
   }, '收藏操作失败');
   if (!session.isCurrent()) throw staleFavoriteError();
   emitFavoriteChanged({ ...change, userId: session.userId, favoriteId: change.favoriteId || result.favoriteId });

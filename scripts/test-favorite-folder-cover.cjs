@@ -26,7 +26,7 @@ function runtime(platform) {
     return `data:image/jpeg;base64,${imageData}`;
   };
   const globals = {
-    console: { log() {}, error() {} }, dualActionTopBar: {},
+    console: { log() {}, error() {} }, dualActionTopBar: {}, getOpenid: () => 'viewer',
     uni: {
       showLoading() { state.loading = true; }, hideLoading() { state.loading = false; },
       showToast(value) { state.toasts.push(value); },
@@ -80,8 +80,10 @@ function runtime(platform) {
     return response.result;
   };
   Object.assign(globals, load('utils/fileReader.js', globals));
+  globals.folderRename = load('utils/folderRename.js', globals);
   const definition = load('pages-content/favorite-folders/favorite-folders.vue', globals);
   const page = definition.data();
+  page.setData = patch => Object.assign(page, patch);
   for (const [name, getter] of Object.entries(definition.computed || {})) {
     Object.defineProperty(page, name, { get: () => getter.call(page), enumerable: true });
   }

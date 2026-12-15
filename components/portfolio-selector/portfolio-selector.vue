@@ -95,7 +95,8 @@ import AppMotion from '@/components/overlay/AppMotion.vue';
 import AppActionSheet from '@/components/overlay/AppActionSheet.vue';
 // components/portfolio-selector/portfolio-selector.js
 import { cloudCall } from '../../utils/cloudCall.js';
-import { getPortfolioFolders, notifyPortfolioUpdated } from '../../api-cache/portfolio.js';
+import { getPortfolioFolders, changePortfolioItem, portfolioChangesPending } from '../../api-cache/portfolio.js';
+import { getOpenid } from '@/utils/app-state.js';
 import { readFileAsBase64 } from '../../utils/fileReader.js';
 export default {
     components: { AppMotion, AppActionSheet },
@@ -127,11 +128,8 @@ export default {
             handler: function (newVal, oldVal) {
                 this.showClone = newVal;
                 if (newVal && !oldVal) { // 从false变为true时
-                    setTimeout(() => {
-                        if (this.showClone) {
-                            this.loadPortfolios(true);
-                        }
-                    }, 100); // 延迟一点时间确保DOM渲染完成
+                    this._openRevision = (this._openRevision || 0) + 1;
+                    this.loadPortfolios(true);
                 }
             },
             immediate: true
@@ -183,9 +181,10 @@ export default {
             }, 80);
         },
         handlePortfolioUpdated(event = {}) {
-            if (!this.showClone) {
-                return;
-            }
+            if (!this.showClone && event.source !== 'portfolio:items') return;
+            if (event.userId && event.userId !== getOpenid()) return;
+            this._loadRevision = (this._loadRevision || 0) + 1;
+            this.isLoading = false;
 
             const folderId = event.folderId || '';
             const delta = Number(event.delta || 0);
@@ -194,7 +193,7 @@ export default {
                 this.applyPortfolioDelta(folderId, delta);
             }
 
-            this.schedulePortfolioRefresh(true);
+            if (this.showClone && !event.pending && !portfolioChangesPending()) this.schedulePortfolioRefresh(true);
         },
         // 统一云函数调用方法
         callCloudFunction(name, data = {}, extraOptions = {}) {
@@ -212,6 +211,9 @@ export default {
         },
 
         loadPortfolios: async function (forceRefresh = false) {
+            if (this.portfolios.length && portfolioChangesPending()) return;
+            const revision = this._loadRevision = (this._loadRevision || 0) + 1;
+            const viewer = getOpenid();
             this.setData({
                 isLoading: true
             });
@@ -221,6 +223,7 @@ export default {
                     forceRefresh,
                     context: this
                 });
+                if (this._loadRevision !== revision || viewer !== getOpenid()) return;
 
                 const currentSelectedId = this.selectedPortfolioId;
                 if (currentSelectedId && !portfolios.some((p) => p._id === currentSelectedId)) {
@@ -234,6 +237,7 @@ export default {
                     isLoading: false
                 });
             } catch (error) {
+                if (this._loadRevision !== revision || viewer !== getOpenid()) return;
                 console.error('【portfolio-selector】加载作品集失败:', error);
                 this.setData({
                     isLoading: false,
@@ -248,164 +252,34 @@ export default {
             }
         },
 
-        selectPortfolio: function (e) {
-            const portfolioId = e.currentTarget.dataset.portfolioId;
-            const postId = this.postId;
-            
-            if (!portfolioId) {
-                uni.showToast({
-                    title: '请选择作品集',
-                    icon: 'none'
-                });
-                return;
-            }
-            if (!postId) {
-                uni.showToast({
-                    title: '帖子ID不存在',
-                    icon: 'none'
-                });
-                return;
-            }
-
-            // 立刻添加到作品集
-            this.addToPortfolio(portfolioId, postId);
+        selectPortfolio(e) {
+            return this.addToPortfolio(e.currentTarget.dataset.portfolioId, this.postId);
         },
 
-        // 添加到作品集
-        addToPortfolio: function (portfolioId, postId) {
-            if (!portfolioId) {
-                uni.showToast({
-                    title: '请选择作品集',
-                    icon: 'none'
-                });
+        async addToPortfolio(portfolioId, postId) {
+            if (!portfolioId || !postId) {
+                uni.showToast({ title: !portfolioId ? '请选择作品集' : '帖子ID不存在', icon: 'none' });
                 return;
             }
-            if (!postId) {
-                uni.showToast({
-                    title: '帖子ID不存在',
-                    icon: 'none'
-                });
-                return;
-            }
-            
-            uni.showLoading({
-                title: '添加中...'
-            });
-            
-            this.callCloudFunction('addToPortfolio', {
-                postId: postId,
-                folderId: portfolioId
-            }).then((res) => {
-                uni.hideLoading();
-                if (res && res.result) {
-                    if (res.result.success) {
-                        uni.showToast({
-                            title: '添加成功'
-                        });
-
-                        // 确保状态正确重置
-                        this.setData({
-                            selectedPortfolioId: ''
-                        });
-
-                        // 延迟关闭，确保用户能看到成功提示
-                        setTimeout(() => {
-                            this.hideModal();
-                        }, 1500);
-
-                        // 触发成功事件
-                        notifyPortfolioUpdated({
-                            source: 'portfolio-selector:add',
-                            folderId: portfolioId,
-                            postId: postId,
-                            delta: 1
-                        });
-                        this.$emit('portfolioSuccess');
-                    } else {
-                        uni.showToast({
-                            title: res.result.message || '添加失败',
-                            icon: 'none'
-                        });
-                    }
-                } else {
-                    uni.showToast({
-                        title: '添加失败：返回格式错误',
-                        icon: 'none'
-                    });
+            if (!this.showClone) return;
+            const viewer = getOpenid();
+            const revision = this._openRevision;
+            this.hideModal();
+            if (portfolioChangesPending(portfolioId, postId)) return;
+            try {
+                await changePortfolioItem({ folderId: portfolioId, postId, context: this });
+                // 用户已重新打开选择器时，旧操作的成功事件不能关闭新面板。
+                if (viewer === getOpenid() && !this.showClone && revision === this._openRevision) {
+                    this.$emit('portfolioSuccess');
                 }
-            }).catch((err) => {
-                uni.hideLoading();
-                uni.showToast({
-                    title: '网络错误：' + (err.errMsg || '未知错误'),
-                    icon: 'none'
-                });
-            });
+            } catch (error) {
+                if (viewer !== getOpenid()) return;
+                uni.showToast({ title: error.message || '添加失败，请重试', icon: 'none' });
+            }
         },
 
-        // 确认添加到作品集
-        confirmAddToPortfolio: function () {
-            const selectedPortfolioId = this.selectedPortfolioId;
-            const postId = this.postId;
-            if (!selectedPortfolioId) {
-                uni.showToast({
-                    title: '请选择作品集',
-                    icon: 'none'
-                });
-                return;
-            }
-            if (!postId) {
-                uni.showToast({
-                    title: '帖子ID不存在',
-                    icon: 'none'
-                });
-                return;
-            }
-            uni.showLoading({
-                title: '添加中...'
-            });
-            this.callCloudFunction('addToPortfolio', {
-                postId: postId,
-                folderId: selectedPortfolioId
-            }).then((res) => {
-                uni.hideLoading();
-                if (res && res.result) {
-                    if (res.result.success) {
-
-                            // 延迟关闭，确保用户能看到成功提示
-                            setTimeout(() => {
-                                this.hideModal();
-                            }, 1500);
-
-                            // 触发成功事件
-                            notifyPortfolioUpdated({
-                                source: 'portfolio-selector:add',
-                                folderId: selectedPortfolioId,
-                                postId: postId,
-                                delta: 1
-                            });
-                            this.$emit('portfolioSuccess');
-                        } else {
-                            console.error('添加到作品集业务失败:', res.result);
-                            uni.showToast({
-                                title: res.result.message || '添加失败',
-                                icon: 'none'
-                            });
-                        }
-                    } else {
-                        console.error('添加到作品集返回格式异常:', res);
-                        uni.showToast({
-                            title: '添加失败：返回格式错误',
-                            icon: 'none'
-                        });
-                    }
-                }).catch((err) => {
-                    uni.hideLoading();
-                    console.error('添加到作品集云函数调用失败:', err);
-                    uni.showToast({
-                        title: '网络错误：' + (err.errMsg || '未知错误'),
-                        icon: 'none'
-                    });
-                });
+        confirmAddToPortfolio() {
+            return this.addToPortfolio(this.selectedPortfolioId, this.postId);
         },
 
         // 显示创建作品集弹窗
@@ -653,6 +527,7 @@ export default {
     created: function () {},
 
     beforeUnmount: function () {
+        this._openRevision = (this._openRevision || 0) + 1;
         try {
             if (this.onPortfolioUpdated) {
                 uni.$off('portfolio-updated', this.onPortfolioUpdated);
@@ -673,11 +548,6 @@ export default {
             uni.$on('portfolio-updated', this.onPortfolioUpdated);
         } catch (error) {
             console.error('【portfolio-selector】监听作品集更新失败:', error);
-        }
-        console.log('【portfolio-selector】组件mounted');
-        if (this.show) {
-            console.log('【portfolio-selector】mounted时show为true，开始加载作品集');
-            this.loadPortfolios(true);
         }
     }
 };

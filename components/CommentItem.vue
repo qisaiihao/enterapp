@@ -19,22 +19,22 @@
             </view>
             
             <view v-if="item.imageUrls && item.imageUrls.length" :class="'comment-image-grid' + (isReply ? ' reply-image-grid' : '')">
-                <image
-                    v-for="(imageUrl, imageIndex) in item.imageUrls"
-                    :key="imageIndex"
-                    v-if="imageUrl"
-                    class="comment-image"
-                    :src="imageUrl"
-                    :mode="isReply ? 'aspectFill' : 'widthFix'"
-                    @tap="onPreviewImage(imageIndex)"
-                    @error="onImageError"
-                    @load="onImageLoad"
-                ></image>
+                <block v-for="(imageUrl, imageIndex) in item.imageUrls" :key="imageIndex">
+                    <image
+                        v-if="imageUrl"
+                        class="comment-image"
+                        :src="imageUrl"
+                        :mode="isReply ? 'aspectFill' : 'widthFix'"
+                        @tap="onPreviewImage(imageIndex)"
+                        @error="onImageError"
+                        @load="onImageLoad"
+                    ></image>
+                </block>
             </view>
             
             <view :class="isReply ? 'reply-footer' : 'comment-footer'">
-                <view :class="isReply ? 'reply-time' : 'comment-time'">{{ item.formattedCreateTime }}</view>
-                <view :class="isReply ? 'reply-actions' : 'comment-actions'">
+                <view :class="isReply ? 'reply-time' : 'comment-time'">{{ item.pending ? '发送中' : item.formattedCreateTime }}</view>
+                <view v-if="!item.pending" :class="isReply ? 'reply-actions' : 'comment-actions'">
                     <view class="like-section" @tap="onLike">
                         <image
                             :class="['like-icon', getLikeIconVariantClass(item.likeIcon), item.liked ? 'like-icon--voted' : '']"
@@ -48,51 +48,19 @@
                 </view>
             </view>
 
-            <!-- 回复列表（仅评论模式显示） -->
-            <view v-if="!isReply && item.replies && item.replies.length > 0" class="replies-container">
-                <comment-item
-                    v-for="(reply, replyIndex) in visibleReplies"
-                    :key="reply._id || replyIndex"
-                    :item="reply"
-                    :is-reply="true"
-                    :comment-index="commentIndex"
-                    :reply-index="replyIndex"
-                    :parent-comment-id="item._id"
-                    @avatar-error="$emit('avatar-error', $event)"
-                    @navigate-to-user="$emit('navigate-to-user', $event)"
-                    @reply-click="$emit('reply-click', $event)"
-                    @like="$emit('like', $event)"
-                    @delete="$emit('delete', $event)"
-                    @preview-image="$emit('preview-image', $event)"
-                    @longpress="$emit('longpress', $event)"
-                />
-
-                <view
-                    v-if="item.replies.length > 3 && !item.showAllReplies"
-                    class="show-more-replies"
-                    @tap="onToggleReplies"
-                >
-                    <text class="show-more-text">显示{{ item.replies.length - 3 }}条回复</text>
-                </view>
-
-                <view
-                    v-if="item.replies.length > 3 && item.showAllReplies"
-                    class="show-more-replies"
-                    @tap="onToggleReplies"
-                >
-                    <text class="show-more-text">收起回复</text>
-                </view>
-            </view>
+            <!-- 回复由 CommentList 传入，避免小程序漏注册递归组件。 -->
+            <slot />
         </view>
     </view>
 </template>
 
 <script>
 import { resolveCommentAuthorAvatar } from '@/utils/defaultAvatar.js';
+import { getWindowInfoCompat } from '@/utils/system-info.js';
 
 export default {
     name: 'CommentItem',
-    emits: ['avatar-error', 'navigate-to-user', 'reply-click', 'like', 'delete', 'preview-image', 'image-error', 'image-load', 'toggle-replies', 'longpress'],
+    emits: ['avatar-error', 'navigate-to-user', 'reply-click', 'like', 'delete', 'preview-image', 'image-error', 'image-load', 'longpress'],
     props: {
         item: {
             type: Object,
@@ -118,19 +86,39 @@ export default {
     computed: {
         avatarSrc() {
             return resolveCommentAuthorAvatar(this.item);
-        },
-        visibleReplies() {
-            if (!this.item.replies) return [];
-            return this.item.showAllReplies 
-                ? this.item.replies 
-                : this.item.replies.slice(0, 3);
         }
+    },
+    mounted() {
+        // 评论按时间升序排列。仅在新行被底栏遮住或在屏幕外时定位，确认回包不再滚动。
+        if (!this.item.pending) return;
+        this.$nextTick(() => {
+            // #ifdef H5
+            const node = this.$el;
+            const rect = node?.getBoundingClientRect?.();
+            if (rect && (rect.top < 0 || rect.bottom > window.innerHeight - 90)) {
+                node.scrollIntoView({ block: 'center' });
+            }
+            // #endif
+            // #ifndef H5
+            const height = getWindowInfoCompat().windowHeight;
+            const query = uni.createSelectorQuery().in(this);
+            query.select(this.isReply ? '.reply-item' : '.comment-item').boundingClientRect();
+            query.selectViewport().scrollOffset();
+            query.exec(([bounds, viewport]) => {
+                if (!bounds || !viewport || !height || !this.item.pending) return;
+                if (bounds.top >= 0 && bounds.bottom <= height - 90) return;
+                const top = bounds.top + viewport.scrollTop - Math.max(80, (height - bounds.height) / 2);
+                uni.pageScrollTo({ scrollTop: Math.max(0, top), duration: 0 });
+            });
+            // #endif
+        });
     },
     methods: {
         onAvatarError(e) {
             this.$emit('avatar-error', e);
         },
         onNavigateToUser() {
+            if (this.item.pending) return;
             this.$emit('navigate-to-user', {
                 userId: this.item._openid,
                 authorName: this.item.authorName,
@@ -138,6 +126,7 @@ export default {
             });
         },
         onReplyClick() {
+            if (this.item.pending) return;
             this.$emit('reply-click', {
                 commentId: this.isReply ? this.parentCommentId : this.item._id,
                 authorName: this.item.isAnonymous ? '匿名用户' : this.item.authorName,
@@ -184,12 +173,8 @@ export default {
         onImageLoad(e) {
             this.$emit('image-load', e);
         },
-        onToggleReplies() {
-            this.$emit('toggle-replies', {
-                commentId: this.item._id
-            });
-        },
         onLongPress() {
+            if (this.item.pending) return;
             this.$emit('longpress', {
                 commentId: this.isReply ? this.parentCommentId : this.item._id,
                 targetCommentId: this.item._id,
@@ -345,14 +330,6 @@ export default {
     opacity: var(--app-post-action-icon-opacity, 1);
 }
 
-/* 回复容器 */
-.replies-container {
-    margin-top: 15rpx;
-    margin-left: 10rpx;
-    padding-left: 10rpx;
-    border-left: 2rpx solid var(--app-border-color, #f0f0f0);
-}
-
 .reply-item {
     display: flex;
     margin-bottom: 15rpx;
@@ -418,18 +395,5 @@ export default {
     display: flex;
     align-items: center;
     gap: 0;
-}
-
-.show-more-replies {
-    padding: 10rpx 0;
-    transition: opacity 0.2s ease;
-}
-.show-more-replies:active {
-    opacity: 0.7;
-}
-
-.show-more-text {
-    font-size: 24rpx;
-    color: var(--app-link-color, #333333);
 }
 </style>

@@ -1,0 +1,20 @@
+{
+  "envId": "cloud1-5gb0pbyl400845f5",
+  "functionRoot": "./functions",
+  "functions": [
+    {
+      "name": "getComments",
+      "runtime": "Nodejs16.13",
+      "handler": "index.main",
+      "installDependency": true,
+      "isWaitInstall": true
+    },
+    {
+      "name": "getPostDetail",
+      "runtime": "Nodejs16.13",
+      "handler": "index.main",
+      "installDependency": true,
+      "isWaitInstall": true
+    }
+  ]
+}

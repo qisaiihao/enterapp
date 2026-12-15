@@ -57,6 +57,8 @@ export default {
         paragraphStyle(format) {
             return {
                 textAlign: format.align,
+                marginLeft: format.align === 'center' || format.align === 'right' ? 'auto' : undefined,
+                marginRight: format.align === 'center' ? 'auto' : undefined,
                 lineHeight: format.lineHeight || 1.36,
                 marginTop: format.marginTop ? (format.marginTop / this.baseSize) + 'em' : undefined,
                 marginBottom: format.marginBottom ? (format.marginBottom / this.baseSize) + 'em' : undefined,
@@ -81,7 +83,7 @@ export default {
 
 <style scoped>
 .poem-rich-text { display: block; width: 100%; white-space: pre-wrap; overflow-wrap: break-word; }
-.poem-rich-paragraph { min-width: 0; box-sizing: border-box; }
+.poem-rich-paragraph { min-width: 0; max-width: var(--poem-line-width, none); box-sizing: border-box; }
 .poem-rich-run { white-space: inherit; }
 .poem-rich-text--vertical { display: flex; flex-flow: row-reverse wrap; row-gap: 1em; }
 .poem-rich-column {

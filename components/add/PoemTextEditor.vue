@@ -1,7 +1,8 @@
 <template>
     <view class="poem-text-editor" @tap.stop>
         <!-- #ifdef APP-PLUS || H5 -->
-        <view style="display: none;" :lineCommand="lineCommand" :change:lineCommand="lineFormatter.handle"></view>
+        <view style="display: none;" :lineCommand="lineCommand" :change:lineCommand="lineFormatter.handle"
+            :pasteConfig="pasteConfig" :change:pasteConfig="lineFormatter.bindPaste"></view>
         <!-- #endif -->
         <PoemTypographyToolbar :value="selectionFontSize" :formats="formats" :painter-active="!!painter" :disabled="!ready" @change="formatSelection" @format="formatText" @reset="resetFormatting" @painter="togglePainter" @undo="undo" @redo="redo" />
         <slot name="under-toolbar"></slot>
@@ -37,6 +38,7 @@ export default {
     components: { PoemTypographyToolbar },
     props: {
         content: { type: String, default: '' },
+        preserveWhitespace: { type: Boolean, default: false },
         styles: { type: Array, default: () => [] },
         fontSize: { type: Number, default: 14 },
         maxLength: { type: Number, default: 1500 },
@@ -46,6 +48,9 @@ export default {
     emits: ['change', 'painter-change'],
     data() { return { editorId: `poem-editor-${++nextEditorId}`, ready: false, focused: false, everFocused: false, selectionFontSize: this.fontSize, formats: {}, lineCommand: null, lineCommandSeq: 0 }; },
     computed: {
+        pasteConfig() {
+            return this.ready && this.preserveWhitespace ? { editorId: this.editorId, maxLength: this.maxLength } : null;
+        },
         painter: { get() { return this.formatPainter; }, set(value) { this.$emit('painter-change', value); } }
     },
     watch: {
@@ -70,11 +75,14 @@ export default {
             this._contentsSnapshot = snapshot;
             this.editorContext.setContents({ delta });
         },
+        showLengthLimit() {
+            uni.showToast({ title: `最多${this.maxLength}字`, icon: 'none' });
+        },
         onInput(event) {
             const value = poemFromEditorDelta(event.detail.delta);
             if (value.content.length > this.maxLength) {
                 this.editorContext.undo();
-                uni.showToast({ title: `最多${this.maxLength}字`, icon: 'none' });
+                this.showLengthLimit();
                 return;
             }
             this._contentsSnapshot = JSON.stringify(poemToEditorDelta(value.content, value.poemTextStyles));
@@ -197,8 +205,63 @@ export default {
 </script>
 
 <script module="lineFormatter" lang="renderjs">
+// Quill 1 会把粘贴内容先转成 HTML 再折叠空格。直接读取本次 paste 事件的纯文本，
+// 避免连续空格变成数量减半、字宽不同的 NBSP。
+function pastePoemText(event, maxLength, owner) {
+    const quill = event.currentTarget.__quill;
+    if (event.defaultPrevented || !event.cancelable || !event.clipboardData ||
+        !quill || !quill.isEnabled() || !quill.root.contains(event.target)) return;
+    const text = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
+    if (!text) return;
+    const range = quill.getSelection();
+    if (!range) return;
+
+    // Quill 的最后一个换行符不计入正文长度。超限时保留原选区和撤销记录。
+    if (quill.getLength() - 1 - range.length + text.length > maxLength) {
+        event.preventDefault();
+        owner.callMethod('showLengthLimit');
+        return;
+    }
+
+    // 分行应用光标处的格式，段落格式只写入换行符。混合选区只继承共同格式。
+    const inline = {}, block = {};
+    const parchment = quill.constructor.import('parchment');
+    for (const [key, value] of Object.entries(quill.getFormat(range))) {
+        if (Array.isArray(value)) continue;
+        const target = parchment.query(key, parchment.Scope.BLOCK) ? block : inline;
+        target[key] = value;
+    }
+    const Delta = quill.constructor.import('delta');
+    const change = new Delta().retain(range.index);
+    text.split('\n').forEach((line, index) => {
+        if (index) change.insert('\n', block);
+        change.insert(line, inline);
+    });
+    change.delete(range.length);
+    event.preventDefault();
+    quill.history.cutoff();
+    quill.updateContents(change, 'user');
+    quill.history.cutoff();
+    quill.setSelection(range.index + text.length, 0, 'silent');
+    quill.scrollIntoView();
+}
+
 export default {
+    beforeUnmount() { this.unbindPaste(); },
     methods: {
+        unbindPaste() {
+            if (this._removePaste) this._removePaste();
+            this._removePaste = null;
+        },
+        bindPaste(config, previous, owner) {
+            this.unbindPaste();
+            if (!config || typeof document === 'undefined') return;
+            const editor = document.getElementById(config.editorId);
+            if (!editor) return;
+            const listener = event => pastePoemText(event, config.maxLength, owner);
+            editor.addEventListener('paste', listener, true);
+            this._removePaste = () => editor.removeEventListener('paste', listener, true);
+        },
         handle(command) {
             if (!command || !command.id || typeof document === 'undefined') return;
             const container = document.getElementById(command.editorId);
@@ -233,6 +296,26 @@ export default {
 .poem-native-editor .ql-container { font-size: inherit; font-family: inherit; }
 .poem-native-editor .ql-editor { padding: 0 0 2px; line-height: 1.36; white-space: pre-wrap; font-family: inherit; }
 .poem-native-editor .ql-editor p { margin: 0; white-space: pre-wrap; }
+.poem-horizontal .poem-native-editor {
+    padding-left: max(0px, (100% - var(--poem-line-width)) / 2);
+    padding-right: max(0px, (100% - var(--poem-line-width)) / 2);
+    font-family: var(--poem-text-family);
+    font-weight: 400;
+}
+.poem-horizontal .poem-native-editor :deep(.ql-editor) {
+    zoom: var(--poem-editor-scale, 1);
+    min-height: 0;
+    padding-bottom: 2px;
+    white-space: pre-wrap;
+    tab-size: 4;
+    word-break: normal;
+    overflow-wrap: break-word;
+}
+/* uni-app 编辑器默认每级缩进 2em，作品正文和卡片每级为 3em。 */
+.poem-horizontal .poem-native-editor :deep(.ql-indent-1) { padding-left: 3em; }
+.poem-horizontal .poem-native-editor :deep(.ql-indent-2) { padding-left: 6em; }
+.poem-horizontal .poem-native-editor :deep(.ql-indent-3) { padding-left: 9em; }
+.poem-horizontal .poem-native-editor :deep(.ql-indent-4) { padding-left: 12em; }
 .poem-native-editor .ql-editor.ql-blank::before { left: 0; right: 0; font-style: normal; color: var(--app-input-placeholder, #aaa); }
 .editor-footnote { display: flex; justify-content: space-between; flex-shrink: 0; gap: 16rpx; padding: 16rpx 8rpx 0; color: var(--app-muted-text, #999); font-size: 20rpx; }
 .series-block .poem-native-editor { height: 480rpx; }

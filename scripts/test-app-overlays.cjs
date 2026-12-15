@@ -5,18 +5,28 @@ const vm = require('node:vm');
 const { parse } = require('@babel/parser');
 const { parse: parseJson } = require('jsonc-parser');
 const { createRenderer, nextTick, h, resolveComponent } = require('vue');
+const { fakeTime } = require('./test-splash-startup.cjs');
 const root = path.join(__dirname, '..');
+const time = fakeTime();
 let stack = [];
 let nativeCalls = 0;
+let clipboard;
 const uni = {
   showModal() { nativeCalls += 1; },
-  showActionSheet() { nativeCalls += 1; }
+  showActionSheet() { nativeCalls += 1; },
+  showLoading() { assert.fail('unexpected native loading'); },
+  showToast() { assert.fail('unexpected native toast'); },
+  addInterceptor(api, hooks) {
+    assert.equal(api, 'setClipboardData');
+    assert.equal(clipboard, undefined, 'register clipboard interceptor only once');
+    clipboard = hooks;
+  }
 };
 const source = fs.readFileSync(path.join(root, 'utils/appOverlay.js'), 'utf8');
 const exported = parse(source, { sourceType: 'module' }).program.body
   .filter(node => node.type === 'ExportNamedDeclaration')
   .flatMap(node => node.declaration.id ? [node.declaration.id.name] : node.declaration.declarations.map(item => item.id.name));
-const sandbox = { uni, getCurrentPages: () => stack, console, module: { exports: {} } };
+const sandbox = { ...time.globals, uni, getCurrentPages: () => stack, console, module: { exports: {} } };
 vm.runInNewContext(source.replace(/^export /gm, '') + `\nmodule.exports = {${exported.join(',')}};`, sandbox);
 const api = sandbox.module.exports;
 const renderer = createRenderer({
@@ -168,7 +178,6 @@ async function main() {
   let navigationResults = [];
   uni.navigateBack = () => navigationResults.push(api.appOverlayPageMixin.onBackPress({ from: 'navigateBack' }));
   uni.removeStorageSync = () => {};
-  uni.showToast = () => {};
   const sheet = component('components/overlay/AppActionSheet.vue');
   async function checkCallbackNavigation(label, options, action, expectedNavigations, kind = 'dialog') {
     navigationResults = [];
@@ -247,15 +256,48 @@ async function main() {
   assert.ok(hostRegistered, 'main.js must register the imported host without depending on easycom');
   let updateSubscriber;
   const host = component('components/app-overlay-host/app-overlay-host.vue', {
-    AppDialog: dialog, AppActionSheet: sheet, AppUpdateDialog: {},
+    AppDialog: dialog, AppActionSheet: sheet, AppUpdateDialog: {}, AppToast: {},
     subscribeUpdateDialog(listener) { updateSubscriber = listener; listener({ update: null }); return () => { updateSubscriber = null; }; }
   });
   const hostApp = renderer.createApp({ mpType: 'page', render: () => h(resolveComponent('app-overlay-host')) });
   hostApp.component('app-overlay-host', { ...host, render: () => null });
+  await uni.showLoading({ title: '发布中...', mask: true });
   const hostPage = hostApp.mount({});
   stack = [{ route: 'pages/login/login', $vm: hostPage }];
   api.appOverlayPageMixin.onShow.call(hostPage);
   const hostInstance = hostPage.$.subTree.component.proxy;
+  assert.equal(hostInstance.toast.title, '发布中', 'a request before mount reaches the first page');
+  assert.equal(hostInstance.toast.icon, 'loading');
+  assert.equal(hostInstance.toast.mask, true);
+  await time.tick(4500);
+  assert.equal(hostInstance.toast.title, '发布中');
+  const feedback = [];
+  assert.equal(uni.showToast({
+    title: '发布成功', duration: 2500,
+    success: ({ errMsg }) => feedback.push(errMsg),
+    complete: () => feedback.push('complete')
+  }), undefined);
+  await uni.hideLoading();
+  assert.deepEqual(feedback, ['showToast:ok', 'complete']);
+  assert.equal(hostInstance.toast.icon, 'success');
+  assert.equal(hostInstance.toast.mask, false);
+  await time.tick(2499);
+  assert.equal(hostInstance.toast.title, '发布成功', 'finally hideLoading cannot dismiss a success');
+  await time.tick(1);
+  assert.equal(hostInstance.toast.leaving, true);
+  await uni.showLoading({ title: '保存中 2/4' });
+  await uni.hideToast();
+  await time.tick(2000);
+  assert.equal(hostInstance.toast.title, '保存中 2/4', 'a replaced toast cannot close the new spinner');
+  assert.equal(hostInstance.toast.mask, false);
+  await uni.hideLoading();
+  assert.equal(hostInstance.toast, null);
+  assert.equal((await uni.showToast({ title: '请稍候', icon: 'loading', duration: 500 })).errMsg, 'showToast:ok');
+  await time.tick(620);
+  assert.equal(hostInstance.toast, null, 'loading icon on showToast still obeys duration');
+  const clipboardOptions = { data: '文本' };
+  clipboard.invoke(clipboardOptions);
+  assert.deepEqual(clipboardOptions, { data: '文本', showToast: false });
   updateSubscriber({ update: { version: '1.7.2' } });
   assert.equal(hostInstance.updateState.update.version, '1.7.2', 'host receives app update state');
   updateSubscriber({ update: null });
@@ -269,28 +311,56 @@ async function main() {
   assert.equal(hostInstance.sheetItems.length, 2);
   hostInstance.select(1);
   assert.equal((await hostSheetResult).tapIndex, 1, 'API action sheets share the registered host');
+  const nextPage = {};
+  let nextToast;
+  const releaseNext = api.registerOverlayHost(nextPage, () => {}, value => { nextToast = value; });
+  await uni.showLoading({ title: '正在提交', mask: true });
+  api.appOverlayPageMixin.onLoad.call(nextPage);
+  api.appOverlayPageMixin.onHide.call(hostPage);
+  assert.equal(hostInstance.toast, null);
+  assert.equal(nextToast, null, 'loading must not block the incoming page');
+  await uni.showToast({ title: '已保存', icon: 'none' });
+  await time.tick(900);
+  api.appOverlayPageMixin.onUnload.call(nextPage);
+  releaseNext();
+  api.appOverlayPageMixin.onShow.call(hostPage);
+  assert.equal(nextToast, null);
+  assert.equal(hostInstance.toast.title, '已保存', 'immediate back preserves the result');
+  assert.equal(hostInstance.toast.icon, 'none');
+  await time.tick(720);
+  assert.equal(hostInstance.toast, null, 'returning does not restart the deadline');
+  await uni.showToast({ title: '处理中', mask: true });
+  await uni.hideToast();
+  assert.equal(hostInstance.toast, null);
+  assert.equal(time.pending(), 0);
   api.appOverlayPageMixin.onUnload.call(hostPage);
   hostApp.unmount();
   stack = [];
 
-  // 运行个人页真实背景确认方法：取消不能写接口，确认才清除并刷新。
+  // 运行个人页真实背景确认方法：取消不能写接口，确认后立即隐藏，写入成功才同步全局资料。
   const profileSource = fs.readFileSync(path.join(root, 'pages/profile/profile.vue'), 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
   const profileAst = parse(profileSource, { sourceType: 'module' });
   const backgroundCalls = [];
+  let confirmBackground;
   const backgroundContext = {
     console,
     uni: {
       showModal() { assert.fail('background removal must use the bottom sheet'); },
       showToast() {}, showLoading() {}, hideLoading() {}
     },
-    cloudCall: async (name, data) => backgroundCalls.push({ name, data }),
+    getOpenid: () => 'me',
+    cloudCall(name, data) {
+      backgroundCalls.push({ name, data });
+      return new Promise(resolve => { confirmBackground = resolve; });
+    },
+    updateCurrentUserAppBackground: async (url, { mode }) => backgroundCalls.push({ url, mode }),
     invalidateMyInfo() {}
   };
   const backgroundPage = {
     appBackgroundResolvedUrl: '/static/background.jpg',
-    refreshProfileAtomically: async () => backgroundCalls.push('refreshed')
+    refreshProfileAtomically: () => assert.fail('background change must preserve loaded pages')
   };
-  const backgroundMethods = ['handleClearBackground', 'showBackgroundActionSheet', 'finishBackgroundActionSheet',
+  const backgroundMethods = ['handleClearBackground', 'saveProfileBackground', 'showBackgroundActionSheet', 'finishBackgroundActionSheet',
     'handleBackgroundActionSheetSelect', 'handleBackgroundActionSheetCancel'];
   walk(profileAst, node => {
     if (node.type === 'ObjectProperty' && backgroundMethods.includes(node.key?.name)) {
@@ -306,11 +376,17 @@ async function main() {
   assert.equal(backgroundCalls.length, 0, 'cancelling leaves the background unchanged');
   const confirmedBackground = backgroundPage.handleClearBackground();
   backgroundPage.handleBackgroundActionSheetSelect(0);
+  await Promise.resolve();
+  assert.equal(backgroundPage.backgroundPreview.url, '', 'confirmation immediately hides the old background');
+  assert.equal(backgroundCalls.length, 1, 'pending removal is not written to the global session');
+  confirmBackground({ result: { success: true } });
   await confirmedBackground;
   assert.equal(backgroundPage.backgroundActionSheet.visible, false);
   assert.equal(backgroundCalls[0].name, 'updateUserProfile');
   assert.equal(backgroundCalls[0].data.clearAppBackground, true);
-  assert.equal(backgroundCalls[1], 'refreshed');
+  assert.deepEqual(backgroundCalls[1], { url: '', mode: '' });
+  assert.equal(backgroundPage.appBackgroundResolvedUrl, '');
+  assert.equal(backgroundPage.backgroundPreview, null);
   assert.equal(backgroundCalls.length, 2);
 
   const config = parseJson(fs.readFileSync(path.join(root, 'pages.json'), 'utf8'));
@@ -319,6 +395,6 @@ async function main() {
     const page = fs.readFileSync(path.join(root, `${route}.vue`), 'utf8');
     assert.equal((page.match(/<app-overlay-host(?:\s+[^>]*)?\s*\/>/g) || []).length, 1, `${route}: one page host`);
   }
-  console.log('[test-app-overlays] PASS: callbacks, promises, queue, page isolation, back, duplicate actions, hosts, seven page dialogs and sheet navigation');
+  console.log('[test-app-overlays] PASS: callbacks, promises, queue, page isolation, back, toast/loading, hosts, seven page dialogs and sheet navigation');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

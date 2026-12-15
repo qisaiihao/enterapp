@@ -498,6 +498,7 @@ async function testCachedFirstFrame() {
   ns.set(homeKey, posts, { ttlMs: 90000 });
   const mountain = load('pages/poem-square/poem-square.vue', { ...base, ...poems, cacheManager, ORIGINAL_POEMS_PAGE_SIZE: 10 });
   const page = { postList: [], page: 0, isReadingMode: true, selectedPoetName: null, applyLocalState(value) { Object.assign(this, value); },
+    scheduleEnsureViewportFilled: mountain.methods.scheduleEnsureViewportFilled,
     normalizePoemCardPost(post) { post.isExpanded = false; return post; }, syncLikeStatusFromCache() {}, convertCloudUrls: async () => {},
     getPostList() { throw Error('cached mountain must not fetch'); } };
   let callback = 0;

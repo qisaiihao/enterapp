@@ -10,15 +10,15 @@
         </view>
         
         <!-- 草稿列表 -->
-        <view v-if="drafts.length > 0" class="draft-list" :class="{ 'draft-list--single': drafts.length === 1 }" @tap="closeAllDeleteActions">
-            <view class="draft-item-wrapper" v-for="(item, index) in drafts" :key="index">
+        <view v-if="visibleDrafts.length > 0" class="draft-list" :class="{ 'draft-list--single': visibleDrafts.length === 1 }" @tap="closeAllDeleteActions">
+            <view class="draft-item-wrapper" v-for="item in visibleDrafts" :key="item._id">
                 <view class="draft-item" 
                       @tap.stop="editDraft" 
                       @touchstart="onTouchStart" 
                       @touchmove="onTouchMove" 
                       @touchend="onTouchEnd"
-                      :data-draft="item" 
-                      :data-index="index"
+                      :data-draft="drafts[item.sourceIndex]"
+                      :data-index="item.sourceIndex"
                       :style="{ transform: `translateX(${item.translateX || 0}px)` }">
                     <view class="draft-content">
                         <view class="draft-title">{{ item.title || '无标题草稿' }}</view>
@@ -39,7 +39,7 @@
         </view>
 
         <!-- 空状态 -->
-        <view v-else class="empty-container">
+        <view v-else-if="!isLoading" class="empty-container">
             <view class="empty-text">草稿箱是空的</view>
             <view class="empty-subtext">去发布一些内容吧</view>
             <button class="create-btn" @tap="goToPublish">开始创作</button>
@@ -52,88 +52,62 @@
 // pages/draft-box/draft-box.js
 import { formatRelativeTime, formatDate } from '../../utils/time.js';
 import { getMyDrafts, deleteDraft as deleteDraftApi } from '../../api-cache/draft.js';
-// ????????????????????????????????????
+import { getOpenid } from '@/utils/app-state.js';
 
 export default {
     data() {
         return {
             drafts: [],
+            removingDraftIds: [],
             isLoading: true,
             touchStartX: 0,
             touchStartY: 0,
             currentSwipeIndex: -1
         };
     },
-    onLoad: function () {
-        this.loadDrafts();
+    computed: {
+        visibleDrafts() {
+            return this.drafts.map((draft, sourceIndex) => ({ ...draft, sourceIndex }))
+                .filter(item => !this.removingDraftIds.includes(item._id));
+        }
     },
-    onShow: function () {
-        // 每次显示时重新加载草稿，以防其他页面有更新
-        this.loadDrafts();
+    onShow() {
+        // 首次展示和从编辑页返回都只在此读取一次。
+        const user = getOpenid();
+        if (this._draftViewer !== user) {
+            this._draftViewer = user;
+            this.drafts = [];
+            this.removingDraftIds = [];
+            this._removedDraftIds = new Set();
+        }
+        return this.loadDrafts();
+    },
+    onUnload() {
+        this._draftViewer = undefined;
     },
     methods: {
-        // 加载草稿列表
         async loadDrafts() {
-    this.setData({
-        isLoading: true
-    });
-
-    try {
-        // 1. 获取响应对象
-        const res = await getMyDrafts({
-            page: 0,
-            pageSize: 20,
-            context: this
-        });
-
-        console.log('API原始返回:', res);
-
-        // --- 修改开始：增强响应格式兼容性 ---
-        // 尝试从不同的响应结构中提取草稿数组
-        let rawList = [];
-
-        // 1. 兼容 result.drafts (草稿相关的特定API可能返回这个)
-        if (res.result && Array.isArray(res.result.drafts)) {
-            rawList = res.result.drafts;
-        }
-        // 2. 兼容 result.data (标准云数据库查询通常返回这个)
-        else if (res.result && Array.isArray(res.result.data)) {
-            rawList = res.result.data;
-        }
-        // 3. 兼容 result 直接是数组的情况
-        else if (res.result && Array.isArray(res.result)) {
-            rawList = res.result;
-        }
-        // 4. 兼容响应直接是数组的情况
-        else if (Array.isArray(res)) {
-            rawList = res;
-        }
-
-        // --- 修改结束 ---
-
-        console.log('提取出的草稿数组:', rawList);
-
-        // 3. 对提取出的数组进行 map 操作
-        const formattedDrafts = rawList.map((draft) => ({
-            ...draft,
-            formattedSaveTime: formatRelativeTime(draft.saveTime) || formatDate(draft.saveTime, 'yyyy-MM-dd HH:mm')
-        }));
-
-        this.setData({
-            drafts: formattedDrafts,
-            isLoading: false
-        });
-    } catch (err) {
-        console.error('获取草稿失败:', err);
-        this.setData({
-            isLoading: false
-        });
-        uni.showToast({
-            title: err.message || '加载草稿失败',
-            icon: 'none'
-        });
-    }
-},
+            const viewer = this._draftViewer;
+            const request = this._draftRequest = (this._draftRequest || 0) + 1;
+            const current = () => request === this._draftRequest && this._draftViewer === viewer && getOpenid() === viewer;
+            this.isLoading = true;
+            try {
+                const res = await getMyDrafts({ page: 0, pageSize: 20, context: this, silent: true });
+                if (!current()) return;
+                const result = res?.result || res;
+                if (result?.success === false) throw new Error(result.message || '加载草稿失败');
+                const rows = Array.isArray(result) ? result : result?.drafts || result?.data;
+                if (!Array.isArray(rows)) throw new Error('加载草稿失败');
+                this.drafts = rows.filter(item => !this._removedDraftIds.has(item._id)).map(draft => ({
+                    ...draft,
+                    formattedSaveTime: formatRelativeTime(draft.saveTime) || formatDate(draft.saveTime, 'yyyy-MM-dd HH:mm')
+                }));
+            } catch (error) {
+                if (current()) uni.showToast({ title: error.message || '加载草稿失败', icon: 'none' });
+            } finally {
+                if (current()) this.isLoading = false;
+            }
+        },
 
         // 编辑草稿
         editDraft: function (e) {
@@ -160,50 +134,33 @@ export default {
         },
 
         // 删除草稿
-        async deleteDraft(e) {
+        deleteDraft(e) {
             const draftId = e.currentTarget.dataset.draftId;
-            if (!draftId) {
-                return;
-            }
-
-            return new Promise((resolve) => {
-                uni.showModal({
-                    title: '删除草稿',
-                    content: '确定要删除这个草稿吗？',
-                    confirmColor: '#ff4d4f',
-                    success: async (res) => {
-                        if (!res.confirm) {
-                            resolve();
-                            return;
-                        }
-
-                        try {
-                            uni.showLoading({
-                                title: '删除中...'
-                            });
-
-                            const result = await deleteDraftApi(draftId, { context: this });
-
-                            uni.hideLoading();
-                            uni.showToast({
-                                title: '删除成功',
-                                icon: 'success'
-                            });
-
-                            // 重新加载草稿列表
-                            await this.loadDrafts();
-                        } catch (err) {
-                            uni.hideLoading();
-                            console.error('删除草稿失败:', err);
-                            uni.showToast({
-                                title: err.message || '删除失败',
-                                icon: 'none'
-                            });
-                        } finally {
-                            resolve();
-                        }
+            const viewer = this._draftViewer;
+            const current = () => viewer && this._draftViewer === viewer && viewer === getOpenid();
+            if (!draftId || !current() || this.removingDraftIds.includes(draftId)) return;
+            uni.showModal({
+                title: '删除草稿',
+                content: '确定要删除这个草稿吗？',
+                confirmColor: '#ff4d4f',
+                success: async res => {
+                    if (!res.confirm || !current() || this.removingDraftIds.includes(draftId) ||
+                        !this.drafts.some(item => item._id === draftId)) return;
+                    this.closeAllDeleteActions();
+                    this.removingDraftIds.push(draftId);
+                    try {
+                        const response = await deleteDraftApi(draftId, { context: this, silent: true });
+                        if (!current()) return;
+                        const result = response?.result || response;
+                        if (!result?.success) throw new Error(result?.message || '删除失败');
+                        this._removedDraftIds.add(draftId);
+                        this.drafts = this.drafts.filter(item => item._id !== draftId);
+                    } catch (error) {
+                        if (current()) uni.showToast({ title: error.message || '删除失败', icon: 'none' });
+                    } finally {
+                        if (current()) this.removingDraftIds = this.removingDraftIds.filter(id => id !== draftId);
                     }
-                });
+                }
             });
         },
 

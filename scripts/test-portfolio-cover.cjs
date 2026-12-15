@@ -45,7 +45,7 @@ function runtime(platform) {
     return `data:image/jpeg;base64,${imageData}`;
   };
   const globals = {
-    platform, console: { log() {}, warn() {}, error() {} }, dualActionTopBar: {},
+    platform, console: { log() {}, warn() {}, error() {} }, dualActionTopBar: {}, getOpenid: () => 'viewer',
     uni: {
       showLoading() { state.loading = true; }, hideLoading() { state.loading = false; },
       showToast(value) { state.toasts.push(value); },
@@ -97,6 +97,7 @@ function runtime(platform) {
   Object.assign(globals, loadModule('api-cache/_shared/cloud-wrapper.js', globals));
   Object.assign(globals, loadModule('api-cache/portfolio.js', globals));
   globals.deletePortfolioApi = globals.deletePortfolio;
+  globals.folderRename = loadModule('utils/folderRename.js', globals);
   const definition = loadModule('pages-content/portfolio/portfolio.vue', globals);
   const page = definition.data();
   for (const [name, getter] of Object.entries(definition.computed || {})) {

@@ -199,6 +199,7 @@ import { getFavoriteFolders, createFavoriteFolder, updateFavoriteFolder, updateF
 import favoriteRefresh from '@/mixins/favoriteRefresh.js';
 import { cloudCall } from '../../utils/cloudCall.js';
 import { readFileAsBase64 } from '@/utils/fileReader.js';
+import folderRename from '@/utils/folderRename.js';
 import { checkLoginOrPrompt } from '@/utils/authHelper.js';
 import dualActionTopBar from '@/components/dual-action-top-bar/dual-action-top-bar.vue';
 
@@ -260,6 +261,7 @@ export default {
     },
     methods: {
         acceptFavoriteChange(event) {
+            if (event?.kind === 'folder-updated' && folderRename.pending(this, event.folderId)) return false;
             return !event || event.source !== 'favorite-folders:reorder';
         },
         refreshFavoritesAfterChange() {
@@ -464,13 +466,14 @@ export default {
         },
         loadFolders() {
             if (this._folderTask && this._folderTask.current()) return this._folderTask.promise;
+            const startedAt = this._nameVersion || 0;
             const current = captureFavoriteRead(undefined, 'folders');
             const request = (this._folderRequest || 0) + 1;
             this._folderRequest = request;
             this.isLoading = true;
             const promise = getFavoriteFolders(this).then(folders => {
                 if (request !== this._folderRequest || !current()) return;
-                this.folders = folders.map(folder => ({ ...folder, isSwipeOpen: false }));
+                this.folders = folders.map(folder => ({ ...folderRename.currentName(this, folder, startedAt), isSwipeOpen: false }));
                 this.favoriteRefreshDirty = false;
             }).catch(error => {
                 if (request !== this._folderRequest) return;
@@ -588,6 +591,7 @@ export default {
 
         // 编辑收藏夹名称
         editFolderName(folder) {
+            if (folderRename.pending(this, folder?._id)) return;
             // 关闭滑动操作
             this.closeAllSwipeActions();
 
@@ -672,6 +676,10 @@ export default {
                 return;
             }
 
+            if ((this.editingFolder.coverUrl || '') === this.editingFolderCover) {
+                return folderRename.save(this, folderName, (id, name, cover) =>
+                    updateFavoriteFolder(id, name, cover || null, this));
+            }
             try {
                 uni.showLoading({ title: '修改中...' });
                 

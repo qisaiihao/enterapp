@@ -16,13 +16,14 @@
         
         <view class="container">
             <block v-if="isLoading">
-                <post-detail-skeleton :comment-count="commentSkeletonCount" />
+                <post-detail-skeleton v-if="showLoadSkeleton" :comment-count="commentSkeletonCount" />
             </block>
             <block v-else-if="post && post._id">
                 <view class="detail-layout" :class="{ 'detail-layout--split': isSplitDetailLayout }">
                 <view class="detail-primary-pane">
                 <!-- Post Content -->
-                <view :key="'detail-poem-font-' + poemFontRenderTick" :class="'post-detail-wrapper ' + (post.isOriginal ? 'original-post' : '') + (post.isPoem ? ' poem-post' : '')" :style="poemFontVars">
+                <view :key="'detail-poem-font-' + poemFontRenderTick" class="post-detail-wrapper"
+                    :class="{ 'original-post': post.isOriginal, 'poem-post': post.isPoem, 'poem-horizontal': post.isPoem && !post.poemVertical }" :style="poemFontVars">
                     <view class="author-info">
                         <view class="author-basic">
                             <image
@@ -39,16 +40,14 @@
                             <text class="author-name" selectable :user-select="true">{{ post.isAnonymous ? '匿名用户' : post.authorName }}</text>
                         </view>
                         <view class="author-right-actions">
-                            <view v-if="!post.isAnonymous && isMutualFollow" class="mutual-tag">互相关注</view>
-                            <view v-else-if="!post.isAnonymous && isFollowedByAuthor && !isMutualFollow" class="followed-tag">TA关注了你</view>
+                            <view v-if="!post.isAnonymous && isFollowedByAuthor && !isMutualFollow" class="followed-tag">TA关注了你</view>
                             <button
-                                v-if="showFollowButton && !post.isAnonymous && !isMutualFollow"
+                                v-if="showFollowButton && !post.isAnonymous"
                                 :class="'follow-btn ' + (isFollowing ? 'following' : '')"
                                 @tap="onFollowTap"
-                                :loading="followPending"
                                 :disabled="followPending"
                             >
-                                {{ isFollowing ? '已关注' : '关注' }}
+                                {{ isMutualFollow ? '互相关注' : (isFollowing ? '已关注' : (isFollowedByAuthor ? '回关' : '关注')) }}
                             </button>
                         </view>
                     </view>
@@ -175,7 +174,8 @@
                 <view class="detail-secondary-pane">
                 <!-- Comment Section -->
                 <comment-list
-                    :comments="comments"
+                    v-if="(!isCommentLoading || showLoadSkeleton) && (!commentLoadFailed || visibleComments.length)"
+                    :comments="visibleComments"
                     :comment-count="commentCount"
                     :is-loading="isCommentLoading"
                     :skeleton-count="commentSkeletonCount"
@@ -188,6 +188,12 @@
                     @toggle-replies="handleToggleReplies"
                     @longpress="handleCommentLongPress"
                 />
+                <view v-for="draft in failedComments" :key="draft.id" class="failed-comment">
+                    <text class="failed-comment-text">发送失败 · {{ draft.content || '图片评论' }}</text>
+                    <text class="failed-comment-retry" @tap="retryFailedComment(draft)">重试</text>
+                    <text class="failed-comment-dismiss" @tap="dismissFailedComment(draft.id)">放弃</text>
+                </view>
+                <view v-if="commentLoadFailed" class="detail-retry" @tap="getComments(currentPostId)">评论加载失败，点击重试</view>
                 <view v-if="isSplitDetailLayout" class="bottom-spacer bottom-spacer--split"></view>
                 </view>
                 </view>
@@ -195,6 +201,7 @@
             <block v-else>
                 <view class="error-container">
                     <view class="error-text">帖子加载失败或不存在</view>
+                    <view v-if="currentPostId" class="detail-retry" @tap="retryLoad">点击重试</view>
                 </view>
             </block>
             <!-- 底部间隔，确保固定底栏不遮挡内容 -->
@@ -202,7 +209,7 @@
         </view>
 
         <!-- 遮罩层：当输入框展开时显示 -->
-        <view :class="'input-overlay ' + (isInputExpanded ? 'show' : '')" @tap="collapseInput"></view>
+        <view class="input-overlay" :class="{ show: isInputExpanded }" @tap="collapseInput"></view>
 
         <!-- 输入框容器：保持在页面底部 -->
         <view v-if="isInputExpanded" class="comment-input-area" :class="{ 'comment-input-area--split': isSplitDetailLayout }" :style="'bottom: ' + keyboardHeight + 'px;'">
@@ -275,8 +282,9 @@
                 <view class="action-icon" @tap="showDiscussionModal">
                     <image class="action-icon-image" src="/static/images/newicons/taolun.png" mode="aspectFit"></image>
                 </view>
-                <view class="action-icon" @tap="toggleFavorite">
-                    <image class="action-icon-image" :src="post && post.isFavorited ? '/static/images/newicons/collection.png' : '/static/images/newicons/collection.png'" mode="aspectFit"></image>
+                <view class="action-icon" @tap="toggleFavorite" :aria-label="favoriteMarked ? '已收藏' : '收藏'">
+                    <image class="action-icon-image" src="/static/images/newicons/collection.png" mode="aspectFit"></image>
+                    <text v-if="favoriteMarked" class="favorite-mark">✓</text>
                 </view>
             </view>
         </view>
@@ -301,7 +309,7 @@
         />
 
         <!-- 收藏夹选择器 -->
-        <folder-selector :show="showFavoriteModal" :post-id="post && post._id ? post._id : ''" @hide="hideFavoriteModal" @favoriteSuccess="onFavoriteSuccess" />
+        <folder-selector :show="showFavoriteModal" :post-id="post && post._id ? post._id : ''" @hide="hideFavoriteModal" />
 
         <!-- 作品集选择器 -->
         <portfolio-selector :show="showPortfolioModal" :post-id="post && post._id ? post._id : ''" @hide="hidePortfolioModal" @portfolioSuccess="onPortfolioSuccess" />
@@ -358,17 +366,19 @@ import AppActionSheet from '@/components/overlay/AppActionSheet.vue';
 import DeleteModal from '@/components/DeleteModal.vue';
 
 // 工具函数导入
-import { hydrateTempUrls, warmTempUrlsFromPosts } from '@/_utils/hydrate-temp-urls';
+import detailLoading from '@/mixins/detailLoading.js';
+import commentActions from '@/mixins/commentActions.js';
 import fileUrlCache from '@/_utils/file-url-cache';
 import likeIcon from '@/utils/likeIcon';
 import { togglePostLike } from '@/utils/likeService.js';
 import { previewImage } from '@/utils/imagePreview.js';
 import { formatRelativeTime } from '@/utils/time.js';
 import avatarCache from '@/cache/stores/avatar.js';
-import followCache from '@/cache/stores/follow.js';
+import followInteraction from '@/mixins/followInteraction.js';
 import { cloudCall } from '@/utils/cloudCall.js';
 import { uploadFile } from '@/utils/uploader.js';
 import favoriteDetail from '@/mixins/favoriteDetail.js';
+import { favoriteActive } from '@/utils/favoriteInteraction.js';
 import postGalleryMixin from '@/mixins/postGallery.js';
 import { getCurrentUserId } from '@/utils/auth.js';
 import { calculateActualLines as calcCanvasLines, wrapText, clampText } from '@/utils/canvasText.js';
@@ -376,15 +386,15 @@ import { drawImageAsync, calculateActualLines as calcLines, wrapText as wrapCanv
 import PoemCreationMeta from '@/components/poem/PoemCreationMeta.vue';
 import { getPoemFontVars } from '@/utils/poemTypography.js';
 import PoemRichText from '@/components/poem/PoemRichText.vue';
-import { processComments, validateCommentInput, processCommentImages, findComment, calculateRemainingChars } from '@/utils/commentUtils.js';
+import { findComment } from '@/utils/commentUtils.js';
 import { generateShareImageName, isValidImageDataUrl, base64ToArrayBuffer, saveImageToAlbum, createTempFilePath, compressImage, getImageInfo } from '@/utils/shareImage.js';
-import { syncLikeStatusForPosts, getLatestLikeStatus } from '@/utils/likeStatusSync.js';
+import { getLatestLikeStatus } from '@/utils/likeStatusSync.js';
 import { flushViewQueue } from '@/utils/viewEvents.js';
 import { colorPalettes } from '@/utils/colorPalettes.js';
 import { poemLines } from '@/utils/poemLines.js';
 import { getCurrentPlatform } from '@/utils/platformDetector.js';
 import { requestAndroidStoragePermission } from '@/utils/permissions.js';
-import { emitCommentCountChanged, emitPostVisibilityChanged } from '@/utils/events.js';
+import { emitPostVisibilityChanged } from '@/utils/events.js';
 import fontManager from '@/utils/fontManager.js'; // 添加fontManager导入
 import { replayBuiltinHuiwenFontReady } from '@/utils/builtinFontReady.js';
 import { checkContentSafe, checkTextSafe, shouldModerate } from '@/utils/contentModeration.js';
@@ -394,10 +404,9 @@ import { getWindowInfoCompat } from '@/utils/system-info.js';
 import { rpxToPx } from '@/utils/layout.js';
 
 // API函数导入
-import { getPostDetail, getPostCardSignature, togglePostFavorite, recordPostView } from '@/api-cache/post.js';
+import { getPostCardSignature, togglePostFavorite, recordPostView } from '@/api-cache/post.js';
 import { togglePostVisibility, deletePost as deletePostApi, saveDraft as saveDraftApi } from '@/api-cache/profile-actions.js';
-import { getComments, submitComment, deleteComment, likeComment } from '@/api-cache/comment.js';
-import { checkFollowStatus, toggleFollowStatus } from '@/api-cache/following.js';
+import { likeComment } from '@/api-cache/comment.js';
 
 // pages/post-detail/post-detail.js
 const app = getApp();
@@ -507,7 +516,7 @@ export default {
         AppActionSheet,
         DeleteModal
     },
-    mixins: [postGalleryMixin, favoriteDetail],
+    mixins: [postGalleryMixin, favoriteDetail, detailLoading, commentActions, followInteraction],
     watch: {
         voteMotionState(next, previous) {
             if (!previous || next.id !== previous.id) { this.voteMotionVersion = 0; return; }
@@ -515,6 +524,9 @@ export default {
         }
     },
     computed: {
+        favoriteMarked() {
+            return favoriteActive(this.post?._id, this.isFavorited || this.post?.isFavorited);
+        },
         // 自己发布的帖子显示与个人主页一致的编辑菜单，其他人只显示举报
         postMenuItems() {
             if (this.isOwnPost) {
@@ -561,6 +573,8 @@ export default {
             commentCount: 0,
             isLoading: true,
             isCommentLoading: true,
+            showLoadSkeleton: false,
+            commentLoadFailed: false,
             commentSkeletonCount: 3,
             isSubmitDisabled: true,
             replyToComment: null,
@@ -611,12 +625,13 @@ export default {
             showFollowButton: false,
             isFollowing: false,
             followPending: false,
+            followStatusToken: 0,
             isFollowedByAuthor: false,
             isMutualFollow: false,
             isOwnPost: false,
             commentImages: [],
             maxCommentImages: 3,
-            isSubmittingComment: false,
+            failedComments: [],
             quickCommentText: '',
             commentTextareaMinHeight: 90,
             commentTextareaMaxHeight: 175,
@@ -701,6 +716,7 @@ export default {
         this.currentScrollTop = e.scrollTop || 0;
     },
     onUnload: function () {
+        if (this._detailLoad) this.cancelDetailLoad();
         clearTimeout(this.regenerateTimeout);
         this.regenerateTimeout = null;
         this.shareRenderToken += 1;
@@ -993,6 +1009,7 @@ export default {
                 const postId = e.postId;
                 if (!postId || !this.post || !this.post._id) return;
                 if (postId !== this.post._id) return;
+                if (this._detailLoad) this._detailLoad.voteChanged = true;
                 const votes = typeof e.votes === 'number' ? e.votes : (this.post.votes || 0);
                 const isLiked = typeof e.isLiked === 'boolean' ? e.isLiked : !!this.post.isVoted;
                 this.setData({
@@ -1008,132 +1025,25 @@ export default {
                 const { commentId, likes, liked } = e || {};
                 if (!commentId) return;
                 const comments = this.comments || [];
-                const { comment } = this.findComment(comments, commentId);
+                const { comment } = findComment(comments, commentId);
                 if (!comment) return;
+                this._detailLoad?.changedLikes.add(commentId);
                 comment.likes = typeof likes === 'number' ? likes : (comment.likes || 0);
                 comment.liked = typeof liked === 'boolean' ? liked : !!comment.liked;
                 comment.likeIcon = likeIcon.getLikeIcon(comment.likes, comment.liked);
                 this.setData({ comments });
             } catch (_) {}
         },
-        // 同步当前帖子的点赞状态
+        // 进入详情时只读本帖点赞状态，避免在首帧遍历和重写所有列表缓存。
         syncCurrentPostLikeStatus: function () {
-            try {
-                if (!this.post || !this.post._id) {
-                    return;
-                }
-
-                const postId = this.post._id;
-
-                // 使用同步工具同步当前帖子的点赞状态
-                const syncResult = syncLikeStatusForPosts([postId]);
-
-                if (syncResult.success && syncResult.updated > 0) {
-                    // 更新当前帖子的显示状态
-                    const latestStatus = getLatestLikeStatus(postId);
-
-                    if (latestStatus) {
-                        const newLikeIcon = likeIcon.getLikeIcon(latestStatus.votes, latestStatus.isVoted);
-
-                        this.setData({
-                            'post.votes': latestStatus.votes,
-                            'post.isVoted': latestStatus.isVoted,
-                            'post.likeIcon': newLikeIcon
-                        });
-                    }
-                } else if (syncResult.errors.length > 0) {
-                    console.warn('【帖子详情】点赞状态同步出现错误:', syncResult.errors);
-                }
-            } catch (err) {
-                console.error('【帖子详情】同步当前帖子点赞状态失败:', err);
-            }
-        },
-
-        loadPostDetail: function (postId) {
+            if (!this.post?._id || this.votingInProgress) return;
+            const latest = getLatestLikeStatus(this.post._id);
+            if (!latest) return;
             this.setData({
-                isCommentLoading: true
+                'post.votes': latest.votes,
+                'post.isVoted': latest.isVoted,
+                'post.likeIcon': likeIcon.getLikeIcon(latest.votes, latest.isVoted)
             });
-
-            getPostDetail(postId)
-                .then(async (detail) => {
-                    if (detail && detail.post) {
-                        let post = detail.post;
-                        post.formattedCreateTime = this.formatTime(post.createTime);
-                        post.likeIcon = likeIcon.getLikeIcon(post.votes || 0, post.isVoted || false);
-                        // 将 cloud:// 映射为可访问 URL，并预热
-                        await hydrateTempUrls([post]);
-                        warmTempUrlsFromPosts([post]);
-                        const finalCommentCount = detail.commentCount || post.commentCount || 0;
-                        this.setData({
-                            post: post,
-                            commentCount: finalCommentCount
-                        });
-                        this.getComments(post && post._id ? post._id : '');
-                        this.prepareFollowState(post._openid);
-                    } else {
-                        this.setData({
-                            isCommentLoading: false
-                        });
-                        uni.showToast({
-                            title: '帖子加载失败',
-                            icon: 'none'
-                        });
-                    }
-                })
-                .catch((err) => {
-                    console.error('Failed to get post detail', err);
-                    this.setData({
-                        isCommentLoading: false
-                    });
-                    uni.showToast({
-                        title: err?.code === 'POST_HIDDEN' ? '该作品目前不可见' : '网络错误',
-                        icon: 'none'
-                    });
-                })
-                .finally(() => {
-                    this.setData({
-                        isLoading: false
-                    });
-                });
-        },
-
-        getComments: function (postId) {
-            this.setData({
-                isCommentLoading: true
-            });
-
-            getComments(postId)
-                .then(async (result) => {
-                    if (result && result.comments) {
-                        // 使用新的评论处理工具函数
-                        const comments = processComments(result.comments);
-                        const newCommentCount = result.commentCount || comments.length;
-                        const shouldUpdateCount = newCommentCount > this.commentCount;
-
-                        // 使用setData确保响应式更新
-                        this.setData({
-                            comments: comments,
-                            commentCount: shouldUpdateCount ? newCommentCount : this.commentCount
-                        });
-                    } else {
-                        uni.showToast({
-                            title: '评论加载失败',
-                            icon: 'none'
-                        });
-                    }
-                })
-                .catch((err) => {
-                    console.error('Failed to get comments', err);
-                    uni.showToast({
-                        title: '网络错误',
-                        icon: 'none'
-                    });
-                })
-                .finally(() => {
-                    this.setData({
-                        isCommentLoading: false
-                    });
-                });
         },
 
         onVote: function (event) {
@@ -1143,6 +1053,7 @@ export default {
             }
             const post = this.post;
             const originalVotes = post.votes;
+            if (this._detailLoad) this._detailLoad.voteChanged = true;
             const originalIsVoted = post.isVoted;
             const newVotes = originalIsVoted ? originalVotes - 1 : originalVotes + 1;
             const newIsVoted = !originalIsVoted;
@@ -1228,20 +1139,6 @@ export default {
             this.setData({
                 showFavoriteModal: false
             });
-        },
-
-        onFavoriteSuccess: function () {
-            this.hideFavoriteModal();
-            this.setData({
-                isFavorited: true,
-                favoriteButtonText: '已收藏',
-                favoriteButtonClass: 'favorite-button favorited'
-            });
-            uni.showToast({
-                title: '收藏成功',
-                icon: 'success'
-            });
-
         },
 
         hidePortfolioModal: function () {
@@ -2229,7 +2126,7 @@ export default {
         updateSubmitState: function () {
                 const hasText = (this.newComment || '').trim().length > 0;
                 const hasImages = Array.isArray(this.commentImages) && this.commentImages.length > 0;
-                const disabled = (!hasText && !hasImages) || this.isSubmittingComment;
+                const disabled = !hasText && !hasImages;
                 if (this.isSubmitDisabled !== disabled) {
                     this.setData({
                         isSubmitDisabled: disabled
@@ -2502,8 +2399,7 @@ export default {
             return previewImage({ current, urls }, { fallbackToast: false });
         },
 
-        uploadCommentImages: function () {
-            const images = this.commentImages || [];
+        uploadCommentImages: function (images) {
             
             if (!images.length) {
                 return Promise.resolve([]);
@@ -2577,114 +2473,6 @@ export default {
             }
             const current = filteredImages[imageIndex] || filteredImages[0];
             return previewImage({ current, urls: filteredImages }, { fallbackToast: false });
-        },
-
-        onSubmitComment: async function () {
-            if (this.isSubmitDisabled || this.isSubmittingComment) {
-                return;
-            }
-            const trimmedContent = (this.newComment || '').trim();
-
-            // 使用新的验证工具函数
-            const validationResult = validateCommentInput(trimmedContent, this.commentImages);
-            if (!validationResult.isValid) {
-                uni.showToast({
-                    title: validationResult.message,
-                    icon: 'none'
-                });
-                return;
-            }
-            const postId = this.post && this.post._id ? this.post._id : '';
-            if (!postId) {
-                uni.showToast({
-                    title: '帖子信息缺失',
-                    icon: 'none'
-                });
-                return;
-            }
-
-            // 服务端统一审核和保存复核内容，评论在管理员通过前不会公开。
-
-            const parentId = this.replyToComment;
-            const replyToAuthor = this.replyToAuthor;
-            this.setData({
-                isSubmittingComment: true
-            });
-            this.updateSubmitState();
-            uni.showLoading({
-                title: '提交中...'
-            });
-            try {
-                const imageUploadResults = await this.uploadCommentImages();
-                const imageUrls = imageUploadResults.map((item) => item.compressedUrl);
-                const originalImageUrls = imageUploadResults.map((item) => item.originalUrl);
-                
-                const commentData = {
-                    postId: postId,
-                    content: trimmedContent,
-                    images: imageUrls.map((url, index) => ({
-                        url: url,
-                        originalUrl: originalImageUrls[index],
-                        order: index
-                    })),
-                    parentId: parentId,
-                    replyToAuthorName: replyToAuthor,
-                    isAnonymous: this.post.isAnonymous || false
-                };
-
-                const result = await submitComment(commentData);
-                uni.hideLoading();
-                if (result) {
-                    uni.showToast({
-                        title: '评论成功'
-                    });
-                    const newCommentCount = this.commentCount + 1;
-                    try { emitCommentCountChanged({ postId, commentCount: newCommentCount }); } catch (_) {}
-                    this.setData({
-                        newComment: '',
-                        commentImages: [],
-                        commentCount: newCommentCount
-                    });
-                    this.updateSubmitState();
-                    this.collapseInput();
-                    this.getComments(postId);
-                    const pages = getCurrentPages();
-                    if (pages.length > 1) {
-                        const prePage = pages[pages.length - 2];
-                        if ((prePage.route === 'pages/index/index' || prePage.route === 'pages/profile/profile') && typeof prePage.updatePostCommentCount === 'function') {
-                            prePage.updatePostCommentCount(postId, newCommentCount);
-                        }
-                    }
-                }
-            } catch (error) {
-                console.log('CatchClause', error);
-                console.log('CatchClause', error);
-                uni.hideLoading();
-                if (error && error.result && error.result.reviewQueued) {
-                    uni.showModal({
-                        title: '已提交审核',
-                        content: '您发布的内容已进入人工审核，通过后将自动发布',
-                        showCancel: false,
-                        confirmText: '知道了',
-                        success: () => {
-                            this.setData({ newComment: '', commentImages: [] });
-                            this.updateSubmitState();
-                            this.collapseInput();
-                        }
-                    });
-                    return;
-                }
-                console.error('Failed to add comment with media:', error);
-                uni.showToast({
-                    title: '评论失败',
-                    icon: 'none'
-                });
-            } finally {
-                this.setData({
-                    isSubmittingComment: false
-                });
-                this.updateSubmitState();
-            }
         },
 
         // 【内容审核】审核评论内容（仅小程序端）
@@ -2769,92 +2557,14 @@ export default {
             console.log('回复状态已被取消');
         },
 
-        onDeleteComment: function (e) {
-            const { commentId, parentId } = e.currentTarget.dataset;
-            if (!commentId) {
-                return;
-            }
-
-            const postId = this.post && this.post._id ? this.post._id : '';
-            if (!postId) {
-                uni.showToast({
-                    title: '帖子信息缺失',
-                    icon: 'none'
-                });
-                return;
-            }
-
-            uni.showModal({
-                title: '删除评论',
-                content: '确定要删除这条评论吗？',
-                confirmColor: '#ff4d4f',
-                success: (res) => {
-                    if (!res.confirm) {
-                        return;
-                    }
-                    uni.showLoading({
-                        title: '正在删除',
-                        mask: true
-                    });
-                    deleteComment(commentId, postId, parentId).then((result) => {
-                            if (result && result.success) {
-                                const deletedCount = Math.max(1, result.deletedCount || 1);
-                                let updatedComments;
-                                if (parentId) {
-                                    updatedComments = this.comments.map((comment) => ({
-                                        ...comment,
-                                        replies: comment.replies ? comment.replies.slice() : []
-                                    }));
-                                    const parentIndex = updatedComments.findIndex((comment) => comment._id === parentId);
-                                    if (parentIndex !== -1) {
-                                        updatedComments[parentIndex].replies = updatedComments[parentIndex].replies.filter((reply) => reply._id !== commentId);
-                                    }
-                                } else {
-                                    updatedComments = this.comments.filter((comment) => comment._id !== commentId);
-                                }
-                                const newCommentCount = Math.max(0, this.commentCount - deletedCount);
-                                try { emitCommentCountChanged({ postId: this.post && this.post._id ? this.post._id : '', commentCount: newCommentCount }); } catch (_) {}
-                                this.setData({
-                                    comments: updatedComments,
-                                    commentCount: newCommentCount
-                                });
-                                const pages = getCurrentPages();
-                                if (pages.length > 1) {
-                                    const prePage = pages[pages.length - 2];
-                                    if (typeof prePage.updatePostCommentCount === 'function') {
-                                        prePage.updatePostCommentCount(this.post && this.post._id ? this.post._id : '', newCommentCount);
-                                    }
-                                }
-                                uni.showToast({
-                                    title: '已删除',
-                                    icon: 'success'
-                                });
-                            } else {
-                                uni.showToast({
-                                    title: (result && result.message) || '删除失败',
-                                    icon: 'none'
-                                });
-                            }
-                        }).catch((err) => {
-                            console.error('Failed to delete comment', err);
-                            uni.showToast({
-                                title: '删除失败',
-                                icon: 'none'
-                            });
-                        }).finally(() => {
-                            uni.hideLoading();
-                        });
-                }
-            });
-        },
-
         toggleLikeComment: function (e) {
             const { commentId } = e.currentTarget.dataset;
             const postId = this.post && this.post._id ? this.post._id : '';
             const { comment, isReply, commentIndex, replyIndex } = this.findCommentWithIndex(this.comments, commentId);
-            if (!comment) return;
-            
+            if (!comment || comment.pending || comment.deleting) return;
+
             const newLikeState = !comment.liked;
+            this._detailLoad?.changedLikes.add(commentId);
             const oldLikes = comment.likes || 0;
             const newLikes = oldLikes + (newLikeState ? 1 : -1);
             const newLikeIcon = likeIcon.getLikeIcon(newLikes, newLikeState);
@@ -3119,102 +2829,6 @@ export default {
             this.fetchFollowStatusWithCache(authorOpenid);
         },
 
-        fetchFollowStatusWithCache: function (targetOpenid) {
-            if (!targetOpenid) {
-                return;
-            }
-            const currentUserId = this.getCurrentUserId();
-            if (!currentUserId) {
-                return;
-            }
-
-            // 使用缓存获取关注状态
-            followCache.getFollowStatus(currentUserId, targetOpenid).then((followData) => {
-                if (followData) {
-                    this.setData({
-                        isFollowing: followData.isFollowing,
-                        isFollowedByAuthor: followData.isFollowedByAuthor,
-                        isMutualFollow: followData.isMutualFollow
-                    });
-                }
-            });
-        },
-
-        fetchFollowStatus: function (targetOpenid) {
-            if (!targetOpenid) {
-                return;
-            }
-
-            checkFollowStatus(targetOpenid).then((res) => {
-                    if (res && res.success) {
-                        this.setData({
-                            isFollowing: !!res.isFollowing,
-                            isFollowedByAuthor: !!res.isFollower,
-                            isMutualFollow: !!res.isMutual
-                        });
-                    } else {
-                        console.warn('检查关注状态失败', res);
-                    }
-                }).catch((err) => {
-                    console.error('检查关注状态调用失败:', err);
-                });
-        },
-
-        onFollowTap: function () {
-            if (this.followPending || !this.post || this.post.isAnonymous) {
-                return;
-            }
-            const targetOpenid = this.post._openid;
-            if (!targetOpenid) {
-                return;
-            }
-            const currentUserId = this.getCurrentUserId();
-            if (!currentUserId) {
-                uni.showToast({
-                    title: '请先登录',
-                    icon: 'none'
-                });
-                return;
-            }
-            this.setData({
-                followPending: true
-            });
-
-            // 使用缓存切换关注状态
-            followCache
-                .toggleFollowStatus(currentUserId, targetOpenid)
-                .then((followData) => {
-                    if (followData) {
-                        this.setData({
-                            isFollowing: followData.isFollowing,
-                            isFollowedByAuthor: followData.isFollowedByAuthor,
-                            isMutualFollow: followData.isMutualFollow
-                        });
-                        uni.showToast({
-                            title: followData.isFollowing ? '关注成功' : '已取消关注',
-                            icon: 'success'
-                        });
-                    } else {
-                        uni.showToast({
-                            title: '操作失败',
-                            icon: 'none'
-                        });
-                    }
-                })
-                .catch((err) => {
-                    console.error('切换关注状态失败:', err);
-                    uni.showToast({
-                        title: '网络错误',
-                        icon: 'none'
-                    });
-                })
-                .finally(() => {
-                    this.setData({
-                        followPending: false
-                    });
-                });
-        },
-
         getCurrentUserId: function () {
             return getCurrentUserId(this);
         },
@@ -3223,7 +2837,9 @@ export default {
             if (this.currentPostId) {
                 this.setData({
                     isLoading: true,
-                    post: null
+                    post: null,
+                    comments: [],
+                    commentCount: 0
                 });
                 this.loadPostDetail(this.currentPostId);
             }
@@ -3401,6 +3017,7 @@ export default {
             // 使用现有的评论提交逻辑
             this.newComment = text;
             this.quickCommentText = '';
+            this.updateSubmitState();
             this.onSubmitComment();
         },
 
@@ -3560,6 +3177,13 @@ page {
     right: 200rpx; /* 避开微信小程序右上角胶囊按钮 */
 }
 /* #endif */
+
+.detail-retry {
+    padding: 32rpx;
+    color: var(--app-secondary-text, #777);
+    font-size: 26rpx;
+    text-align: center;
+}
 
 .post-detail-skeleton {
     padding: 0;
@@ -4047,6 +3671,29 @@ page {
     opacity: 1;
     pointer-events: auto;
 }
+.failed-comment {
+    display: flex;
+    align-items: center;
+    gap: 24rpx;
+    margin: 0 40rpx;
+    padding: 16rpx 0;
+    font-size: 26rpx;
+    color: var(--app-muted-text, #777);
+}
+.failed-comment-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.failed-comment-retry, .failed-comment-dismiss {
+    padding: 16rpx 0;
+}
+.failed-comment-retry {
+    color: var(--app-link-color, #333);
+    font-weight: bold;
+}
 
 .comment-input-area {
     position: fixed;
@@ -4512,6 +4159,7 @@ page {
 }
 
 .bottom-action-bar .action-icon {
+    position: relative;
     width: 60rpx;
     height: 60rpx;
     display: flex;
@@ -4522,6 +4170,20 @@ page {
 
 .bottom-action-bar .action-icon:active {
     transform: scale(0.95);
+}
+
+.favorite-mark {
+    position: absolute;
+    right: -4rpx;
+    bottom: -2rpx;
+    width: 28rpx;
+    line-height: 28rpx;
+    text-align: center;
+    color: #fff;
+    font-size: 22rpx;
+    font-weight: bold;
+    background: #b57b1a;
+    border-radius: 50%;
 }
 
 .bottom-action-bar .action-icon-image {

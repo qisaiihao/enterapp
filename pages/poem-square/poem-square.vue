@@ -114,6 +114,8 @@
             <block v-for="entry in leftColumnPoems" :key="entry.item && entry.item._id ? entry.item._id : entry.index">
               <poem-card
                 v-if="entry.item"
+                :class="{ 'comment-preview-card': entry.item.commentCount > 0 }"
+                :data-index="entry.index"
                 :post="entry.item"
                 :index="entry.index"
                 :enable-series="!isReadingMode"
@@ -121,8 +123,8 @@
                 :show-signature="!isReadingMode"
                 @card-tap="onPoemCardTap"
                 @vote="onVote"
-                @comment="onCommentClick"
-                @longpress="onLongPressCard"
+                @comment="openPoemDetail"
+                @longpress="openPoemDetail"
                 @signature-error="onSignatureError"
                 @signature-load="onSignatureLoad"
               />
@@ -132,6 +134,8 @@
             <block v-for="entry in rightColumnPoems" :key="entry.item && entry.item._id ? entry.item._id : entry.index">
               <poem-card
                 v-if="entry.item"
+                :class="{ 'comment-preview-card': entry.item.commentCount > 0 }"
+                :data-index="entry.index"
                 :post="entry.item"
                 :index="entry.index"
                 :enable-series="!isReadingMode"
@@ -139,8 +143,8 @@
                 :show-signature="!isReadingMode"
                 @card-tap="onPoemCardTap"
                 @vote="onVote"
-                @comment="onCommentClick"
-                @longpress="onLongPressCard"
+                @comment="openPoemDetail"
+                @longpress="openPoemDetail"
                 @signature-error="onSignatureError"
                 @signature-load="onSignatureLoad"
               />
@@ -150,6 +154,8 @@
         <block v-else v-for="(item, index) in postList" :key="item && item._id ? item._id : index">
           <poem-card
             v-if="item"
+            :class="{ 'comment-preview-card': item.commentCount > 0 }"
+            :data-index="index"
             :post="item"
             :index="index"
             :enable-series="!isReadingMode"
@@ -157,8 +163,8 @@
             :show-signature="!isReadingMode"
             @card-tap="onPoemCardTap"
             @vote="onVote"
-            @comment="onCommentClick"
-            @longpress="onLongPressCard"
+            @comment="openPoemDetail"
+            @longpress="openPoemDetail"
             @signature-error="onSignatureError"
             @signature-load="onSignatureLoad"
           />
@@ -179,9 +185,9 @@
     <!-- #ifndef MP-WEIXIN -->
     <app-tab-bar ref="customTabBar" />
     <!-- #endif -->
-  </view>
-
+    <!-- 保持单根节点，页面可视区域观察器需要从页面根元素查询卡片。 -->
     <app-overlay-host />
+  </view>
 </template>
 
 <script>
@@ -198,6 +204,8 @@ import { cloudCall } from '@/utils/cloudCall.js';
 import { invalidatePostList } from '@/api-cache/post-list.js';
 import { getFollowingPoems, invalidateFollowingPoems, getOriginalPoems, getMountainPoems, peekMountainPoems, ORIGINAL_POEMS_PAGE_SIZE } from '@/api-cache/poems.js';
 import { getPostDetail } from '@/api-cache/post.js';
+import { stagePostPreview } from '@/api-cache/detail-preview.js';
+import { watchVisibleCommentPreviews } from '@/utils/visibleCommentPreviews.js';
 import { consumePoemSquareRefresh, takePoemSquarePreload } from '@/utils/splashPreload.js';
 import { scheduleTabPreload } from '@/utils/tabPreload.js';
 import likeIcon from '@/utils/likeIcon.js';
@@ -228,28 +236,31 @@ const PAGE_SIZE = ORIGINAL_POEMS_PAGE_SIZE;
 const SQUARE_BUBBLE_READ_KEY = 'squareBubble:lastRead';
 
 export default {
+  mounted() {
+    watchVisibleCommentPreviews(this,
+      () => this.feedVisible && !this.isLoading && this.postList,
+      () => [this.useTwoColumnPoems, this.poemFontRenderTick]);
+  },
   onShow() {
+    this.feedVisible = true;
     // #ifndef MP-WEIXIN
     try { uni.hideTabBar({ animation: false }); } catch (e) {}
     // #endif
     updateTabBarStatus(this, 1);
+    const refresh = consumePoemSquareRefresh();
     const openMode = uni.getStorageSync('poemFeed:openMode');
-    if (openMode) {
-      uni.removeStorageSync('poemFeed:openMode');
-      if (openMode !== this.poemMode) this.togglePoemMode();
-    }
+    if (openMode) uni.removeStorageSync('poemFeed:openMode');
     this.loadSquareBubble();
 
     try { activityBadge.refreshActivityBadge({ context: this }); } catch (_) {}
 
-    const refreshOriginal = consumePoemSquareRefresh();
-    const refreshReading = !!uni.getStorageSync('shouldRefreshMountain');
-    if (refreshReading) {
-      uni.removeStorageSync('shouldRefreshMountain');
-      invalidatePostList({ isPoem: true, isOriginal: false, excludeAnonymous: true });
+    if (refresh.original || refresh.reading) this._poemModeStates = {};
+    if (openMode && openMode !== this.poemMode) {
+      // 切换时直接加载目标首批，避免保存已失效的列表后再次恢复。
+      this.togglePoemMode({ discardCurrent: refresh[this.poemMode] });
+      return;
     }
-    if (refreshOriginal || refreshReading) this._poemModeStates = {};
-    if ((!this.isReadingMode && refreshOriginal) || (this.isReadingMode && refreshReading)) {
+    if (refresh[this.poemMode]) {
       console.log('【poem-square】检测到刷新标记，强制刷新诗歌广场数据');
 
       this.applyLocalState({
@@ -305,6 +316,7 @@ export default {
   data() {
     return {
       postList: [],
+      feedVisible: false,
       page: 0,
       hasMore: true,
       isLoading: true,
@@ -424,6 +436,7 @@ export default {
     // 注册全局点赞变更事件（跨页实时更新）
     // replaced invalid registration
     try { uni.$on && uni.$on('like-changed', this.onGlobalLikeChanged); } catch (_) {}
+    try { uni.$on && uni.$on('follow-changed', this.onFollowChanged); } catch (_) {}
     // #ifdef MP-WEIXIN
     this._fontLoadedHandler = (payload) => {
       try {
@@ -438,14 +451,14 @@ export default {
     try { activityBadge.refreshActivityBadge({ context: this }); } catch (_) {}
     // 设备安全区初始化
     this.debugSafeArea();
-    if (options.mode === 'reading') {
+    consumePoemSquareRefresh();
+    if (options.mode === 'reading' || uni.getStorageSync('poemFeed:openMode') === 'reading') {
       this.poemMode = 'reading';
       this.getIndexData();
       return;
     }
     // 在首帧渲染前同步接收开屏准备的数据；失效/超时则走原有加载路径。
     // 开屏已处理的标记不会在 onShow 再次清空首屏；新标记在首次请求前处理。
-    consumePoemSquareRefresh();
     const startupPosts = takePoemSquarePreload();
     if (startupPosts !== null) {
       this.applyLocalState({
@@ -465,9 +478,14 @@ export default {
       this.getIndexData(() => scheduleTabPreload());
     }
   },
-  onHide() { this.showPoemFilterPanel = false; },
+  onHide() {
+    this.feedVisible = false;
+    this.showPoemFilterPanel = false;
+  },
   onUnload() {
+    this.feedVisible = false;
     try { uni.$off && uni.$off('like-changed', this.onGlobalLikeChanged); } catch (_) {}
+    try { uni.$off && uni.$off('follow-changed', this.onFollowChanged); } catch (_) {}
     // #ifdef MP-WEIXIN
     try { uni.$off && this._fontLoadedHandler && uni.$off('font-loaded', this._fontLoadedHandler); } catch (_) {}
     this._fontLoadedHandler = null;
@@ -577,13 +595,13 @@ export default {
       if (target === this.poemMode) return;
       this.togglePoemMode();
     },
-    togglePoemMode() {
+    togglePoemMode({ discardCurrent = false } = {}) {
       if (this.$refs.poemFilterMotion?.rendered) {
-        this.$refs.poemFilterMotion.dismiss(() => this.togglePoemMode());
+        this.$refs.poemFilterMotion.dismiss(() => this.togglePoemMode({ discardCurrent }));
         return;
       }
       const states = this._poemModeStates || (this._poemModeStates = {});
-      states[this.poemMode] = !this.isLoading ? {
+      states[this.poemMode] = !discardCurrent && !this.isLoading ? {
         postList: this.postList, page: this.page, hasMore: this.hasMore,
         hasEverLoaded: this.hasEverLoaded, scrollTop: this._poemScrollTop || 0
       } : null;
@@ -818,33 +836,19 @@ export default {
       }
 
       // 非筛选模式：先尝试从缓存获取第一页数据，立即显示给用户
-      const ns = cacheManager.namespace('posts:list', { persistent: true, maxItems: 256 });
-      try { if (ns.clearInfiniteCache) ns.clearInfiniteCache(); } catch (_) {}
-      const cacheKey = `page:0:size:${PAGE_SIZE}:poem:true:orig:true:originalMix:true`;
-      
-      console.log('🔍 [poem-square-cache] 开始读取缓存，key:', cacheKey);
-      
-      // 只读取仍在有效期内的第一页缓存，避免旧分页和新分页混在一起。
       let cachedData = null;
-      let cacheSource = 'none';
       try {
-        const cached = this.isReadingMode
-          ? peekMountainPoems({ pageSize: PAGE_SIZE, filterByPoet: this.selectedPoetName })
-          : ns.get(cacheKey);
-        if ((this.isReadingMode || !this.showFollowingOnly) && Array.isArray(cached)) {
-          cachedData = cached;
-          cacheSource = 'cache';
-          console.log('[poem-square-cache] fresh cache hit:', cachedData.length);
+        if (this.isReadingMode) {
+          // 读诗首帧只读取当前诗人对应的第一页，不扫描所有持久化分页。
+          cachedData = peekMountainPoems({ pageSize: PAGE_SIZE, filterByPoet: this.selectedPoetName });
+        } else if (!this.showFollowingOnly) {
+          const ns = cacheManager.namespace('posts:list', { persistent: true, maxItems: 256 });
+          try { ns.clearInfiniteCache?.(); } catch (_) {}
+          cachedData = ns.get(`page:0:size:${PAGE_SIZE}:poem:true:orig:true:originalMix:true`);
         }
       } catch (e) {
         console.error(`[poem-square-cache] cache read failed: ${formatErrorForLog(e)}`);
       }
-      
-      console.log('🔍 [poem-square-cache] 缓存读取结果:', { 
-        found: !!cachedData, 
-        source: cacheSource, 
-        count: cachedData?.length || 0 
-      });
       
       if (Array.isArray(cachedData)) {
         console.log('✅ [poem-square-cache] 发现缓存数据，立即显示，数量:', cachedData.length);
@@ -940,6 +944,11 @@ export default {
       this.exitFollowingMode();
     },
 
+    onFollowChanged(change) {
+      if (change.phase !== 'confirmed' || this.isReadingMode || !this.showFollowingOnly) return;
+      this.$refs.followingAvatarBar?.refresh();
+      this.toggleFollowingFilter();
+    },
     toggleFollowingFilter() {
       console.log('【poem-square】进入只看关注模式');
       this.randomPoemOrder = false;
@@ -1054,16 +1063,25 @@ export default {
       }
       const requestId = this._postListRequestId = (this._postListRequestId || 0) + 1;
       const excludePostIds = isFirstLoad ? [] : this.postList.map(post => post._id).filter(Boolean);
+      // 提前进入可能复用开屏的短超时请求。仅为仍在显示的模式重试首批。
+      const loadWithRetry = async load => {
+        try {
+          return await load();
+        } catch (error) {
+          if (requestId !== this._postListRequestId || !isFirstLoad || error?.code !== 'TIMEOUT') throw error;
+          return load();
+        }
+      };
       try {
         if (this.isReadingMode) {
-          const list = await getMountainPoems({
+          const list = await loadWithRetry(() => getMountainPoems({
             page: requestPage, pageSize: PAGE_SIZE, context: this, forceRefresh,
             filterByPoet: this.selectedPoetName,
             onBackgroundUpdate: newPosts => {
               if (requestId !== this._postListRequestId || requestPage !== 0) return;
               this.updateFeedFirstPage(newPosts, requestId);
             }
-          });
+          }));
           await this.processPostList(list, cb, requestId);
           return;
         }
@@ -1154,15 +1172,7 @@ export default {
           }
         });
         
-        let list;
-        try {
-          list = await loadOriginalPoems();
-        } catch (error) {
-          // 手动跳过可能合并开屏的短预算请求。它超时后页面仍应正常加载首批。
-          if (requestId !== this._postListRequestId) return;
-          if (!isFirstLoad || error.code !== 'TIMEOUT') throw error;
-          list = await loadOriginalPoems();
-        }
+        const list = await loadWithRetry(loadOriginalPoems);
         await this.processPostList(list, cb, requestId);
       } catch (e) {
         if (requestId !== this._postListRequestId) return;
@@ -1355,8 +1365,10 @@ export default {
     getSeriesCardTransform(poemIndex, currentIndex) {
       return 'translateY(0) scale(1)';
     },
-    onCommentClick(payload = {}) {
-      const postId = payload.postId;
+    openPoemDetail({ postId, index } = {}) {
+      if (!postId) return;
+      const post = this.postList[index];
+      if (post?._id === postId) stagePostPreview(post);
       navigateToPostDetail(postId);
     },
 
@@ -1591,12 +1603,6 @@ export default {
           this.applyLocalState({ postList: next });
         }
       } catch (_) {}
-    },
-    onLongPressCard(payload = {}) {
-      const postId = payload.postId;
-      if (postId) {
-        uni.navigateTo({ url: `/pages/post-detail/post-detail?id=${postId}` });
-      }
     },
     touchStart() {},
     touchEnd() {},

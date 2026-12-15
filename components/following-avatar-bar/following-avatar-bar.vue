@@ -105,7 +105,8 @@ export default {
         },
         // 加载关注用户列表
         async loadUsers(forceRefresh = false) {
-            if (this.isLoading) return;
+            if (this.isLoading && !forceRefresh) return;
+            const request = this._avatarRequest = (this._avatarRequest || 0) + 1;
             
             this.isLoading = true;
             try {
@@ -114,16 +115,16 @@ export default {
                     context: this,
                     forceRefresh,
                     onBackgroundUpdate: (newUsers) => {
-                        if (Array.isArray(newUsers) && newUsers.length > 0) {
+                        if (request === this._avatarRequest && Array.isArray(newUsers)) {
                             this.users = newUsers;
                         }
                     }
                 });
-                this.users = users || [];
+                if (request === this._avatarRequest) this.users = users || [];
             } catch (error) {
                 console.error('加载关注用户列表失败:', error);
             } finally {
-                this.isLoading = false;
+                if (request === this._avatarRequest) this.isLoading = false;
             }
         },
 
