@@ -120,47 +120,12 @@ import { cloudCall } from '@/utils/cloudCall.js';
 import { collectLoginClientInfo } from '@/utils/loginClientInfo.js';
 import { getCurrentPlatform } from '@/utils/platformDetector.js';
 import { applyAuthenticatedUserSession } from '@/utils/appBackground.js';
+import { ensureRuntimeOpenid } from '@/utils/runtime-bootstrap.js';
 import { resolveUserAvatar } from '@/utils/defaultAvatar.js';
 import { uploadFileCompat } from '@/utils/upload-compat.js';
 import { readFileAsBase64 } from '@/utils/fileReader.js';
 
 const app = getApp();
-
-// #ifdef APP-PLUS
-// 调用 uniCloud 云函数（仅 APP 环境支持，用于一键登录）
-async function callUniCloudFunction(name, data) {
-    try {
-        // 直接调用，uniCloud 会根据 HBuilderX 配置自动选择本地或云端
-        // 理论上如果本地调试服务不可用，会自动降级到云端
-        return await uniCloud.callFunction({
-            name: name,
-            data: data
-        });
-    } catch (error) {
-        // 检查是否是本地调试服务连接失败
-        const errorMsg = error.message || error.errMsg || String(error);
-        const isLocalDebugError = errorMsg.includes('无法连接uniCloud本地调试服务') || 
-                                  errorMsg.includes('uniCloud本地调试') ||
-                                  errorMsg.includes('本地调试服务') ||
-                                  errorMsg.includes('localhost') ||
-                                  errorMsg.includes('127.0.0.1');
-        
-        if (isLocalDebugError) {
-            console.warn('⚠️ [uniCloud] 检测到本地调试服务连接失败，错误信息:', errorMsg);
-            console.warn('⚠️ [uniCloud] 提示：请在 HBuilderX 运行控制台切换到"连接云端云函数"');
-            
-            // 重新抛出错误，由调用方处理（会显示友好的错误提示）
-            const enhancedError = new Error('无法连接 uniCloud 本地调试服务。\n\n解决方案：\n1. 在 HBuilderX 运行控制台切换到"连接云端云函数"\n2. 或者确保客户端与主机在同一局域网\n3. 或者检查防火墙是否拦截了 HBuilderX');
-            enhancedError.originalError = error;
-            enhancedError.code = 'UNICLOUD_LOCAL_DEBUG_FAILED';
-            throw enhancedError;
-        }
-        
-        // 其他错误直接抛出
-        throw error;
-    }
-}
-// #endif
 
 export default {
     components: { AppMotion },
@@ -180,7 +145,6 @@ export default {
             randomAvatarSeed: `register-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
             // 手机号相关
             phoneNumber: '',
-            isGettingPhone: false,
             // 短信验证码相关
             smsPhoneNumber: '',
             smsCode: '',
@@ -427,13 +391,7 @@ export default {
             // #ifndef MP-WEIXIN
             // App 新账号必须绑定手机号；网页仍可在弹窗中跳过。
             if (!this.phoneNumber) {
-                if (this.isApp) {
-                    // App 先拉起一键登录弹窗，用户可选择其它方式切换到短信
-                    this.tryOneClickBindOnAppThenRegister();
-                } else {
-                    // 其他端：直接弹短信验证码绑定
-                    this.showBindPhoneModal = true;
-                }
+                this.showBindPhoneModal = true;
                 return;
             }
             // #endif
@@ -577,13 +535,20 @@ export default {
             uni.showLoading({ title: '注册中...', mask: true });
 
             try {
-                // 如果是 GitHub 登录，使用 GitHub 的 openid；否则进行匿名登录获取 openid
+                // 如果是 GitHub 登录，使用 GitHub 的 openid；否则先完成认证并确保匿名 openid 可用
                 let openid = null;
                 if (this.fromGithub && this.githubData && this.githubData.openid) {
                     openid = this.githubData.openid;
                     console.log('✅ [注册] 使用 GitHub openid:', openid);
                 } else {
                     await this.performAuth();
+                    const platform = getCurrentPlatform();
+                    if (platform !== 'mp-weixin' && typeof ensureRuntimeOpenid === 'function') {
+                        openid = await ensureRuntimeOpenid();
+                        if (!openid) {
+                            openid = await ensureRuntimeOpenid({ force: true });
+                        }
+                    }
                 }
 
                 const registerData = {
@@ -593,6 +558,10 @@ export default {
                     avatarFileID: this.avatarFileID || '',
                     phoneNumber: this.phoneNumber || ''
                 };
+
+                if (openid) {
+                    registerData.openid = openid;
+                }
                 
                 // 如果是 GitHub 登录，添加 openid 和 GitHub 相关信息
                 if (this.fromGithub && this.githubData) {
@@ -602,7 +571,33 @@ export default {
                     registerData.githubEmail = this.githubData.githubEmail;
                 }
 
-                const registerRes = await this.callCloudFunction('registerUser', registerData);
+                let registerRes;
+                try {
+                    registerRes = await this.callCloudFunction('registerUser', registerData);
+                } catch (registerError) {
+                    // 云函数受 3 秒超时限制，可能已完成入库但在响应前超时；静默校验一次账号密码兜底。
+                    console.warn('⚠️ [注册] registerUser 调用异常，尝试静默确认是否已创建成功:', registerError);
+                    const fallbackLoginRes = await this.callCloudFunction(
+                        'loginWithCredentials',
+                        {
+                            account: registerData.poemId,
+                            password: registerData.password
+                        },
+                        { silent: true }
+                    ).catch(() => null);
+
+                    if (fallbackLoginRes && fallbackLoginRes.result && fallbackLoginRes.result.success && fallbackLoginRes.result.userInfo) {
+                        const fallbackUser = fallbackLoginRes.result.userInfo;
+                        const fallbackOpenid = fallbackLoginRes.result.openid || fallbackUser._openid;
+                        await applyAuthenticatedUserSession(fallbackUser, {
+                            openid: fallbackOpenid
+                        });
+                        uni.showToast({ title: '注册成功', icon: 'success' });
+                        setTimeout(() => { uni.switchTab({ url: '/pages/poem-square/poem-square' }); }, 1000);
+                        return;
+                    }
+                    throw registerError;
+                }
 
                 console.log('🔍 [注册] 云函数返回结果:', registerRes);
 
@@ -618,6 +613,8 @@ export default {
                     const message = registerRes.result?.message || '注册失败，请重试';
                     const code = registerRes.result?.code;
                     if (code === 'PHONE_ALREADY_EXISTS') {
+                        // 允许用户取消“去登录”后重新绑定其他手机号，避免卡死在已占用号码上。
+                        this.phoneNumber = '';
                         uni.showModal({
                             title: '提示',
                             content: '该手机号已注册，请直接登录',
@@ -685,6 +682,11 @@ export default {
             });
 
             try {
+                const authEnsurer = this.$ensureTcbAuthenticated || this.$tcb?.$ensureTcbAuthenticated || uni.$ensureTcbAuthenticated;
+                const currentUser = this.$tcb && typeof this.$tcb.auth === 'function' ? this.$tcb.auth()?.currentUser : null;
+                if (!currentUser && typeof authEnsurer === 'function') {
+                    await authEnsurer(this.$tcb);
+                }
                 // 调用腾讯云函数发送短信验证码（场景：register）
                 const result = await this.$tcb.callFunction({
                     name: 'sendSmsCode',
@@ -738,9 +740,15 @@ export default {
             this.isBindingPhone = true;
             const verifiedPhoneNumber = this.smsPhoneNumber;
             const verificationCode = this.smsCode;
+            let verifyLoadingClosed = false;
             uni.showLoading({ title: '验证中...', mask: true });
 
             try {
+                const authEnsurer = this.$ensureTcbAuthenticated || this.$tcb?.$ensureTcbAuthenticated || uni.$ensureTcbAuthenticated;
+                const currentUser = this.$tcb && typeof this.$tcb.auth === 'function' ? this.$tcb.auth()?.currentUser : null;
+                if (!currentUser && typeof authEnsurer === 'function') {
+                    await authEnsurer(this.$tcb);
+                }
                 const result = await this.$tcb.callFunction({
                     name: 'verifySmsCode',
                     data: {
@@ -757,9 +765,11 @@ export default {
                     this.phoneNumber = verifiedPhoneNumber;
                     this.isBindingPhone = false;
                     this.closeBindPhoneModal();
+                    uni.hideLoading();
+                    verifyLoadingClosed = true;
                     uni.showToast({ title: '绑定成功', icon: 'success' });
                     // 继续注册
-                    this.submitRegister();
+                    await this.submitRegister();
                 } else {
                     const message = result.result?.message || '验证码错误';
                     uni.showToast({ title: message, icon: 'none' });
@@ -768,7 +778,9 @@ export default {
                 console.error('📱 [注册-短信绑定] 验证失败:', error);
                 uni.showToast({ title: '验证失败，请重试', icon: 'none' });
             } finally {
-                uni.hideLoading();
+                if (!verifyLoadingClosed) {
+                    uni.hideLoading();
+                }
                 this.isBindingPhone = false;
             }
         },
@@ -797,69 +809,6 @@ export default {
             this.closeBindPhoneModal();
             // 不设置手机号，直接提交注册
             await this.submitRegister();
-        },
-
-        
-
-        // App 端：拉起一键登录弹窗（带“其它方式”按钮），成功后设置手机号并继续注册
-        async tryOneClickBindOnAppThenRegister() {
-            // #ifndef APP-PLUS
-            // 非 APP 端直接走短信
-            this.showBindPhoneModal = true;
-            return;
-            // #endif
-
-            if (this.isGettingPhone) return;
-            this.isGettingPhone = true;
-
-            try {
-                // 预登录可优化冷启动（忽略失败）
-                if (uni.preLogin) {
-                    try { await new Promise((resolve) => uni.preLogin({ provider: 'univerify', success: resolve, fail: resolve })); } catch (e) {}
-                }
-
-                const loginRes = await new Promise((resolve, reject) => {
-                    uni.login({
-                        provider: 'univerify',
-                        univerifyStyle: {
-                            otherLoginButton: { visible: true, text: '选择其它方式' }
-                        },
-                        success: resolve,
-                        fail: reject
-                    });
-                });
-
-                if (!loginRes.authResult || !loginRes.authResult.access_token || !loginRes.authResult.openid) {
-                    throw new Error('获取授权失败');
-                }
-
-                const { access_token, openid: univerifyOpenid } = loginRes.authResult;
-
-                uni.showLoading({ title: '获取手机号...', mask: true });
-                const phoneRes = await callUniCloudFunction('getPhoneNumberByToken', {
-                    access_token: access_token,
-                    openid: univerifyOpenid
-                });
-
-                if (!phoneRes || phoneRes.result?.code !== 0 || !phoneRes.result?.phoneNumber) {
-                    throw new Error(phoneRes?.result?.message || '获取手机号失败');
-                }
-
-                this.phoneNumber = phoneRes.result.phoneNumber;
-                uni.hideLoading();
-                uni.showToast({ title: '手机号获取成功', icon: 'success' });
-
-                // 一键绑定成功，提交注册
-                await this.submitRegister();
-            } catch (err) {
-                console.warn('⚠️ [注册] 一键登录未完成，切换短信方式:', err);
-                // 无论是用户选择其它方式还是失败，均展示短信弹窗
-                try { if (uni.closeAuthView) uni.closeAuthView(); } catch (e) {}
-                this.showBindPhoneModal = true;
-            } finally {
-                this.isGettingPhone = false;
-                uni.hideLoading();
-            }
         }
     }
 };

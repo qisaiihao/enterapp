@@ -38,24 +38,8 @@ exports.main = async (event, context) => {
   try {
     const poemId = normalizePoemId(requestedPoemId);
     const users = db.collection('users');
-    // 如果提供了手机号，先检查手机号是否已存在
-    if (phoneNumber && phoneNumber.trim()) {
-      console.log('🔍 [registerUser] 检查手机号是否已存在');
-      const phoneCheckRes = await db.collection('users').where({
-        phoneNumber: phoneNumber.trim()
-      }).get();
-      
-      if (phoneCheckRes.data.length > 0) {
-        console.log('❌ [registerUser] 手机号已存在');
-        return {
-          success: false,
-          message: '该手机号已注册，请直接登录',
-          code: 'PHONE_ALREADY_EXISTS'
-        };
-      }
-      console.log('✅ [registerUser] 手机号可用');
-    }
-    
+    const trimmedPhone = typeof phoneNumber === 'string' ? phoneNumber.trim() : '';
+
     // 获取当前用户的openid（优先使用传入的 openid，用于 GitHub 登录）
     const openid = providedOpenid || wxContext.OPENID || event.openid;
     if (!openid) {
@@ -66,10 +50,25 @@ exports.main = async (event, context) => {
       };
     }
 
-    // 检查openid是否已注册
-    const existingOpenidRes = await users.where({
-      _openid: openid
-    }).limit(2).get();
+    // 并行检查手机号占用与 openid 是否已注册，压缩 3 秒超时预算下的数据库串行耗时。
+    const [phoneCheckRes, existingOpenidRes] = await Promise.all([
+      trimmedPhone
+        ? users.where({ phoneNumber: trimmedPhone }).limit(1).get()
+        : Promise.resolve({ data: [] }),
+      users.where({ _openid: openid }).limit(2).get()
+    ]);
+
+    if (trimmedPhone) {
+      if (phoneCheckRes.data.length > 0) {
+        console.log('❌ [registerUser] 手机号已存在');
+        return {
+          success: false,
+          message: '该手机号已注册，请直接登录',
+          code: 'PHONE_ALREADY_EXISTS'
+        };
+      }
+      console.log('✅ [registerUser] 手机号可用');
+    }
 
     if (existingOpenidRes.data.length > 0) {
       // Completing an existing account is allowed only for the identity proved by WeChat.
@@ -91,32 +90,28 @@ exports.main = async (event, context) => {
         avatarUrl: resolvedAvatarUrl,
         updateTime: new Date()
       };
-      
+
       // 如果提供了手机号，添加到更新数据中
-      if (phoneNumber && phoneNumber.trim()) {
-        updateData.phoneNumber = phoneNumber.trim();
+      if (trimmedPhone) {
+        updateData.phoneNumber = trimmedPhone;
         updateData.isPhoneVerified = true;
       }
-      
+
       // 如果提供了 GitHub 信息，添加到更新数据中
       if (githubUsername) updateData.githubUsername = githubUsername;
       if (githubAvatar) updateData.githubAvatar = githubAvatar;
       if (githubEmail) updateData.githubEmail = githubEmail;
-      
-      await saveWithPoemIdCheck(db, poemId, undefined,
+
+      await saveWithPoemIdCheck(db, poemId, existingUser._id,
         () => users.where({ _id: existingUser._id, _openid: openid }).update({ data: updateData }));
 
-      await ensureUserPortfolio(openid);
-
-      // 获取更新后的用户信息
-      const updatedUserRes = await db.collection('users').where({
-        _openid: openid
-      }).get();
-
-      const userInfo = updatedUserRes.data[0];
+      const userInfo = Object.assign({}, existingUser, updateData);
       const { password: _, ...safeUserInfo } = userInfo;
 
-      await recordSuccessfulLogin({ db, user: userInfo, event, context, wxContext, loginMethod: 'register' });
+      await Promise.all([
+        ensureUserPortfolio(openid),
+        recordSuccessfulLogin({ db, user: userInfo, event, context, wxContext, loginMethod: 'register' })
+      ]);
 
       return {
         success: true,
@@ -127,6 +122,7 @@ exports.main = async (event, context) => {
     } else {
       // 创建新用户
       console.log('🔍 [registerUser] 创建新用户');
+      const now = new Date();
       const createData = {
         _openid: openid,
         poemId: poemId,
@@ -136,33 +132,36 @@ exports.main = async (event, context) => {
         growthCounts: { seed: 0, leaf: 0, flower: 0, peach: 0 },
         showGrowthStats: false,
         growthUpdatedAt: db.serverDate(),
-        createTime: new Date()
+        createTime: now
       };
-      
+
       // 如果提供了手机号，添加到创建数据中
-      if (phoneNumber && phoneNumber.trim()) {
-        createData.phoneNumber = phoneNumber.trim();
+      if (trimmedPhone) {
+        createData.phoneNumber = trimmedPhone;
         createData.isPhoneVerified = true;
       }
-      
+
       // 如果提供了 GitHub 信息，添加到创建数据中
       if (githubUsername) createData.githubUsername = githubUsername;
       if (githubAvatar) createData.githubAvatar = githubAvatar;
       if (githubEmail) createData.githubEmail = githubEmail;
-      
-      await saveWithPoemIdCheck(db, poemId, undefined, () => users.add({ data: createData }));
 
-      await ensureUserPortfolio(openid);
+      const addResult = await saveWithPoemIdCheck(db, poemId, undefined, () => users.add({ data: createData }));
+      const createdId = addResult && (addResult._id || addResult.id);
+      let userInfo;
+      if (createdId) {
+        userInfo = Object.assign({ _id: createdId }, createData, { growthUpdatedAt: now });
+      } else {
+        const newUserRes = await users.where({ _openid: openid }).limit(1).get();
+        userInfo = newUserRes.data[0];
+      }
 
-      // 获取创建的用户信息
-      const newUserRes = await db.collection('users').where({
-        _openid: openid
-      }).get();
-
-      const userInfo = newUserRes.data[0];
       const { password: _, ...safeUserInfo } = userInfo;
 
-      await recordSuccessfulLogin({ db, user: userInfo, event, context, wxContext, loginMethod: 'register' });
+      await Promise.all([
+        ensureUserPortfolio(openid),
+        recordSuccessfulLogin({ db, user: userInfo, event, context, wxContext, loginMethod: 'register' })
+      ]);
 
       return {
         success: true,

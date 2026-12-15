@@ -290,6 +290,7 @@ import { getCurrentPlatform } from '../../utils/platformDetector.js';
 import { processSignatureFile } from '../../utils/signatureImage.js';
 import { emitAvatarUpdated } from '@/utils/events.js';
 import { getOpenid } from '@/utils/app-state.js';
+import { dismissCurrentOverlay } from '@/utils/appOverlay.js';
 import { syncSavedProfileAvatar } from '@/utils/profileAvatarUpdate.js';
 import { resolveGrowthStatsVisibility, writeLocalGrowthStatsVisibility } from '@/utils/profileGrowthStatsVisibility.js';
 // pages/profile-edit/profile-edit.js
@@ -310,6 +311,8 @@ export default {
             phoneNumber: '',   // 手机号（只读显示）
             endDate: '',
             isSaving: false,
+            isNavigating: false,
+            isExitPromptVisible: false,
             tempAvatarPath: null,
             showAvatarActionSheet: false,
             showStickerPicker: false,
@@ -398,13 +401,21 @@ export default {
             );
         }
     },
-    onLoad: function (options) {
+    onLoad: function (options = {}) {
+        this._profileDisposed = false;
         this.fetchUserProfile();
         const today = new Date();
         const formattedDate = today.getFullYear() + '-' + (today.getMonth() + 1).toString().padStart(2, '0') + '-' + today.getDate().toString().padStart(2, '0');
         this.setData({
             endDate: formattedDate
         });
+        if (options && options.action === 'changeAvatar') {
+            setTimeout(() => {
+                if (!this._profileDisposed && !this.showAvatarActionSheet && !this.showStickerPicker) {
+                    this.onChooseAvatar();
+                }
+            }, 180);
+        }
 
         // H5端调试触摸事件
         // #ifdef H5
@@ -412,6 +423,7 @@ export default {
         // #endif
     },
     onUnload() {
+        this._profileDisposed = true;
         this._passwordDisposed = true;
         this.passwordRequestId += 1;
         this.resetPasswordFields();
@@ -423,41 +435,24 @@ export default {
         this.signaturePendingRemoveBg = null;
         this._signatureVariants = null;
         this._signatureAcceptedVariants = null;
+        this.isExitPromptVisible = false;
+    },
+    onBackPress(event = {}) {
+        if (event.from === 'navigateBack' && this.isNavigating) return false;
+        if (event.appOverlayHandled || dismissCurrentOverlay()) return true;
+        if (this.isNavigating) return false;
+        if (this.isSaving || this.isProcessingSignature) return true;
+        if (this.hasChanges) {
+            this.promptUnsavedExit();
+            return true;
+        }
+        return false;
     },
     methods: {
         // 统一云函数调用方法
         callCloudFunction(name, data = {}, extraOptions = {}) {
             return cloudCall(name, data, Object.assign({ pageTag: 'profile-edit', context: this, requireAuth: true }, extraOptions));
         },
-
-        // #ifdef APP-PLUS
-        // 调用 uniCloud 云函数（仅 APP 环境支持，用于一键登录）
-        async callUniCloudFunction(name, data) {
-            try {
-                return await uniCloud.callFunction({
-                    name: name,
-                    data: data
-                });
-            } catch (error) {
-                const errorMsg = error.message || error.errMsg || String(error);
-                const isLocalDebugError = errorMsg.includes('无法连接uniCloud本地调试服务') ||
-                                          errorMsg.includes('uniCloud本地调试') ||
-                                          errorMsg.includes('本地调试服务') ||
-                                          errorMsg.includes('localhost') ||
-                                          errorMsg.includes('127.0.0.1');
-
-                if (isLocalDebugError) {
-                    console.warn('⚠️ [uniCloud] 检测到本地调试服务连接失败');
-                    const enhancedError = new Error('无法连接 uniCloud 本地调试服务');
-                    enhancedError.originalError = error;
-                    enhancedError.code = 'UNICLOUD_LOCAL_DEBUG_FAILED';
-                    throw enhancedError;
-                }
-
-                throw error;
-            }
-        },
-        // #endif
 
         fetchUserProfile: function () {
             this.callCloudFunction('getMyProfileData', {}).then((res) => {
@@ -819,8 +814,52 @@ export default {
         },
 
 
+        navigateBackSafely() {
+            this.isNavigating = true;
+            try {
+                uni.navigateBack();
+            } catch (e) {
+                this.isNavigating = false;
+            }
+        },
+
+        promptUnsavedExit() {
+            if (this.isExitPromptVisible || this.isSaving || this.isProcessingSignature || this.isNavigating) {
+                return;
+            }
+            if (!this.hasChanges) {
+                this.navigateBackSafely();
+                return;
+            }
+            this.isExitPromptVisible = true;
+            uni.showModal({
+                title: '保存修改',
+                content: '检测到你修改了个人资料，是否保存后再退出？',
+                confirmText: '保存',
+                cancelText: '不保存',
+                success: (res) => {
+                    this.isExitPromptVisible = false;
+                    if (res && res.confirm) {
+                        this.onSaveChanges();
+                    } else if (res && res.cancel) {
+                        this.navigateBackSafely();
+                    }
+                },
+                fail: () => {
+                    this.isExitPromptVisible = false;
+                }
+            });
+        },
+
         goBack: function () {
-            uni.navigateBack();
+            if (this.isSaving || this.isProcessingSignature || this.isNavigating) {
+                return;
+            }
+            if (this.hasChanges) {
+                this.promptUnsavedExit();
+                return;
+            }
+            this.navigateBackSafely();
         },
 
         resetPasswordFields() {
@@ -1028,27 +1067,10 @@ export default {
                 }
             } catch (error) {
                 console.error('📱 [profile-edit] 发送短信失败:', error);
-
-                // 检查是否是 uniCloud 本地调试服务连接问题
-                const errorMsg = error.message || error.errMsg || '';
-                const errorCode = error.code || '';
-
-                if (errorCode === 'UNICLOUD_LOCAL_DEBUG_FAILED' ||
-                    errorMsg.includes('无法连接uniCloud本地调试服务') ||
-                    errorMsg.includes('uniCloud本地调试') ||
-                    errorMsg.includes('本地调试服务')) {
-                    uni.showModal({
-                        title: '连接 uniCloud 服务失败',
-                        content: '无法连接 uniCloud 本地调试服务。\n\n解决方案：\n1. 在 HBuilderX 运行控制台切换到"连接云端云函数"\n2. 或者确保客户端与主机在同一局域网\n3. 或者检查防火墙是否拦截了 HBuilderX\n4. 如果切换网络环境，请重启 HBuilderX',
-                        showCancel: false,
-                        confirmText: '知道了'
-                    });
-                } else {
-                    uni.showToast({
-                        title: '发送失败，请重试',
-                        icon: 'none'
-                    });
-                }
+                uni.showToast({
+                    title: '发送失败，请重试',
+                    icon: 'none'
+                });
             } finally {
                 uni.hideLoading();
                 this.isSendingSms = false;
@@ -1149,28 +1171,11 @@ export default {
                 }
             } catch (error) {
                 console.error('📱 [profile-edit] 修改手机号失败:', error);
-
-                // 检查是否是 uniCloud 本地调试服务连接问题
-                const errorMsg = error.message || error.errMsg || '';
-                const errorCode = error.code || '';
-
-                if (errorCode === 'UNICLOUD_LOCAL_DEBUG_FAILED' ||
-                    errorMsg.includes('无法连接uniCloud本地调试服务') ||
-                    errorMsg.includes('uniCloud本地调试') ||
-                    errorMsg.includes('本地调试服务')) {
-                    uni.showModal({
-                        title: '连接 uniCloud 服务失败',
-                        content: '无法连接 uniCloud 本地调试服务。\n\n解决方案：\n1. 在 HBuilderX 运行控制台切换到"连接云端云函数"\n2. 或者确保客户端与主机在同一局域网\n3. 或者检查防火墙是否拦截了 HBuilderX\n4. 如果切换网络环境，请重启 HBuilderX',
-                        showCancel: false,
-                        confirmText: '知道了'
-                    });
-                } else {
-                    uni.showToast({
-                        title: error.message || '修改失败，请重试',
-                        icon: 'none',
-                        duration: 3000
-                    });
-                }
+                uni.showToast({
+                    title: error.message || '修改失败，请重试',
+                    icon: 'none',
+                    duration: 3000
+                });
             } finally {
                 uni.hideLoading();
                 this.isVerifying = false;
@@ -1288,7 +1293,8 @@ export default {
                                 prePage.fetchUserProfile();
                             }
                         }
-                        setTimeout(() => uni.navigateBack(), 1000);
+                        this.isNavigating = true;
+                        setTimeout(() => this.navigateBackSafely(), 1000);
                     } else {
                         throw new Error(res.result.message || '云函数保存失败');
                     }

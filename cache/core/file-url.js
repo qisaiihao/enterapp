@@ -174,14 +174,10 @@ class FileUrlCache {
     const map = {};
     const runner = async (fileID) => {
       try {
-        const call = (typeof uniCloud !== 'undefined' && uniCloud.callFunction)
-          ? (opt) => uniCloud.callFunction(opt)
-          : (opt) => {
-              const app = (typeof getApp === 'function') ? getApp() : null;
-              const tcb = app && app.$tcb;
-              return tcb.callFunction(opt);
-            };
-        const { result } = await call({ name: 'imageManager', data: { action: 'getImageUrl', fileID } });
+        const app = (typeof getApp === 'function') ? getApp() : null;
+        const tcb = app && app.$tcb;
+        if (!tcb || typeof tcb.callFunction !== 'function') return;
+        const { result } = await tcb.callFunction({ name: 'imageManager', data: { action: 'getImageUrl', fileID } });
         if (result && result.success && result.url) {
           map[fileID] = { url: result.url, maxAgeSec: result.expireTime || 3600 };
         }

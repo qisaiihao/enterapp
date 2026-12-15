@@ -180,13 +180,8 @@
         <view class="modal-body">
           <text class="modal-text">为了您的账户安全，请绑定手机号</text>
 
-          <!-- APP端一键绑定 -->
-          <view v-if="bindPhoneMethod === 'oneclick'" class="bind-method-desc">
-            <text>本机号码一键绑定</text>
-          </view>
-
-          <!-- H5/小程序短信验证绑定 -->
-          <view v-if="bindPhoneMethod === 'sms'" class="sms-bind-form">
+          <!-- 短信验证绑定 -->
+          <view class="sms-bind-form">
             <view class="input-wrapper">
               <input class="input-field" type="number" placeholder="请输入手机号" v-model="smsPhoneNumber" maxlength="11" />
             </view>
@@ -202,8 +197,8 @@
         </view>
         <view class="modal-footer">
           <view class="modal-btn cancel-btn" @tap="$refs.phoneMotion.dismiss()">稍后再说</view>
-          <view class="modal-btn confirm-btn" @tap="handleBindPhone" :class="{ disabled: isBindingPhone || (bindPhoneMethod === 'sms' && (!smsCode || !smsPhoneNumber)) }">
-            {{ bindPhoneMethod === 'oneclick' ? '一键绑定' : '确认绑定' }}
+          <view class="modal-btn confirm-btn" @tap="handleBindPhone" :class="{ disabled: isBindingPhone || !smsCode || !smsPhoneNumber }">
+            确认绑定
           </view>
         </view>
       </view>
@@ -224,42 +219,6 @@ import { applyAuthenticatedUserSession } from '@/utils/appBackground.js';
 import { getAppState, getOpenid, patchAppState, setUserSession } from '@/utils/app-state.js';
 import { ensureRuntimeOpenid } from '@/utils/runtime-bootstrap.js';
 import { needsProfileSetup } from '@/utils/profileSetup.js';
-
-// #ifdef APP-PLUS
-// 调用 uniCloud 云函数（仅 APP 环境支持，用于一键登录）
-async function callUniCloudFunction(name, data) {
-    try {
-        // 直接调用，uniCloud 会根据 HBuilderX 配置自动选择本地或云端
-        // 理论上如果本地调试服务不可用，会自动降级到云端
-        return await uniCloud.callFunction({
-            name: name,
-            data: data
-        });
-    } catch (error) {
-        // 检查是否是本地调试服务连接失败
-        const errorMsg = error.message || error.errMsg || String(error);
-        const isLocalDebugError = errorMsg.includes('无法连接uniCloud本地调试服务') || 
-                                  errorMsg.includes('uniCloud本地调试') ||
-                                  errorMsg.includes('本地调试服务') ||
-                                  errorMsg.includes('localhost') ||
-                                  errorMsg.includes('127.0.0.1');
-        
-        if (isLocalDebugError) {
-            console.warn('⚠️ [uniCloud] 检测到本地调试服务连接失败，错误信息:', errorMsg);
-            console.warn('⚠️ [uniCloud] 提示：请在 HBuilderX 运行控制台切换到"连接云端云函数"');
-            
-            // 重新抛出错误，由调用方处理（会显示友好的错误提示）
-            const enhancedError = new Error('无法连接 uniCloud 本地调试服务。\n\n解决方案：\n1. 在 HBuilderX 运行控制台切换到"连接云端云函数"\n2. 或者确保客户端与主机在同一局域网\n3. 或者检查防火墙是否拦截了 HBuilderX');
-            enhancedError.originalError = error;
-            enhancedError.code = 'UNICLOUD_LOCAL_DEBUG_FAILED';
-            throw enhancedError;
-        }
-        
-        // 其他错误直接抛出
-        throw error;
-    }
-}
-// #endif
 
 export default {
     mixins: [wechatBinding],
@@ -283,7 +242,6 @@ export default {
             enableWechatLogin: true,
             showBindPhoneModal: false,
             isBindingPhone: false,
-            bindPhoneMethod: 'oneclick', // 'oneclick' 或 'sms'
             // 登录后绑定相关
             smsPhoneNumber: '',
             smsCode: '',
@@ -662,7 +620,6 @@ export default {
                         if (result.needPhoneBinding) {
                             // 需要绑定手机号
                             this.showBindPhoneModal = true;
-                            this.bindPhoneMethod = this.isApp ? 'oneclick' : 'sms';
                         } else {
                             // 直接跳转到主页
                             uni.showToast({
@@ -756,7 +713,6 @@ export default {
                         if (result.needPhoneBinding) {
                             // 需要绑定手机号
                             this.showBindPhoneModal = true;
-                            this.bindPhoneMethod = this.isApp ? 'oneclick' : 'sms';
                         } else {
                             // 直接跳转到主页
                             uni.showToast({
@@ -1064,7 +1020,6 @@ export default {
                     console.log('⚠️ [handleLoginResult] 需要绑定手机号');
                     // 显示绑定手机号弹窗
                     this.showBindPhoneModal = true;
-                    this.bindPhoneMethod = this.isApp ? 'oneclick' : 'sms';
                 } else {
                 // #endif
                     console.log('✅ [handleLoginResult] 手机号已验证或小程序端跳过验证，跳转到主页');
@@ -1095,7 +1050,7 @@ export default {
             }
         },
 
-        // 处理绑定手机号（支持多种方式）
+        // 处理绑定手机号（短信验证绑定）
         async handleBindPhone() {
             if (this.isBindingPhone) {
                 return;
@@ -1108,99 +1063,46 @@ export default {
             });
 
             try {
-                if (this.bindPhoneMethod === 'oneclick') {
-                    // APP端一键绑定
-                    if (!this.isApp) {
-                        throw new Error('当前平台不支持一键登录');
+                if (!this.smsPhoneNumber || !this.smsCode) {
+                    throw new Error('请输入手机号和验证码');
+                }
+
+                // 验证短信验证码 - 调用腾讯云函数
+                const verifyRes = await this.$tcb.callFunction({
+                    name: 'verifySmsCode',
+                    data: {
+                        phone: this.smsPhoneNumber,
+                        code: this.smsCode,
+                        scene: 'binding'
                     }
+                });
 
-                    // #ifdef APP-PLUS
-                    const loginRes = await new Promise((resolve, reject) => {
-                        uni.login({
-                            provider: 'univerify',
-                            success: resolve,
-                            fail: reject
-                        });
-                    });
-
-                    if (!loginRes.authResult || !loginRes.authResult.access_token || !loginRes.authResult.openid) {
-                        throw new Error('获取授权失败');
-                    }
-
-                    const { access_token, openid: univerifyOpenid } = loginRes.authResult;
-
-                    // 获取当前用户在腾讯云开发中的 openid
+                if (verifyRes.result && verifyRes.result.success === true) {
+                    // 验证成功，更新用户手机号
                     const userOpenid = getOpenid();
+
                     if (!userOpenid) {
-                        throw new Error('未获取到用户标识，请先登录');
+                        throw new Error('未获取到用户标识');
                     }
 
-                    // 调用 uniCloud 云函数获取手机号并同步到腾讯云
-                    const phoneRes = await callUniCloudFunction('getPhoneNumberByToken', {
-                        access_token: access_token,
-                        openid: univerifyOpenid,
-                        userOpenid: userOpenid
-                    });
-
-                    if (phoneRes.result.code !== 0) {
-                        throw new Error(phoneRes.result.message || '绑定手机号失败');
-                    }
-
-                    const phoneNumber = phoneRes.result.phoneNumber;
-                    if (!phoneNumber) {
-                        throw new Error('未获取到手机号');
-                    }
-
-                    // 更新本地用户信息
-                    this.updateStoredUserInfo({
-                        phoneNumber: phoneNumber,
+                    // 调用腾讯云函数更新用户信息
+                    const updateRes = await this.callCloudFunction('updateUser', {
+                        phoneNumber: this.smsPhoneNumber,
                         isPhoneVerified: true
                     });
-                    // #endif
 
-                } else if (this.bindPhoneMethod === 'sms') {
-                    // H5/小程序短信验证绑定
-                    if (!this.smsPhoneNumber || !this.smsCode) {
-                        throw new Error('请输入手机号和验证码');
-                    }
-
-                    // 验证短信验证码 - 调用腾讯云函数
-                    const verifyRes = await this.$tcb.callFunction({
-                        name: 'verifySmsCode',
-                        data: {
-                            phone: this.smsPhoneNumber,
-                            code: this.smsCode,
-                            scene: 'binding'
-                        }
-                    });
-
-                    if (verifyRes.result && verifyRes.result.success === true) {
-                        // 验证成功，更新用户手机号
-                        const userOpenid = getOpenid();
-
-                        if (!userOpenid) {
-                            throw new Error('未获取到用户标识');
-                        }
-
-                        // 调用腾讯云函数更新用户信息
-                        const updateRes = await this.callCloudFunction('updateUser', {
+                    if (updateRes.result && updateRes.result.success) {
+                        // 更新本地用户信息
+                        this.updateStoredUserInfo({
                             phoneNumber: this.smsPhoneNumber,
                             isPhoneVerified: true
                         });
-
-                        if (updateRes.result && updateRes.result.success) {
-                            // 更新本地用户信息
-                            this.updateStoredUserInfo({
-                                phoneNumber: this.smsPhoneNumber,
-                                isPhoneVerified: true
-                            });
-                        } else {
-                            throw new Error(updateRes.result && updateRes.result.message ? updateRes.result.message : '更新用户信息失败');
-                        }
                     } else {
-                        const message = verifyRes.result && verifyRes.result.message ? verifyRes.result.message : '验证码错误';
-                        throw new Error(message);
+                        throw new Error(updateRes.result && updateRes.result.message ? updateRes.result.message : '更新用户信息失败');
                     }
+                } else {
+                    const message = verifyRes.result && verifyRes.result.message ? verifyRes.result.message : '验证码错误';
+                    throw new Error(message);
                 }
 
                 uni.showToast({
@@ -1219,27 +1121,11 @@ export default {
                     return;
                 }
 
-                // 检查是否是 uniCloud 本地调试服务连接问题
-                const errorMsg = error.message || error.errMsg || '';
-                const errorCode = error.code || '';
-
-                if (errorCode === 'UNICLOUD_LOCAL_DEBUG_FAILED' ||
-                    errorMsg.includes('无法连接uniCloud本地调试服务') ||
-                    errorMsg.includes('uniCloud本地调试') ||
-                    errorMsg.includes('本地调试服务')) {
-                    uni.showModal({
-                        title: '连接 uniCloud 服务失败',
-                        content: '无法连接 uniCloud 本地调试服务。\n\n解决方案：\n1. 在 HBuilderX 运行控制台切换到"连接云端云函数"\n2. 或者确保客户端与主机在同一局域网\n3. 或者检查防火墙是否拦截了 HBuilderX\n4. 如果切换网络环境，请重启 HBuilderX',
-                        showCancel: false,
-                        confirmText: '知道了'
-                    });
-                } else {
-                    uni.showToast({
-                        title: error.message || error.errMsg || '绑定失败，请重试',
-                        icon: 'none',
-                        duration: 3000
-                    });
-                }
+                uni.showToast({
+                    title: error.message || error.errMsg || '绑定失败，请重试',
+                    icon: 'none',
+                    duration: 3000
+                });
             } finally {
                 uni.hideLoading();
                 this.isBindingPhone = false;

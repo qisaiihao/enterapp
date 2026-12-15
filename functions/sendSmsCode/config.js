@@ -3,17 +3,11 @@
  */
 
 module.exports = {
-  // 短信服务商：'wechat' 或 'tencentcloud'
+  // 短信服务商：'tencentcloud'
   provider: 'tencentcloud',
   
   // 测试模式：true 时使用固定验证码 123456
   testMode: false,
-  
-  // 微信云开发配置
-  wechat: {
-    appid: '__UNI__your_appid', // 需要替换为实际appid
-    templateId: 'uni_sms_test'
-  },
   
   // 腾讯云 SMS 配置
   tencentcloud: {

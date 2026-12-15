@@ -1,16 +1,21 @@
 import fileUrlCache from '@/cache/core/file-url.js';
+import { resolvePreviewableStickerAvatarUrl } from '@/utils/defaultAvatar.js';
+import { saveImageToAlbum } from '@/utils/shareImage.js';
 
 const isCloudUrl = url => typeof url === 'string' && url.startsWith('cloud://');
+const isRemoteHttpUrl = url => typeof url === 'string' && /^https?:\/\//i.test(url);
+const resolvePreviewUrl = url => resolvePreviewableStickerAvatarUrl(url);
 
 /**
  * 图片预览工具，兼容事件与显式参数调用
  * @param {Object|Event} input 事件对象或参数对象
  * @param {Object} [options]
  * @param {boolean} [options.fallbackToast=true] 是否在无法预览时给出提示
+ * @param {Object} [options.longPressActions] 透传给 uni.previewImage 的长按菜单配置（App端生效）
  * @returns {Promise|false} 返回 uni.previewImage 的 Promise，失败时返回 false
  */
 function previewImage(input, options = {}) {
-    const { fallbackToast = true } = options;
+    const { fallbackToast = true, longPressActions } = options;
     const payload = normalizeInput(input);
     if (!payload.current && payload.urls.length === 0) {
         if (fallbackToast) {
@@ -19,8 +24,10 @@ function previewImage(input, options = {}) {
         return false;
     }
 
-    const urls = payload.urls.length ? payload.urls : [payload.current];
-    const current = urls.includes(payload.current) ? payload.current : urls[0];
+    const rawUrls = payload.urls.length ? payload.urls : [payload.current];
+    const urls = rawUrls.map(resolvePreviewUrl).filter(Boolean);
+    const resolvedInputCurrent = resolvePreviewUrl(payload.current);
+    const current = urls.includes(resolvedInputCurrent) ? resolvedInputCurrent : urls[0];
 
     if (!current || urls.length === 0) {
         if (fallbackToast) {
@@ -29,9 +36,20 @@ function previewImage(input, options = {}) {
         return false;
     }
 
+    const buildPreviewOptions = (resolvedCurrent, resolvedUrls) => {
+        const previewOptions = {
+            current: resolvedCurrent,
+            urls: resolvedUrls
+        };
+        if (longPressActions && typeof longPressActions === 'object') {
+            previewOptions.longPressActions = longPressActions;
+        }
+        return previewOptions;
+    };
+
     const fileIDs = urls.filter(isCloudUrl);
     if (!fileIDs.length) {
-        return uni.previewImage({ current, urls });
+        return uni.previewImage(buildPreviewOptions(current, urls));
     }
 
     // 旧个人主页快照可能保留云文件 ID，预览前通过统一缓存转换。
@@ -43,11 +61,49 @@ function previewImage(input, options = {}) {
         const resolve = url => (map && map[url]) || url;
         const resolvedCurrent = resolve(current);
         if (isCloudUrl(resolvedCurrent)) return fail();
-        return uni.previewImage({
-            current: resolvedCurrent,
-            urls: urls.map(resolve).filter(url => !isCloudUrl(url))
-        });
+        return uni.previewImage(buildPreviewOptions(
+            resolvedCurrent,
+            urls.map(resolve).filter(url => !isCloudUrl(url))
+        ));
     }, fail);
+}
+
+async function resolveDownloadableImageUrl(url) {
+    const resolved = resolvePreviewUrl(url);
+    if (!resolved) {
+        throw new Error('图片地址无效');
+    }
+    if (!isCloudUrl(resolved)) {
+        return resolved;
+    }
+    const map = await fileUrlCache.getTempUrls([resolved]);
+    const tempUrl = (map && map[resolved]) || '';
+    if (!tempUrl || isCloudUrl(tempUrl)) {
+        throw new Error('图片加载失败，请稍后重试');
+    }
+    return tempUrl;
+}
+
+function downloadRemoteImage(url) {
+    return new Promise((resolve, reject) => {
+        uni.downloadFile({
+            url,
+            success: (res) => {
+                if (res && res.statusCode === 200 && res.tempFilePath) {
+                    resolve(res.tempFilePath);
+                    return;
+                }
+                reject(new Error('图片下载失败'));
+            },
+            fail: (err) => reject(err || new Error('图片下载失败'))
+        });
+    });
+}
+
+async function saveImageUrlToAlbum(url) {
+    const targetUrl = await resolveDownloadableImageUrl(url);
+    const localPath = isRemoteHttpUrl(targetUrl) ? await downloadRemoteImage(targetUrl) : targetUrl;
+    return saveImageToAlbum(localPath);
 }
 
 /**
@@ -104,14 +160,16 @@ function safeToast(title) {
     }
 }
 
-export { previewImage };
+export { previewImage, saveImageUrlToAlbum };
 
 export default {
-    previewImage
+    previewImage,
+    saveImageUrlToAlbum
 };
 
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
-        previewImage
+        previewImage,
+        saveImageUrlToAlbum
     };
 }

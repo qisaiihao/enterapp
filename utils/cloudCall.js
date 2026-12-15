@@ -111,10 +111,6 @@ async function invokeCloudFunction(method, payload) {
         return wx.cloud.callFunction(payload.options);
     }
 
-    if (typeof uniCloud !== 'undefined' && typeof uniCloud.callFunction === 'function') {
-        return uniCloud.callFunction(payload.options);
-    }
-
     throw createError('NO_CLOUD_METHOD', 'No supported cloud function method');
 }
 

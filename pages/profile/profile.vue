@@ -371,7 +371,7 @@ import {
 import { calcBookHeight as calcBookHeightUtil } from '@/utils/bookLayout.js';
 import { extractGrowthStats } from '@/utils/growthStats.js';
 import { formatRelativeTime } from '@/utils/time.js';
-import { previewImage } from '@/utils/imagePreview.js';
+import { previewImage, saveImageUrlToAlbum } from '@/utils/imagePreview.js';
 import postGalleryMixin from '@/mixins/postGallery.js';
 import appBackgroundPageMixin from '@/mixins/appBackgroundPage.js';
 import { updateTabBarStatus } from '@/utils/tabBarCompatibility.js';
@@ -3089,10 +3089,60 @@ export default {
                 });
                 return;
             }
-            uni.previewImage({
+            previewImage({
                 current: avatarUrl,
                 urls: [avatarUrl]
+            }, {
+                longPressActions: {
+                    itemList: ['保存图像', '更改头像'],
+                    success: (data = {}) => {
+                        if (data.tapIndex === 0) {
+                            this.savePreviewAvatarToAlbum(avatarUrl);
+                            return;
+                        }
+                        if (data.tapIndex === 1) {
+                            this.openChangeAvatarFromPreview();
+                        }
+                    }
+                }
             });
+        },
+
+        async savePreviewAvatarToAlbum(avatarUrl) {
+            try {
+                uni.showLoading({ title: '保存中...', mask: true });
+                await saveImageUrlToAlbum(avatarUrl);
+                uni.hideLoading();
+                uni.showToast({
+                    title: '已保存到相册',
+                    icon: 'success'
+                });
+            } catch (err) {
+                uni.hideLoading();
+                const errMsg = (err && (err.message || err.errMsg)) || '';
+                if (errMsg.includes('cancel')) {
+                    return;
+                }
+                uni.showToast({
+                    title: errMsg.includes('未授权') ? '请先授权相册权限' : '保存失败，请重试',
+                    icon: 'none'
+                });
+            }
+        },
+
+        openChangeAvatarFromPreview() {
+            const navigate = () => {
+                uni.navigateTo({
+                    url: '/pages-user/profile-edit/profile-edit?action=changeAvatar'
+                });
+            };
+            if (typeof uni.closePreviewImage === 'function') {
+                uni.closePreviewImage({
+                    complete: () => setTimeout(navigate, 120)
+                });
+                return;
+            }
+            navigate();
         },
 
         // 处理标签点击

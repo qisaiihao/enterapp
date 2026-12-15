@@ -321,6 +321,16 @@
       "root": "./functions/syncUserPostsMetadata",
       "installDependency": true,
       "params": {}
+    },
+    {
+      "name": "registerUser",
+      "timeout": 3,
+      "memory": 128,
+      "runtime": "Nodejs10.15",
+      "handler": "index.main",
+      "root": "./functions/registerUser",
+      "installDependency": true,
+      "params": {}
     }
   ],
   "framework": {
@@ -795,7 +805,8 @@
               "name": "registerUser",
               "root": "./functions/registerUser",
               "timeout": 3,
-              "memory": 128
+              "memory": 128,
+              "installDependency": true
             },
             {
               "name": "resetPassword",

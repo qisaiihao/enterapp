@@ -32,16 +32,15 @@
     <template v-if="isIosApp">
       <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">1. 相机：用于拍摄头像、诗图或拼贴素材；</text>
       <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">2. 相册：用于选择图片上传，以及保存图片、诗卡到相册；</text>
-      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">3. 无线数据与网络：用于加载内容、同步数据及支持运营商本机号码认证；</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">3. 无线数据与网络：用于加载内容与同步数据；</text>
       <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">4. 触感反馈：用于部分操作的震动反馈。</text>
     </template>
     <template v-else>
       <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">1. 相机：用于拍摄头像、诗图或拼贴素材；</text>
       <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">2. 相册与存储：用于选择图片上传，以及保存图片、诗卡到相册；</text>
-      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">3. 电话状态：用于运营商一键登录时的本机号码认证；</text>
-      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">4. 网络与 Wi-Fi 状态：用于判断网络情况并加载内容；</text>
-      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">5. 震动：用于部分操作的触感反馈；</text>
-      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">6. 应用安装：用于 Android 端应用内版本更新安装。</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">3. 网络与 Wi-Fi 状态：用于判断网络情况并加载内容；</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">4. 震动：用于部分操作的触感反馈；</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">5. 应用安装：用于 Android 端应用内版本更新安装。</text>
     </template>
     <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">您可以在系统设置中随时关闭上述权限；关闭后对应的功能可能无法使用，但不影响其他功能的正常使用。</text>
 
@@ -77,18 +76,16 @@
     <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">本应用接入了以下第三方服务，其个人信息处理行为适用各自的隐私政策：</text>
     <template v-if="isIosApp">
       <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">1. 腾讯云开发（CloudBase）：提供云函数、云数据库、云存储服务；</text>
-      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">2. 运营商一键登录服务：提供本机号码认证与手机号绑定；</text>
-      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">3. 短信服务商：用于向您发送验证码短信；</text>
-      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">4. 内容安全审核服务：用于对用户发布的文本和图片进行合规检测；</text>
-      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">5. DCloud uni-app 运行框架：提供应用运行环境，用于保障应用稳定性与兼容性。</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">2. 短信服务商：用于向您发送验证码短信；</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">3. 内容安全审核服务：用于对用户发布的文本和图片进行合规检测；</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">4. DCloud uni-app 运行框架：提供应用运行环境，用于保障应用稳定性与兼容性。</text>
     </template>
     <template v-else>
       <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">1. 腾讯云开发（CloudBase）：提供云函数、云数据库、云存储服务；</text>
       <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">2. 微信开放平台：提供微信登录及内容安全能力；</text>
-      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">3. 运营商一键登录服务：提供手机号一键登录及号码认证；</text>
-      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">4. GitHub：提供第三方账号登录（可选）；</text>
-      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">5. 短信服务商：用于向您发送验证码短信。</text>
-      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">6. DCloud uni-app 运行框架：提供跨端运行环境；为区分设备与排查兼容性问题，可能读取设备标识符（HarmonyOS 上为 OAID），其处理目的与方式见本政策第一条。</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">3. GitHub：提供第三方账号登录（可选）；</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">4. 短信服务商：用于向您发送验证码短信；</text>
+      <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">5. DCloud uni-app 运行框架：提供跨端运行环境；为区分设备与排查兼容性问题，可能读取设备标识符（HarmonyOS 上为 OAID），其处理目的与方式见本政策第一条。</text>
     </template>
     <text class="legal-paragraph" :selectable="selectable" :user-select="selectable">我们仅会出于本政策所述目的，与上述服务商共享必要的信息。</text>
 

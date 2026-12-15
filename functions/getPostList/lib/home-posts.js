@@ -34,8 +34,8 @@ function homePostCandidates(db, baseFilter, { limit, excludePostIds, previousPos
   const size = Math.min(50, Math.max(1, Math.floor(Number(limit) || 10)));
   const used = new Set(validPostIds(excludePostIds));
   const previous = validPostIds(previousPostIds).slice(0, 10);
-  const query = (repeatPreviousOnly = false) => {
-    const ids = [...new Set(repeatPreviousOnly ? used : [...used, ...previous])];
+  const query = (repeatPreviousOnly = false, extraExcludeIds = []) => {
+    const ids = [...new Set(repeatPreviousOnly ? used : [...used, ...previous, ...extraExcludeIds])];
     const conditions = [baseFilter];
     if (repeatPreviousOnly) conditions.push({ _id: db.command.in(previous) });
     for (let index = 0; index < ids.length; index += 100) {
@@ -61,6 +61,7 @@ async function randomHomePosts(db, baseFilter, options) {
 
 async function mixedHomePosts(db, baseFilter, options) {
   const { size, used, query, fillFromPrevious } = homePostCandidates(db, baseFilter, options);
+  const liked = validPostIds(options && options.likedPostIds);
   const groups = Math.floor(size / 10);
   const latestSize = size - groups * 4;
   const latest = await rankedHomePosts(query(), { limit: latestSize });
@@ -70,7 +71,7 @@ async function mixedHomePosts(db, baseFilter, options) {
   let hot = [];
   let random = [];
   try {
-    const result = await query().match({ votes: db.command.gt(0) })
+    const result = await query(false, liked).match({ votes: db.command.gt(0) })
       .sort({ votes: -1, createTime: -1, _id: -1 }).limit(groups).end();
     hot = result.list || [];
     hot.forEach(post => used.add(post._id));
@@ -78,7 +79,7 @@ async function mixedHomePosts(db, baseFilter, options) {
     console.warn('[getPostList] 广场高赞查询失败，使用其他帖子补齐', error);
   }
   try {
-    random = await sampleHomePosts(query(), { limit: groups * 3 });
+    random = await sampleHomePosts(query(false, liked), { limit: groups * 3 });
     random.forEach(post => used.add(post._id));
   } catch (error) {
     console.warn('[getPostList] 广场随机抽样失败，使用其他帖子补齐', error);

@@ -4,14 +4,8 @@
  */
 
 const SMS_CONFIG = {
-  // 短信服务提供商：'unicloud' 或 'tencentcloud'
+  // 短信服务提供商：'tencentcloud'
   provider: 'tencentcloud',
-  
-  // uniCloud 云函数配置
-  unicloud: {
-    sendFunctionName: 'sendSmsCode',
-    verifyFunctionName: 'verifySmsCode'
-  },
   
   // 腾讯云云函数配置（微信云开发）
   tencentcloud: {
@@ -57,19 +51,6 @@ async function sendSmsCode(phone, scene = 'binding') {
   
   console.log(`📱 [SMS] 使用 ${funcInfo.provider} 发送短信`);
   
-  // #ifdef APP-PLUS || APP-HARMONY
-  if (funcInfo.provider === 'unicloud') {
-    // 调用 uniCloud 云函数（仅 APP 环境支持）
-    return await uniCloud.callFunction({
-      name: funcInfo.name,
-      data: {
-        phone: phone,
-        scene: scene
-      }
-    });
-  }
-  // #endif
-  
   if (funcInfo.provider === 'tencentcloud') {
     // 调用微信云开发云函数
     return await wx.cloud.callFunction({
@@ -95,20 +76,6 @@ async function verifySmsCode(phone, code, scene = 'binding') {
   const funcInfo = getSmsFunction('verify');
   
   console.log(`🔍 [SMS] 使用 ${funcInfo.provider} 验证短信`);
-  
-  // #ifdef APP-PLUS || APP-HARMONY
-  if (funcInfo.provider === 'unicloud') {
-    // 调用 uniCloud 云函数（仅 APP 环境支持）
-    return await uniCloud.callFunction({
-      name: funcInfo.name,
-      data: {
-        phone: phone,
-        code: code,
-        scene: scene
-      }
-    });
-  }
-  // #endif
   
   if (funcInfo.provider === 'tencentcloud') {
     // 调用微信云开发云函数

@@ -229,9 +229,9 @@ export default {
 .poem-text-editor { width: 100%; min-width: 0; }
 .content-input-wrapper > .poem-text-editor { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .content-input-wrapper > .poem-text-editor .poem-native-editor { flex: 1; height: auto; min-height: 200rpx; }
-.poem-native-editor { margin-top: 16rpx; width: 100%; height: 766rpx; min-height: 260rpx; padding: 48rpx; box-sizing: border-box; border-radius: 20rpx; background: var(--app-input-bg, #e8e8e8); color: var(--app-primary-text, #333); line-height: 1.36; font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
-.poem-native-editor .ql-container { font-size: inherit; }
-.poem-native-editor .ql-editor { padding: 0 0 2px; line-height: 1.36; white-space: pre-wrap; }
+.poem-native-editor { margin-top: 16rpx; width: 100%; height: 766rpx; min-height: 260rpx; padding: 48rpx; box-sizing: border-box; border-radius: 20rpx; background: var(--app-input-bg, #e8e8e8); color: var(--app-primary-text, #333); line-height: 1.36; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif; }
+.poem-native-editor .ql-container { font-size: inherit; font-family: inherit; }
+.poem-native-editor .ql-editor { padding: 0 0 2px; line-height: 1.36; white-space: pre-wrap; font-family: inherit; }
 .poem-native-editor .ql-editor p { margin: 0; white-space: pre-wrap; }
 .poem-native-editor .ql-editor.ql-blank::before { left: 0; right: 0; font-style: normal; color: var(--app-input-placeholder, #aaa); }
 .editor-footnote { display: flex; justify-content: space-between; flex-shrink: 0; gap: 16rpx; padding: 16rpx 8rpx 0; color: var(--app-muted-text, #999); font-size: 20rpx; }

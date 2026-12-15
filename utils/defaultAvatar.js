@@ -112,6 +112,19 @@ function resolveStickerAvatarSource(url) {
     return `${STICKER_AVATAR_LOCAL_BASE_PATH}${fileName}`;
 }
 
+function resolvePreviewableStickerAvatarUrl(url) {
+    const normalized = normalizeStickerAvatarPath(url);
+    if (!isStickerAvatar(normalized)) {
+        return typeof url === 'string' ? url.trim() : '';
+    }
+    const fileName = getStickerAvatarFileName(normalized);
+    if (!isKnownStickerAvatarFileName(fileName)) {
+        return normalized;
+    }
+    // 预览/长按保存统一使用云端 HTTPS 地址，避免 App/小程序原生预览器无法将包内 /static/ 资源写入系统相册。
+    return `${STICKER_AVATAR_CLOUD_BASE_URL}${fileName}`;
+}
+
 function isLegacyDefaultAvatar(url) {
     const normalized = normalizeAvatarUrl(url);
     return !normalized || LEGACY_DEFAULT_AVATAR_PATHS.includes(normalized);
@@ -202,6 +215,7 @@ export {
     LEGACY_DEFAULT_AVATAR_PATHS,
     normalizeStickerAvatarPath,
     resolveStickerAvatarSource,
+    resolvePreviewableStickerAvatarUrl,
     isStickerAvatar,
     isLegacyDefaultAvatar,
     needsDefaultAvatar,
@@ -223,6 +237,7 @@ export default {
     LEGACY_DEFAULT_AVATAR_PATHS,
     normalizeStickerAvatarPath,
     resolveStickerAvatarSource,
+    resolvePreviewableStickerAvatarUrl,
     isStickerAvatar,
     isLegacyDefaultAvatar,
     needsDefaultAvatar,
@@ -245,6 +260,7 @@ if (typeof module !== 'undefined' && module.exports) {
         LEGACY_DEFAULT_AVATAR_PATHS,
         normalizeStickerAvatarPath,
         resolveStickerAvatarSource,
+        resolvePreviewableStickerAvatarUrl,
         isStickerAvatar,
         isLegacyDefaultAvatar,
         needsDefaultAvatar,

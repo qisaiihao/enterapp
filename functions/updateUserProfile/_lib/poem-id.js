@@ -20,8 +20,9 @@ async function assertAvailable(db, poemId, ownUserId) {
     return ownUserId ? data.some(user => user._id !== ownUserId) : data.length > 0;
   }
 
-  // 旧版身份查询也会识别小写字段 poemid。
-  if (await hasOtherUser('poemId') || await hasOtherUser('poemid')) {
+  // 旧版身份查询也会识别小写字段 poemid，并行查重减少云函数耗时。
+  const [hasCamel, hasLower] = await Promise.all([hasOtherUser('poemId'), hasOtherUser('poemid')]);
+  if (hasCamel || hasLower) {
     throw poemIdError('POEM_ID_EXISTS');
   }
 }

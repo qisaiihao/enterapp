@@ -133,7 +133,8 @@ test('client has no uniCloud update fallback and update check bypasses business 
   assert.ok(!client.includes('uniCloud'));
   assert.match(client, /cloudCall\('checkAppUpdate'/);
   const main = fs.readFileSync('main.js', 'utf8');
-  assert.match(main, /'getPhoneNumberByToken', 'checkAppUpdate'\]\.includes/);
+  assert.ok(!main.includes('uniCloud'));
+  assert.match(main, /'getOpenId', 'checkAppUpdate'\]\.includes/);
 });
 test('publish rejects a corrupted CDN file and only publishes the verified revision', async () => {
   const { db, records } = memoryDB();

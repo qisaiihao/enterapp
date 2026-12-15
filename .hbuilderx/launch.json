@@ -7,25 +7,6 @@
             "type" : "uni-app:app-android"
         },
         {
-            "app" : {
-                "launchtype" : "remote"
-            },
-            "app-harmony" : {
-                "launchtype" : "local"
-            },
-            "default" : {
-                "launchtype" : "local"
-            },
-            "h5" : {
-                "launchtype" : "remote"
-            },
-            "mp-weixin" : {
-                "launchtype" : "local"
-            },
-            "provider" : "aliyun",
-            "type" : "uniCloud"
-        },
-        {
             "customPlaygroundType" : "local",
             "playground" : "custom",
             "type" : "uni-app:app-ios"

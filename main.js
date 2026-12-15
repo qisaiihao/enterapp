@@ -137,7 +137,7 @@ function normalizeCloudCallOptions(options = {}) {
 }
 
 async function resolveOpenidForCall(functionName) {
-  if (['login', 'getOpenId', 'getPhoneNumberByToken', 'checkAppUpdate'].includes(functionName)) {
+  if (['login', 'getOpenId', 'checkAppUpdate'].includes(functionName)) {
     return { openid: null, allowed: true };
   }
 
@@ -155,38 +155,6 @@ async function resolveOpenidForCall(functionName) {
 
   return { openid, allowed: true };
 }
-
-// #ifdef APP-PLUS || APP-HARMONY
-if (typeof uniCloud !== 'undefined' && typeof uniCloud.callFunction === 'function') {
-  const originalUniCloudCallFunction = uniCloud.callFunction.bind(uniCloud);
-  uniCloud.callFunction = async function(options = {}) {
-    const normalizedOptions = normalizeCloudCallOptions(options);
-    const name = normalizedOptions.name;
-    if (!name || options.__skipOpenidGuard) {
-      return originalUniCloudCallFunction(normalizedOptions);
-    }
-
-    const { openid, allowed } = await resolveOpenidForCall(name);
-    if (!allowed) {
-      const error = new Error('NO_OPENID');
-      error.code = 'NO_OPENID';
-      if (typeof normalizedOptions.fail === 'function') {
-        normalizedOptions.fail(error);
-      }
-      if (typeof normalizedOptions.complete === 'function') {
-        normalizedOptions.complete(error);
-      }
-      throw error;
-    }
-
-    const data = Object.assign({}, normalizedOptions.data || {});
-    if (openid && !data.openid) {
-      data.openid = openid;
-    }
-    return originalUniCloudCallFunction(Object.assign({}, normalizedOptions, { data }));
-  };
-}
-// #endif
 
 // #ifdef H5 || APP-PLUS || APP-HARMONY
 if (runtimeTcb && typeof runtimeTcb.callFunction === 'function') {

@@ -155,7 +155,7 @@ export default {
             this.$emit('avatar-error', event);
         },
         onAvatarClick() {
-            this.$emit('avatar-click', this.userInfo?.avatarUrl || '');
+            this.$emit('avatar-click', this.avatarSrc || this.userInfo?.avatarUrl || '');
         }
     }
 };

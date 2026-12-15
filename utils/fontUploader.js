@@ -62,12 +62,23 @@ async function uploadFontFiles() {
         try {
             console.log(`上传字体: ${font.cloudPath}`);
             
-            // 这里需要使用腾讯云SDK或云开发API
-            // 示例使用云开发存储API
-            const result = await uniCloud.uploadFile({
-                filePath: font.localPath,
-                cloudPath: font.cloudPath
-            });
+            // 使用腾讯云开发存储 API 上传
+            const app = typeof getApp === 'function' ? getApp() : null;
+            const tcb = app && app.$tcb;
+            let result;
+            if (tcb && typeof tcb.uploadFile === 'function') {
+                result = await tcb.uploadFile({
+                    cloudPath: font.cloudPath,
+                    filePath: font.localPath
+                });
+            } else if (typeof wx !== 'undefined' && wx.cloud && typeof wx.cloud.uploadFile === 'function') {
+                result = await wx.cloud.uploadFile({
+                    cloudPath: font.cloudPath,
+                    filePath: font.localPath
+                });
+            } else {
+                throw new Error('未找到可用的腾讯云存储上传能力');
+            }
             
             if (result.fileID) {
                 console.log(`✅ ${font.cloudPath} 上传成功:`, result.fileID);

@@ -75,14 +75,17 @@ function runtime(platform = 'APP-PLUS', options = {}, file = 'pages/register/reg
   async function cloud(name, data) {
     calls.push({ name, data });
     switch (name) {
-      case 'registerUser': return { result: { success: true, openid: 'new-openid', userInfo: { _id: 'new-user', ...data } } };
-      case 'getPhoneNumberByToken': return options.phoneResult || { result: { code: 0, phoneNumber: phone } };
+      case 'registerUser':
+        if (options.registerError) throw options.registerError;
+        return options.registerResult || { result: { success: true, openid: 'new-openid', userInfo: { _id: 'new-user', ...data } } };
       case 'verifySmsCode':
         if (options.verifyError) throw options.verifyError;
         if (options.verifyPromise) return options.verifyPromise;
         return options.verifyResult || { result: { success: true } };
       case 'sendSmsCode': return options.sendResult || { result: { success: true } };
-      case 'loginWithCredentials': return { result: { success: true, userInfo: existingUser } };
+      case 'loginWithCredentials':
+        if (options.loginError) throw options.loginError;
+        return options.loginResult || { result: { success: true, openid: existingUser._openid, userInfo: existingUser } };
       case 'updateUser': return { result: { success: true } };
       default: throw new Error(`Unexpected cloud call: ${name}`);
     }
@@ -91,7 +94,11 @@ function runtime(platform = 'APP-PLUS', options = {}, file = 'pages/register/reg
     uni, wx: { cloud: { auth: () => auth } }, getApp: () => ({ globalData: appState }),
     getCurrentPlatform: () => ({ 'APP-PLUS': 'app', 'APP-HARMONY': 'app-harmony', H5: 'h5', 'MP-WEIXIN': 'mp-weixin' })[platform],
     cloudCall: cloud,
-    uniCloud: { callFunction: data => cloud(data.name, data.data) },
+    ensureRuntimeOpenid: async (opts = {}) => {
+      if (typeof options.ensureRuntimeOpenid === 'function') return options.ensureRuntimeOpenid(opts);
+      return options.runtimeOpenid || 'anonymous_runtime_openid';
+    },
+    uniCloud: { callFunction() { throw new Error('uniCloud must not be called'); } },
     applyAuthenticatedUserSession: async (userInfo, data) => sessions.push({ userInfo, ...data }),
     needsProfileSetup: () => false,
     getAppState: () => appState, getOpenid: () => appState.openid,
@@ -173,21 +180,27 @@ async function appRegistrationTests() {
     }
   }
 
-  const harmony = runtime('APP-HARMONY');
-  await harmony.state.onRegister();
-  assert.equal(harmony.state.isApp, true);
-  assert.equal(harmony.state.showBindPhoneModal, true, 'Harmony registration opens SMS binding when one-click is unsupported');
-  assert.equal(harmony.oneClickCalls, 0);
-  assert.equal(harmony.registrations.length, 0);
-  harmony.state.smsPhoneNumber = phone;
-  await harmony.state.sendBindSmsCodeForRegister();
-  harmony.state.smsCode = '123456';
-  await harmony.state.handleBindPhoneForRegister();
-  await settle();
-  assert.equal(harmony.authCalls, 1, 'Harmony registration authenticates with CloudBase after SMS verification');
-  assert.equal(harmony.registrations.length, 1);
-  assert.equal(harmony.registrations[0].data.phoneNumber, phone);
-  assert.equal(harmony.sessions.length, 1);
+  for (const platform of ['APP-PLUS', 'APP-HARMONY']) {
+    const appReg = runtime(platform);
+    await appReg.state.onRegister();
+    assert.equal(appReg.state.isApp, true);
+    assert.equal(appReg.state.showBindPhoneModal, true, `${platform} registration opens SMS binding directly without one-click login`);
+    assert.equal(appReg.oneClickCalls, 0);
+    assert.equal(appReg.registrations.length, 0);
+    appReg.state.smsPhoneNumber = phone;
+    await appReg.state.sendBindSmsCodeForRegister();
+    appReg.state.smsCode = '123456';
+    await appReg.state.handleBindPhoneForRegister();
+    await settle();
+    assert.equal(appReg.authCalls, 1, `${platform} registration authenticates with CloudBase after SMS verification`);
+    assert.equal(appReg.registrations.length, 1);
+    assert.equal(appReg.registrations[0].data.phoneNumber, phone);
+    assert.equal(appReg.sessions.length, 1);
+    assert.equal(appReg.state.isRegistering, false);
+    appReg.flushNavigation();
+    assert.deepEqual(appReg.navigation, [destination]);
+    assert.equal(appReg.calls.find(call => call.name === 'verifySmsCode').data.scene, 'binding');
+  }
 
   const dismissed = runtime();
   Object.assign(dismissed.state, { showBindPhoneModal: true, smsPhoneNumber: phone, smsCode: '123456' });
@@ -205,21 +218,6 @@ async function appRegistrationTests() {
   assert.deepEqual(dismissed.navigation, []);
 
   for (const options of [
-    { oneClickError: { errMsg: 'login:fail cancel' } },
-    { oneClickResult: {} },
-    { phoneResult: { result: { code: -1, message: '获取手机号失败' } } }
-  ]) {
-    const failed = runtime('APP-PLUS', options);
-    await failed.state.onRegister();
-    await settle();
-    assert.equal(failed.oneClickCalls, 1, 'App registration first attempts one-click binding');
-    assert.equal(failed.state.showBindPhoneModal, true, 'one-click failure/cancellation falls back to SMS');
-    assert.equal(failed.state.phoneNumber, '');
-    assert.equal(failed.registrations.length, 0);
-    assert.equal(failed.state.isGettingPhone, false);
-  }
-
-  for (const options of [
     { verifyResult: { result: { success: false, message: '验证码错误' } } },
     { verifyError: new Error('network failure') }
   ]) {
@@ -235,23 +233,6 @@ async function appRegistrationTests() {
   missingCode.state.smsPhoneNumber = phone;
   await missingCode.state.handleBindPhoneForRegister();
   assert.equal(missingCode.calls.length, 0, 'an incomplete code does not verify or register');
-
-  for (const method of ['oneclick', 'sms']) {
-    const success = runtime();
-    if (method === 'oneclick') await success.state.onRegister();
-    else {
-      Object.assign(success.state, { showBindPhoneModal: true, smsPhoneNumber: phone, smsCode: '123456' });
-      await success.state.handleBindPhoneForRegister();
-    }
-    await settle();
-    assert.equal(success.registrations.length, 1, `${method} verified phone completes registration once`);
-    assert.equal(success.registrations[0].data.phoneNumber, phone);
-    assert.equal(success.sessions.length, 1);
-    assert.equal(success.state.isRegistering, false);
-    success.flushNavigation();
-    assert.deepEqual(success.navigation, [destination]);
-    if (method === 'sms') assert.equal(success.calls.find(call => call.name === 'verifySmsCode').data.scene, 'binding');
-  }
 }
 
 async function unchangedPlatformTests() {
@@ -357,6 +338,43 @@ async function existingAccountTests() {
   assert.deepEqual(github.navigation, [destination]);
 }
 
-Promise.resolve().then(appRegistrationTests).then(smsVerificationSnapshotTests).then(unchangedPlatformTests).then(existingAccountTests).then(() => {
-  console.log('[test-register-phone-policy] PASS: App/Harmony phone requirement, cancel/skip guards, one-click/SMS success and failure, verification snapshots and busy UI, H5/MP compatibility, and existing account login/GitHub binding');
+async function registrationResilienceTests() {
+  // 1. App/Harmony 注册前确保匿名 openid 可用（支持 force 重试），避免传空 openid 导致 NO_OPENID。
+  let openidAttempts = 0;
+  const bootstrapped = runtime('APP-PLUS', {
+    ensureRuntimeOpenid: async (opts) => {
+      openidAttempts++;
+      return opts && opts.force ? 'anonymous_forced_openid' : null;
+    }
+  });
+  Object.assign(bootstrapped.state, { showBindPhoneModal: true, smsPhoneNumber: phone, smsCode: '123456' });
+  await bootstrapped.state.handleBindPhoneForRegister();
+  assert.equal(openidAttempts, 2, 'registration retries ensureRuntimeOpenid with force when initial attempt returns null');
+  assert.equal(bootstrapped.registrations.length, 1);
+  assert.equal(bootstrapped.registrations[0].data.openid, 'anonymous_forced_openid');
+
+  // 2. registerUser 超时抛错但账号已入库时，通过 loginWithCredentials 静默兜底完成注册登录。
+  const recovered = runtime('APP-PLUS', {
+    registerError: new Error('timeout'),
+    loginResult: { result: { success: true, openid: 'created-openid', userInfo: { _id: 'created-user', _openid: 'created-openid', poemId: 'new-poet' } } }
+  });
+  Object.assign(recovered.state, { showBindPhoneModal: true, smsPhoneNumber: phone, smsCode: '123456' });
+  await recovered.state.handleBindPhoneForRegister();
+  assert.equal(recovered.sessions.length, 1, 'timeout after DB write recovers via silent credential check');
+  assert.equal(recovered.sessions[0].openid, 'created-openid');
+  recovered.flushNavigation();
+  assert.deepEqual(recovered.navigation, [destination]);
+
+  // 3. 手机号已注册时清空已暂存的 phoneNumber，允许用户取消去登录后重新绑定其他号码。
+  const phoneExists = runtime('APP-PLUS', {
+    registerResult: { result: { success: false, code: 'PHONE_ALREADY_EXISTS', message: '该手机号已注册，请直接登录' } }
+  });
+  Object.assign(phoneExists.state, { showBindPhoneModal: true, smsPhoneNumber: phone, smsCode: '123456' });
+  await phoneExists.state.handleBindPhoneForRegister();
+  assert.equal(phoneExists.state.phoneNumber, '', 'PHONE_ALREADY_EXISTS clears bound phone so user can choose another number');
+  assert.equal(phoneExists.sessions.length, 0);
+}
+
+Promise.resolve().then(appRegistrationTests).then(smsVerificationSnapshotTests).then(unchangedPlatformTests).then(existingAccountTests).then(registrationResilienceTests).then(() => {
+  console.log('[test-register-phone-policy] PASS: App/Harmony SMS phone requirement, cancel/skip guards, verification snapshots and busy UI, H5/MP compatibility, existing account login/GitHub binding, and registration resilience');
 }).catch(error => { console.error(error); process.exitCode = 1; });

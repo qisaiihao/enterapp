@@ -5,48 +5,6 @@
 const tencentcloud = require('tencentcloud-sdk-nodejs-sms');
 
 /**
- * 微信云开发短信服务
- */
-class WechatSmsProvider {
-  constructor(config) {
-    this.appid = config.appid;
-    this.templateId = config.templateId;
-  }
-
-  async sendVerificationCode(phone, code) {
-    console.log('📱 [WechatSms] 发送短信，手机号:', phone.substring(0, 3) + '****');
-    
-    const result = await uniCloud.sendSms({
-      appid: this.appid,
-      phone: phone,
-      templateId: this.templateId,
-      data: {
-        code: code,
-        time: '5分钟'
-      }
-    });
-
-    if (result.code === 0) {
-      return {
-        success: true,
-        message: '发送成功',
-        requestId: result.requestId || ''
-      };
-    } else {
-      return {
-        success: false,
-        message: result.message || '发送失败',
-        errorCode: result.code
-      };
-    }
-  }
-
-  getProviderName() {
-    return 'WechatCloud';
-  }
-}
-
-/**
  * 腾讯云 SMS 服务
  */
 class TencentCloudSmsProvider {
@@ -173,11 +131,9 @@ class TencentCloudSmsProvider {
  */
 class SmsProviderFactory {
   static createProvider(config) {
-    const provider = config.provider || 'wechat';
+    const provider = config.provider || 'tencentcloud';
 
     switch (provider) {
-      case 'wechat':
-        return new WechatSmsProvider(config.wechat);
       case 'tencentcloud':
         if (!config.tencentcloud.secretId || !config.tencentcloud.secretKey) {
           throw new Error('腾讯云配置错误：缺少 SecretId 或 SecretKey，请在云开发控制台设置环境变量 TENCENT_SECRET_ID 和 TENCENT_SECRET_KEY');

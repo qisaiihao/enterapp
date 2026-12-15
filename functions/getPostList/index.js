@@ -132,6 +132,35 @@ async function checkRateLimit(openid) {
   }
 }
 
+async function getLikedPostIds(db, openid) {
+  const batchSize = 100;
+  const maxBatches = 10;
+  const likedIds = [];
+  const seen = new Set();
+  try {
+    for (let batch = 0; batch < maxBatches; batch++) {
+      const res = await db.collection('votes_log')
+        .where({ _openid: openid, type: 'post' })
+        .orderBy('createTime', 'desc')
+        .skip(batch * batchSize)
+        .limit(batchSize)
+        .field({ postId: true })
+        .get();
+      const rows = res && Array.isArray(res.data) ? res.data : [];
+      for (const row of rows) {
+        if (row && typeof row.postId === 'string' && row.postId && row.postId.length <= 128 && !seen.has(row.postId)) {
+          seen.add(row.postId);
+          likedIds.push(row.postId);
+        }
+      }
+      if (rows.length < batchSize) break;
+    }
+  } catch (error) {
+    console.warn('[getPostList] 查询用户已点赞帖子失败，降级不排除已点赞内容', error);
+  }
+  return likedIds;
+}
+
 // 云函数入口函数
 exports.main = async (event, context) => {
   const { excludePostIds, previousPostIds, ...queryParams } = event;
@@ -345,7 +374,9 @@ exports.main = async (event, context) => {
       const selectHomePosts = event.homeRandom === true ? randomHomePosts : mixedHomePosts;
       const selectPoems = event.randomPoems === true ? randomPoems : originalPoems;
       const selectPosts = enableHomeMix ? selectHomePosts : selectPoems;
-      posts = await selectPosts(db, feedConditions, { limit, excludePostIds: excludePostIds || [], previousPostIds });
+      const needsLikedPostIds = selectPosts === mixedHomePosts || selectPosts === originalPoems;
+      const likedPostIds = needsLikedPostIds ? await getLikedPostIds(db, openid) : [];
+      posts = await selectPosts(db, feedConditions, { limit, excludePostIds: excludePostIds || [], previousPostIds, likedPostIds });
     } else if (enableHomeRanking) {
       posts = await rankedHomePosts(query, { skip, limit });
     } else if (enableRandomMix) {

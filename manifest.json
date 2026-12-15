@@ -2,8 +2,8 @@
     "name" : "poementer",
     "appid" : "__UNI__E0A1A41",
     "description" : "S",
-    "versionName" : "1.8.5",
-    "versionCode" : 185,
+    "versionName" : "1.8.6",
+    "versionCode" : 186,
     "transformPx" : false,
     "app-plus" : {
         "usingComponents" : true,
@@ -34,8 +34,7 @@
         "modules" : {
             "Camera" : {},
             "File" : {},
-            "IO" : {},
-            "OAuth" : {}
+            "IO" : {}
         },
         "distribute" : {
             "splashscreen" : {
@@ -100,11 +99,7 @@
                     "NSPhotoLibraryUsageDescription" : "保存分享图片到相册"
                 }
             },
-            "sdkConfigs" : {
-                "oauth" : {
-                    "univerify" : {}
-                }
-            },
+            "sdkConfigs" : {},
             "icons" : {
                 "android" : {
                     "hdpi" : "unpackage/res/icons/72x72.png",
@@ -140,10 +135,6 @@
         },
         "uniStatistics" : {
             "enable" : false
-        },
-        "uniCloud" : {
-            "service" : "poementer",
-            "version" : "1.0.0"
         }
     },
     "quickapp" : {},

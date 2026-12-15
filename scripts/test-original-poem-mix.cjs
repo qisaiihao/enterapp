@@ -11,7 +11,7 @@ cloud.init({ env: 'original-mix-test' });
 const quiet = { log() {}, warn() {}, error() {} };
 
 function service(posts, random = () => 0.37, options = {}) {
-  const mem = memoryDb({ posts, users: [], votes_log: [] }, cloud.database().command, { ...options, random });
+  const mem = memoryDb({ posts, users: [], votes_log: options.votes_log || [] }, cloud.database().command, { ...options, random });
   const filename = path.resolve(__dirname, '../functions/getPostList/index.js');
   const localRequire = createRequire(filename);
   const scope = { exports: {}, Date, console: quiet, require(id) {
@@ -84,6 +84,31 @@ async function testServer() {
   const manySeen = [...Array.from({ length: 120 }, (_, i) => `seen-${i}`), ...first.map(row => row._id)];
   const afterMany = await app.run({ excludePostIds: manySeen });
   assert.ok(afterMany.every(row => !manySeen.includes(row._id)), 'long reading sessions preserve exclusions across query chunks');
+
+  const likedPool = [
+    ...Array.from({ length: 6 }, (_, i) => post(`fresh-${i}`, i)),
+    ...Array.from({ length: 10 }, (_, i) => post(`archive-${i}`, 100 + i))
+  ];
+  const viewerLiked = new Set(['fresh-0', 'archive-0', 'archive-1', 'archive-2', 'archive-3', 'archive-4', 'archive-5']);
+  const votes_log = [
+    ...[...viewerLiked].map((postId, i) => ({ _id: `vl-${i}`, _openid: 'viewer', postId, type: 'post', createTime: new Date(2000000000000 - i * 1000) })),
+    { _id: 'vl-other', _openid: 'other-user', postId: 'archive-6', type: 'post', createTime: new Date(2000000000000) },
+    { _id: 'vl-comment', _openid: 'viewer', postId: 'archive-7', type: 'comment', createTime: new Date(2000000000000) }
+  ];
+  const likedApp = service(likedPool, () => 0.999, { votes_log });
+  const likedFirst = await likedApp.run();
+  assert.deepEqual([0, 1, 2, 5, 6, 7].map(i => likedFirst[i]._id), ['fresh-0', 'fresh-1', 'fresh-2', 'fresh-3', 'fresh-4', 'fresh-5'], 'newest slots keep liked poems in chronological order');
+  assert.deepEqual(insertedSlots.map(i => likedFirst[i]._id).sort(), ['archive-6', 'archive-7', 'archive-8', 'archive-9'], 'random insertion slots avoid poems liked by the viewer');
+
+  const mostlyLikedLog = likedPool.filter(p => p._id !== 'archive-9').map((p, i) => ({
+    _id: `ml-${i}`, _openid: 'viewer', postId: p._id, type: 'post', createTime: new Date(2000000000000 - i * 1000)
+  }));
+  const fallbackApp = service(likedPool, () => 0.999, { votes_log: mostlyLikedLog });
+  const fb1 = await fallbackApp.run();
+  assert.equal(fb1.length, 10, 'falls back to recent poems when fewer than 4 unliked candidates remain');
+  assert.ok(fb1.some(row => row._id === 'archive-9'), 'still includes the remaining unliked poem in random insertion');
+  const fb2 = await fallbackApp.run({ skip: 10, excludePostIds: fb1.map(r => r._id) });
+  assert.deepEqual([...fb1, ...fb2].map(r => r._id).sort(), likedPool.map(r => r._id).sort(), 'pagination still visits every eligible poem when most are liked');
 }
 
 async function testCache() {

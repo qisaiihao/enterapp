@@ -9,8 +9,8 @@ const { load, fakeTime, deferred, drain } = require('./test-splash-startup.cjs')
 cloud.init({ env: 'home-ranking-test' });
 const quiet = { log() {}, warn() {}, error() {} };
 
-function createHomeFeed(posts, options) {
-  const mem = memoryDb({ posts, users: [], votes_log: [] }, cloud.database().command, options);
+function createHomeFeed(posts, options = {}) {
+  const mem = memoryDb({ posts, users: [], votes_log: options.votes_log || [] }, cloud.database().command, options);
   const filename = path.resolve(__dirname, '../functions/getPostList/index.js');
   const localRequire = createRequire(filename);
   const scope = { exports: {}, Date, console: quiet, require(id) {
@@ -139,6 +139,26 @@ async function testMixedRankingAndRefresh() {
   const secondRandom = await smallRandomFeed.run({ ...randomMode, previousPostIds: firstRandom });
   assert.equal(new Set(secondRandom).size, 10);
   assert.equal(secondRandom.filter(id => !firstRandom.includes(id)).length, 3);
+
+  const likedByViewer = new Set(['latest-0', 'older-0', 'older-2', 'older-3', 'older-4']);
+  const votes_log = [
+    ...[...likedByViewer].map((postId, i) => ({ _id: `v-${i}`, _openid: 'viewer', postId, type: 'post', createTime: new Date(Date.UTC(2026, 10, 26, -i)) })),
+    { _id: 'v-other', _openid: 'other-user', postId: 'older-1', type: 'post', createTime: new Date(Date.UTC(2026, 10, 26)) },
+    { _id: 'v-comment', _openid: 'viewer', postId: 'older-5', type: 'comment', createTime: new Date(Date.UTC(2026, 10, 26)) }
+  ];
+  const avoidLiked = createHomeFeed(posts, { random: () => 0.999, votes_log });
+  const avoidBatch = await avoidLiked.run(mix);
+  assert.deepEqual([0, 1, 3, 5, 7, 9].map(index => avoidBatch[index]), latest.map(post => post._id), '时间序位置仍保留已点赞帖子');
+  assert.equal(avoidBatch[4], 'older-1', '高赞位避开当前用户已点赞的帖子，不受他人点赞影响');
+  assert.ok([2, 6, 8].every(index => !likedByViewer.has(avoidBatch[index])), '随机插入位避开当前用户已点赞的帖子');
+  assert.ok(avoidBatch.includes('older-5'), '评论点赞记录不误伤帖子随机位');
+
+  const allOlderLiked = older.map((post, i) => ({ _id: `all-${i}`, _openid: 'viewer', postId: post._id, type: 'post', createTime: new Date(Date.UTC(2026, 10, 26, -i)) }));
+  const fallbackLiked = createHomeFeed([...latest, ...older.slice(0, 6)], { random: () => 0.999, votes_log: allOlderLiked });
+  const fallbackFirst = await fallbackLiked.run(mix);
+  assert.equal(fallbackFirst.length, 10, '未点赞候选不足时仍用剩余时间序帖子补齐');
+  const fallbackSecond = await fallbackLiked.run({ ...mix, skip: 10, excludePostIds: fallbackFirst });
+  assert.deepEqual([...fallbackFirst, ...fallbackSecond].sort(), [...latest, ...older.slice(0, 6)].map(p => p._id).sort(), '全部已点赞时翻页仍可完整遍历');
 }
 
 async function testDefaultsAndCache() {
