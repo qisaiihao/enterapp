@@ -240,7 +240,8 @@ async function testPageRefreshWhileLoadingMore() {
     ...fakeTime().globals,
     uni: { showToast: toast => toasts.push(toast.title) },
     invalidateHomePosts() {},
-    processPostList: async posts => posts,
+    processPostListSync: posts => posts,
+    hydrateTempUrls: async posts => posts,
     getHomePosts: options => {
       calls.push(options);
       return responses.shift().promise;
@@ -287,7 +288,8 @@ async function testRandomFilterOnHomePage() {
     ...fakeTime().globals,
     uni: { getStorageSync() {}, setStorageSync: (key, value) => savedFilters.push([key, value]) },
     invalidateHomePosts() {},
-    processPostList: async posts => posts,
+    processPostListSync: posts => posts,
+    hydrateTempUrls: async posts => posts,
     getHomePosts: async options => {
       calls.push(options);
       return batch(`request-${calls.length}`);

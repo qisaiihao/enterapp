@@ -473,6 +473,7 @@ async function cancelAccount(openid, user, wxContext) {
     await runStep(failures, collection, () => removeWhere(collection, _.or([{ openid }, { _openid: openid }, { userOpenid: openid }, ...userRefs.map(userId => ({ userId }))])));
   }
   await runStep(failures, 'web_reader_sessions', () => removeWhere('web_reader_sessions', { owner: openid }));
+  await runStep(failures, 'annual_reports', () => removeWhere('annual_reports', _.or(userRefs.map(userId => ({ userId })))));
   await runStep(failures, 'images', () => drain('images', { _openid: openid }, row => removeWithFiles('images', row)));
   await runStep(failures, 'collage_ocr', async () => {
     const identities = wxids.flatMap(wxid => [`wx:${wxid}`, `tcb:${wxid}`]);

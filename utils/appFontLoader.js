@@ -5,6 +5,8 @@ export const APP_BUILTIN_FONT = Object.freeze({
     path: '/static/fonts/Huiwen-mincho-compressed.woff2'
 });
 
+const REGISTER_OPTIONS = Object.freeze({ maxRetries: 0, timeoutMs: 10000 });
+
 export function getCurrentAppPage() {
     if (typeof getCurrentPages !== 'function') return null;
     const pages = getCurrentPages();
@@ -28,11 +30,12 @@ export function resolveAppFontSource(fontPath, plusInstance) {
 }
 
 export class AppFontLoader {
-    constructor({ getPage = getCurrentAppPage, getPlus, register, onBuiltinReady }) {
+    constructor({ getPage = getCurrentAppPage, getPlus, register, onBuiltinReady, isHarmony = false }) {
         this.getPage = getPage;
         this.getPlus = getPlus;
         this.register = register;
         this.onBuiltinReady = onBuiltinReady;
+        this.isHarmony = isHarmony;
         this.pages = new WeakMap();
     }
 
@@ -60,7 +63,10 @@ export class AppFontLoader {
             if (name === APP_BUILTIN_FONT.name) {
                 // Deliberately no cache/cloud resolver in the builtin branch.
                 fontPath = APP_BUILTIN_FONT.path;
-                const loaded = await this.load(APP_BUILTIN_FONT.family, [fontPath], page);
+                // 鸿蒙的 plus.io 会将 _www 指向可写目录。让视图从当前安装包解析 /static。
+                const loaded = this.isHarmony
+                    ? await this.register(APP_BUILTIN_FONT.family, fontPath, 0, REGISTER_OPTIONS)
+                    : await this.load(APP_BUILTIN_FONT.family, [fontPath], page);
                 if (!loaded) throw new Error('汇文明朝本地字体注册失败');
                 if (onProgress) onProgress(100);
             } else {
@@ -82,7 +88,7 @@ export class AppFontLoader {
         const paths = [...new Set(sources.map(source => resolveAppFontSource(source, plusInstance)).filter(Boolean))];
         for (const source of paths) {
             if (this.getPage() !== page) return false;
-            const loaded = await this.register(family, source, 0, { maxRetries: 0, timeoutMs: 10000 });
+            const loaded = await this.register(family, source, 0, REGISTER_OPTIONS);
             if (loaded) return true;
         }
         return false;

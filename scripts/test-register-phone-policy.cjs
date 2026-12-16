@@ -101,7 +101,7 @@ function runtime(platform = 'APP-PLUS', options = {}, file = 'pages/register/reg
     uniCloud: { callFunction() { throw new Error('uniCloud must not be called'); } },
     applyAuthenticatedUserSession: async (userInfo, data) => sessions.push({ userInfo, ...data }),
     needsProfileSetup: () => false,
-    getAppState: () => appState, getOpenid: () => appState.openid,
+    getAppState: () => appState, getOpenid: () => appState.openid, isCurrentUserAdmin: () => false,
     setUserSession(userInfo, openid) { Object.assign(appState, { userInfo, openid }); },
     patchAppState: data => Object.assign(appState, data),
     resetAllCachesOnAccountChange: async () => {},

@@ -65,6 +65,7 @@ function cloudContext(file) {
   const publishedIds = [];
   let loading = false;
   const sandbox = {
+    WeeklyPreview: {},
     module: { exports: {} }, console,
     uni: { showToast() {}, showLoading() { loading = true; }, hideLoading() { loading = false; } },
     fileUrlCache: { getTempUrl: async () => 'https://cdn.test/topic.jpg' },

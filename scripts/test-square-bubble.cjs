@@ -4,8 +4,23 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { parse } = require('@babel/parser');
 const root = path.join(__dirname, '..');
+const bubbleApi = fs.readFileSync(path.join(root, 'api-cache/square-bubble.js'), 'utf8');
+const { SQUARE_BUBBLE_TARGETS, ANNUAL_REPORT_TARGET } = vm.runInNewContext(
+  bubbleApi.replace(/^import .*$/gm, '').replace(/^export /gm, '') + '\n({ SQUARE_BUBBLE_TARGETS, ANNUAL_REPORT_TARGET })',
+  { cacheManager: { namespace: () => ({}) } }
+);
+const annualUrl = '/pages-content/special-event/special-event?type=annual-report&year=2026';
+let ready = false, statusReads = 0;
 let stored, admin = false, writes = 0;
 const db = { command: {}, collection(name) {
+  if (name === 'annual_reports') {
+    return {
+      where(filter) { assert.deepEqual({ ...filter }, { _id: 'prepare-2026', status: 'ready' }); return this; },
+      field(fields) { assert.deepEqual({ ...fields }, { _id: true }); return this; },
+      limit(n) { assert.equal(n, 1); return this; },
+      async get() { statusReads++; return { data: ready ? [{ _id: 'prepare-2026' }] : [] }; }
+    };
+  }
   assert.equal(name, 'adminConfig');
   return {
     where() { return this; }, limit() { return this; },
@@ -42,11 +57,8 @@ async function checkReadState() {
     source = source.slice(0, node.start) + source.slice(node.end);
   }
   globals.getSquareBubbleConfig = async () => ({ ...config });
-  globals.SQUARE_BUBBLE_TARGETS = [
-    { value: 'weekly', url: '/pages-content/weekly-home/weekly-home' },
-    { value: 'activities', url: '/pages/activity/activity' },
-    { value: 'feed', url: '/pages/index/index', type: 'switchTab' }
-  ];
+  globals.SQUARE_BUBBLE_TARGETS = SQUARE_BUBBLE_TARGETS;
+  globals.ANNUAL_REPORT_TARGET = ANNUAL_REPORT_TARGET;
   globals.activityBadge = { markActivitySeen() { activityVisits++; } };
   vm.runInNewContext(source.replace('export default', 'module.exports ='), globals);
   const page = globals.module.exports;
@@ -93,6 +105,32 @@ async function checkReadState() {
   await instance.loadSquareBubble();
   assert.equal(instance.showSquareBubble, false, '空文案不展示');
 
+  const previousRead = storage.get('squareBubble:lastRead');
+  config = { enabled: true, text: '我们做了年度报告', target: ANNUAL_REPORT_TARGET };
+  await instance.loadSquareBubble();
+  assert.equal(instance.showSquareBubble, false, '尚未确认报告就绪时不展示');
+  config.annualReportReady = true;
+  await instance.loadSquareBubble();
+  assert.equal(instance.showSquareBubble, true);
+  const before = navigations.length;
+  instance.openSquareBubble();
+  instance.openSquareBubble();
+  assert.deepEqual(navigations.slice(before), [annualUrl], '连续点击只打开一份报告');
+  assert.equal(storage.get('squareBubble:lastRead'), previousRead, '年度报告不覆盖普通气泡的已读状态');
+  instance = newPage();
+  await instance.loadSquareBubble();
+  assert.equal(instance.showSquareBubble, true, '再次进入仍可查看年度报告');
+  const navigate = globals.uni.navigateTo;
+  globals.uni.showToast = () => {};
+  globals.uni.navigateTo = options => options.fail();
+  instance.openSquareBubble();
+  globals.uni.navigateTo = navigate;
+  instance.openSquareBubble();
+  assert.deepEqual(navigations.slice(before), [annualUrl, annualUrl], '跳转失败可重试');
+  config.enabled = false;
+  await instance.loadSquareBubble();
+  assert.equal(instance.showSquareBubble, false, '活动下线后隐藏');
+
   globals.uni.getStorageSync = () => { throw new Error('storage unavailable'); };
   globals.uni.setStorageSync = () => { throw new Error('storage full'); };
   config = { enabled: true, text: '本次会话提示', target: 'weekly' };
@@ -126,9 +164,31 @@ async function checkReadState() {
   }
   assert.equal((await main({ action: 'save', enabled: false, text: '', target: 'weekly' })).success, true);
   assert.equal((await main()).config.enabled, false);
-  const api = fs.readFileSync(path.join(root, 'api-cache/square-bubble.js'), 'utf8');
-  for (const match of api.matchAll(/url: '([^']+)'/g)) {
-    assert.ok(fs.existsSync(path.join(root, match[1] + '.vue')), match[1]);
+  assert.equal(statusReads, 0, '普通气泡不读取年度任务');
+  const annual = { action: 'save', enabled: true, text: '我们做了年度报告', target: ANNUAL_REPORT_TARGET };
+  const current = { action: 'get', annualReportYear: 2026 };
+  assert.equal((await main(annual)).config.annualReportReady, false);
+  assert.equal(stored.annualReportReady, undefined, '不把任务状态写入运营配置');
+  assert.equal((await main(current)).config.annualReportReady, false);
+  ready = true;
+  assert.equal((await main()).config.enabled, false, '旧客户端不会出现无效入口');
+  assert.equal((await main({ annualReportYear: 2025 })).config.enabled, false);
+  assert.equal(statusReads, 2, '旧客户端无需检查就绪状态');
+  const active = (await main(current)).config;
+  assert.equal(active.annualReportReady, true);
+  assert.equal(active.target, ANNUAL_REPORT_TARGET);
+  assert.equal(active.enabled, true);
+  assert.equal((await main({ ...annual, enabled: false })).config.enabled, false);
+  assert.equal((await main(current)).config.enabled, false);
+  assert.equal(statusReads, 3, '已关闭时不再读取任务');
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'pages.json'), 'utf8'));
+  const routes = new Set([...manifest.pages.map(p => '/' + p.path),
+    ...manifest.subPackages.flatMap(pkg => pkg.pages.map(p => '/' + pkg.root + '/' + p.path))]);
+  assert.equal(SQUARE_BUBBLE_TARGETS.find(t => t.value === ANNUAL_REPORT_TARGET).url, annualUrl);
+  for (const { url } of SQUARE_BUBBLE_TARGETS) {
+    const page = url.split('?')[0];
+    assert.ok(fs.existsSync(path.join(root, page + '.vue')), page);
+    assert.ok(routes.has(page), '未注册的跳转页面 ' + page);
   }
   await checkReadState();
   console.log('广场气泡：权限、配置、跳转、点击已读持久化、更新重新显示和活动入口检查通过');

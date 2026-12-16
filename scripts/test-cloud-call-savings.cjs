@@ -125,6 +125,7 @@ async function testBubble() {
     cacheManager,
     async callCloudAndUnwrap(name, payload) {
       assert.equal(name, 'squareBubbleConfig');
+      if (payload.action === 'get') assert.equal(payload.annualReportYear, 2026);
       calls++;
       if (fail) throw new Error('offline');
       if (payload.action === 'save') return { config: { ...payload } };

@@ -12,7 +12,7 @@ function load(file, globals = {}, exports = []) {
   const imports = {};
   for (const node of parse(source, { sourceType: 'module' }).program.body.reverse()) {
     if (node.type === 'ImportDeclaration') {
-      if (['@/utils/postVisibility.js', '@/utils/poemWidgetNavigation.js'].includes(node.source.value)) {
+      if (['@/utils/postVisibility.js', '@/utils/poemWidgetNavigation.js', '@/utils/asyncTimeout.js'].includes(node.source.value)) {
         Object.assign(imports, load(node.source.value.slice(2), globals, node.specifiers.map(spec => spec.imported.name)));
       } else {
         node.specifiers.forEach(spec => { imports[spec.local.name] = {}; });
@@ -184,7 +184,9 @@ async function testHandoff() {
   assert.equal(app.calls[0].payload.limit, 10);
   assert.equal(app.calls[0].payload.isOriginal, true);
   assert.equal(app.calls[0].options.silent, true);
+  assert.equal(app.calls[0].options.deferPostImages, true, '开屏不等待整批图片换链');
   assert.equal(app.readingCalls.length, 1, '重复启动只准备一次读诗首批');
+  await drain(); // 后台签名预热独立结算，不推进时钟。
   assert.equal(app.images.length, 2, '仅预热原创首屏可见签名，不额外下载读诗图片或头像');
   assert.equal(app.backgroundStarts.length, 0, '开屏预加载本身不启动后台 Tab 请求');
   const { page, options } = app.square();
@@ -365,10 +367,52 @@ async function testTimeoutAndRetry() {
   assert.equal(auth.readingCalls.length, 0, '未取得身份时不发读诗请求');
 }
 
+async function testFeedTimeoutAndPullDown() {
+  const app = runtime({ signature: false }), network = deferred();
+  const { page, options } = app.square();
+  app.control.cloud = network.promise;
+  page.getIndexData();
+  await app.time.tick(8000);
+  assert.equal(page.loadFailed, true, '首批挂起后显示重试，不显示空列表');
+  assert.equal(page.isLoading, false);
+  assert.equal(app.calls.length, 1, '普通前台超时不再自动连等第二轮');
+  app.control.cloud = Promise.resolve({ posts: [{ _id: 'new', content: '重试成功' }] });
+  page.getIndexData();
+  await drain();
+  assert.equal(page.loadFailed, false);
+  network.resolve({ posts: [{ _id: 'late' }] });
+  await drain();
+  assert.equal(page.postList[0]._id, 'new');
+  assert.equal(app.poems.peekOriginalPoems()[0]._id, 'new');
+  const pull = deferred();
+  let stopped = 0;
+  app.base.uni.stopPullDownRefresh = () => stopped++;
+  app.control.cloud = pull.promise;
+  options.onPullDownRefresh.call(page);
+  await drain();
+  assert.equal(page.isLoading, false);
+  assert.equal(page.postList[0]._id, 'new', '下拉期间保留原内容');
+  pull.reject(Error('offline'));
+  await drain();
+  assert.equal(page.page, 1);
+  assert.equal(page.postList[0]._id, 'new');
+  assert.equal(page._loadingLock, false);
+  assert.equal(stopped, 1);
+  app.control.cloud = Promise.resolve({ posts: [] });
+  options.onPullDownRefresh.call(page);
+  await drain();
+  assert.equal(page.postList.length, 0, '服务端确认空列表后才撤下原内容');
+  assert.equal(page.loadFailed, false);
+  assert.equal(stopped, 2);
+}
+
 async function testImageAndInvalidation() {
   const app = runtime(), image = deferred();
   app.control.image = image.promise;
-  const loading = app.service.preloadPoemSquare({});
+  let ready = false;
+  const loading = app.service.preloadPoemSquare({}).then(() => { ready = true; });
+  await drain();
+  assert.equal(ready, true, '签名下载挂起也应立即交接文字，不能再等 800ms');
   await app.time.tick(800);
   await loading;
   const posts = app.service.takePoemSquarePreload();
@@ -1224,7 +1268,7 @@ module.exports = { load, fakeTime, deferred, drain };
 
 if (require.main === module) (async () => {
   for (const test of [testGate, testHandoff, testEmptyAndShortPages, testTimeoutAndRetry, testImageAndInvalidation, testSplashLifecycle,
-    testReadingStartup, testReadingPendingAtEntry, testReadingStartupInvalidation, testReadingTimeoutAfterSwitchBack,
+    testFeedTimeoutAndPullDown, testReadingStartup, testReadingPendingAtEntry, testReadingStartupInvalidation, testReadingTimeoutAfterSwitchBack,
     testPendingRefreshBeforePreload, testRefreshArrivingDuringPreload, testAccountChangeReloadsStartupData,
     testSplashRetriesInvalidatedPreload, testRepeatedInvalidationYieldsToLifecycle, testFailedRefreshDoesNotReuseOldCache,
     testReadyCacheExpiresBeforeNavigation, testInvalidatedReadyKeepsOriginalDeadline, testManualSkipRetriesPreloadTimeout,

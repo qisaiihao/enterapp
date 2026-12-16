@@ -11,4 +11,11 @@
 - 最近七天没有诗歌时返回空榜，不使用历史快照或前端示例作品补位。
 - 旧版管理接口和历史快照字段保留兼容；新版管理页面移除“生成热榜”入口。
 
-验证命令：`node scripts/test-weekly-ranking.cjs`、`node scripts/test-weekly-home.cjs`、`npm run check:quality`、`npm run build:app`。
+## 周刊首页加载
+
+- 点击活动页的“周刊”时开始请求。周刊页复用这次请求，首次打开先显示等高的封面和往期卡片骨架。封面链接通过共享文件缓存批量解析，各图加载完成后分别显示。
+- 新版首页向 `getWeeklyContent` 传入 `homePreview: true`。`home` 模式返回当前期、轮播文案、最多三期精选和五个主题，省去互动统计和热榜计算。首页收到内容后单独请求 `ranking` 模式的前十名标题，失败时可只重试热榜。
+- 分段加载需要部署新版 `getWeeklyContent`。旧云函数在首页响应中包含 `rankingItems` 时，客户端直接使用该榜单，包括空数组。旧客户端和热榜详情继续使用完整接口。
+- 首页和热榜分别缓存 60 秒。过期后首页可在 5 分钟内先展示缓存再后台刷新，热榜的对应时限为 30 秒。管理端更新周刊时仍统一清理缓存。单次预览请求等待 10 秒后超时，已有内容继续展示，没有可用内容时提供重试入口。
+
+`npm run test:weekly-home` 检查首页和排名，已纳入 `npm run check:quality`。启动本地 H5 开发服务后运行 `npm run test:weekly-home:h5` 可检查延迟响应、缓存、失败重试和空态，可用 `H5_URL` 指定服务地址。跨端构建使用 `npm run build:app` 和 `npm run build:mp-weixin`。

@@ -3,7 +3,16 @@ const { isAdminByPoemId } = require('./_lib/admin-auth');
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV });
 const db = cloud.database();
 const DEFAULT = { enabled: true, text: '来看看本期周刊', target: 'weekly' };
-const TARGETS = ['weekly', 'weekly-selection', 'ranking', 'topics', 'activities', 'societies', 'collage', 'search', 'messages', 'favorites', 'portfolio', 'feed', 'mine', 'feedback', 'contact'];
+const ANNUAL_REPORT_TARGET = 'annual-report-2026';
+const TARGETS = ['weekly', ANNUAL_REPORT_TARGET, 'weekly-selection', 'ranking', 'topics', 'activities', 'societies', 'collage', 'search', 'messages', 'favorites', 'portfolio', 'feed', 'mine', 'feedback', 'contact'];
+
+// Only read the batch status. The personal snapshot is fetched on the report page.
+async function withReportStatus(config) {
+  if (config.target !== ANNUAL_REPORT_TARGET || !config.enabled) return config;
+  const { data } = await db.collection('annual_reports')
+    .where({ _id: 'prepare-2026', status: 'ready' }).field({ _id: true }).limit(1).get();
+  return { ...config, annualReportReady: data.length > 0 };
+}
 
 exports.main = async (event = {}) => {
   try {
@@ -20,8 +29,9 @@ exports.main = async (event = {}) => {
         return { success: false, error: '请填写不超过32字的文案，并选择跳转页面' };
       }
       const config = { enabled: event.enabled, text, target: event.target };
+      const response = await withReportStatus(config);
       await db.collection('adminConfig').doc('square_bubble').set({ data: { ...config, updatedAt: new Date(), updatedBy: openid } });
-      return { success: true, config };
+      return { success: true, config: response };
     }
     let config = DEFAULT;
     try {
@@ -35,7 +45,11 @@ exports.main = async (event = {}) => {
     } catch (error) {
       if (error.errCode !== -502005 && !/collection not exist/i.test(error.message || error.errMsg || '')) throw error;
     }
-    return { success: true, config };
+    // Older clients display an unknown target but cannot open it.
+    if (config.target === ANNUAL_REPORT_TARGET && event.annualReportYear !== 2026) {
+      return { success: true, config: { enabled: false, text: '', target: DEFAULT.target } };
+    }
+    return { success: true, config: await withReportStatus(config) };
   } catch (error) {
     console.error('[squareBubbleConfig]', error);
     return { success: false, error: '气泡配置操作失败，请稍后重试' };

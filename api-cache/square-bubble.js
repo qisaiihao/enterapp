@@ -5,8 +5,10 @@ import cacheManager from '@/cache/core/manager.js';
 const configCache = cacheManager.namespace('square:bubble', { persistent: true, maxItems: 1 });
 const CONFIG_TTL_MS = 5 * 60 * 1000;
 
+export const ANNUAL_REPORT_TARGET = 'annual-report-2026';
 export const SQUARE_BUBBLE_TARGETS = [
   { value: 'weekly', label: '周刊', url: '/pages-content/weekly-home/weekly-home' },
+  { value: ANNUAL_REPORT_TARGET, label: '2026 年度报告', url: '/pages-content/special-event/special-event?type=annual-report&year=2026' },
   { value: 'weekly-selection', label: '本周精选', url: '/pages-content/weekly-selection/weekly-selection' },
   { value: 'ranking', label: '本周热榜', url: '/pages-content/weekly-ranking/weekly-ranking' },
   { value: 'topics', label: '主题精选', url: '/pages-content/weekly-topic-submission/weekly-topic-submission' },
@@ -25,7 +27,7 @@ export const SQUARE_BUBBLE_TARGETS = [
 
 export async function getSquareBubbleConfig(context) {
   return configCache.getOrFetch('config', async () => {
-    const result = await callCloudAndUnwrap('squareBubbleConfig', { action: 'get' },
+    const result = await callCloudAndUnwrap('squareBubbleConfig', { action: 'get', annualReportYear: 2026 },
       { context, requireAuth: false, injectOpenId: false, silent: true }, '加载气泡失败');
     return result.config;
   }, { ttlMs: CONFIG_TTL_MS });

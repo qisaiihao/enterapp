@@ -1,0 +1,140 @@
+const assert = require('node:assert/strict');
+const { reactive } = require('vue');
+const { load, deferred, drain, fakeTime } = require('./test-splash-startup.cjs');
+
+function fixture() {
+  const clock = fakeTime(), storage = new Map(), reads = [];
+  const uni = {
+    getStorageSync(key) { reads.push(key); return storage.get(key); },
+    setStorageSync(key, value) { storage.set(key, value); },
+    removeStorageSync(key) { storage.delete(key); }
+  };
+  const base = { ...clock.globals, uni };
+  const cacheManager = load('cache/core/manager.js', base);
+  const { buildCacheKey } = load('cache/core/key-builder.js', {}, ['buildCacheKey']);
+  const fileUrlCache = load('cache/core/file-url.js', { ...base, cacheManager });
+  const { hydrateTempUrls } = load('cache/core/hydrate.js', { fileUrlCache }, ['hydrateTempUrls']);
+  const likeIcon = { getLikeIcon: () => 'like' };
+  const { normalizePostList } = load('utils/postNormalizer.js', load('utils/defaultAvatar.js'));
+  const { processPostListSync } = load('utils/postProcessor.js', {
+    likeIcon, normalizePostList, getLatestLikeStatus: () => null
+  }, ['processPostListSync']);
+  return { clock, storage, reads, base: { ...base, cacheManager, buildCacheKey, fileUrlCache,
+    processPostListSync, hydrateTempUrls, likeIcon } };
+}
+
+function home(base) {
+  const page = load('pages/index/index.vue', base);
+  return reactive({ ...page.data(), ...page.methods, setData(patch) { Object.assign(this, patch); } });
+}
+
+async function testSelectiveStorage() {
+  const { base, reads } = fixture();
+  const ns = base.cacheManager.namespace('posts:list', { persistent: true });
+  for (let i = 1; i <= 240; i++) ns.set('old-' + i, [{ _id: i }], { ttlMs: 90000 });
+  const key = base.buildCacheKey({ page: 0, pageSize: 10, homeRanking: true, homeMix: true });
+  ns.set(key, [{ _id: 'fresh' }], { ttlMs: 90000 });
+  const cacheManager = load('cache/core/manager.js', base);
+  const api = load('api-cache/home-posts.js', { ...base, cacheManager }, ['getHomePosts', 'peekHomePosts']);
+  const page = home({ ...base, ...api, cacheManager });
+  reads.length = 0;
+  page.getIndexData();
+  assert.equal(page.postList[0]._id, 'fresh');
+  assert.equal(page.isLoading, false);
+  await drain();
+  assert.deepEqual(reads.filter(k => k.startsWith('__cm__:posts:list:')), ['__cm__:posts:list:' + key],
+    '240 页历史缓存不参与首屏读取');
+  const list = cacheManager.namespace('posts:list');
+  list.set(key, [{ _id: 'legacy' }]);
+  assert.equal(api.peekHomePosts(), undefined, '按需淘汰旧版永久缓存');
+  list.set(key, [{ _id: 'legacy' }]);
+  assert.equal(await list.getOrFetch(key, async () => 'new', { ttlMs: 90000, requireTtl: true }), 'new');
+  list.set('settings', true);
+  assert.equal(list.get('settings'), true, '显式允许常驻的其他数据仍可读取');
+}
+
+async function testLateMedia() {
+  const { base, clock } = fixture();
+  const links = deferred();
+  const post = { _id: 'p', content: '正文', imageUrls: ['cloud://photo'], authorAvatar: 'cloud://avatar' };
+  base.fileUrlCache.setResolver(() => links.promise);
+  const page = home({ ...base, peekHomePosts: () => undefined, getHomePosts: async () => [post] });
+  page.getIndexData();
+  await clock.tick(200);
+  assert.equal(page.isLoading, false);
+  assert.equal(page.postList[0].content, '正文');
+  page.postList = [{ ...page.postList[0], votes: 2, commentCount: 5, authorAvatar: 'https://new-avatar' }];
+  links.resolve({ 'cloud://photo': { url: 'https://photo' }, 'cloud://avatar': { url: 'https://old' } });
+  await drain();
+  assert.equal(page.postList[0].imageUrls[0], 'https://photo');
+  assert.equal(page.postList[0].votes, 2);
+  assert.equal(page.postList[0].commentCount, 5);
+  assert.equal(page.postList[0].authorAvatar, 'https://new-avatar');
+  assert.equal(post.imageUrls[0], 'cloud://photo', '显示链接不污染持久化对象');
+  base.fileUrlCache.invalidate();
+  const previous = deferred();
+  base.fileUrlCache.setResolver(() => previous.promise);
+  page.getIndexData();
+  await clock.tick(200);
+  page.postList = [{ ...post, content: '新筛选', imageUrls: ['cloud://photo'] }];
+  previous.resolve({ 'cloud://photo': { url: 'https://obsolete' } });
+  await drain();
+  assert.equal(page.postList[0].imageUrls[0], 'cloud://photo', '旧请求不能改写新批次同一帖');
+}
+
+async function testLinkTimeout() {
+  const { base: { fileUrlCache }, clock } = fixture();
+  const late = deferred();
+  fileUrlCache.setResolver(() => late.promise);
+  const pending = fileUrlCache.getTempUrls(['cloud://a']);
+  await clock.tick(8200);
+  assert.equal((await pending)['cloud://a'], undefined);
+  fileUrlCache.setResolver(async () => ({ 'cloud://a': { url: 'https://new' } }));
+  const retry = fileUrlCache.getTempUrl('cloud://a');
+  await clock.tick(200);
+  assert.equal(await retry, 'https://new');
+  late.resolve({ 'cloud://a': { url: 'https://obsolete' } });
+  await drain();
+  assert.equal(await fileUrlCache.getTempUrl('cloud://a'), 'https://new');
+}
+
+async function testTimeoutAndRetry() {
+  for (const [file, name] of [['home-posts', 'getHomePosts'], ['following', 'getFollowingPosts'],
+    ['discussion', 'getDiscussionPosts'], ['poems', 'getFollowingPoems']]) {
+    const { base, clock } = fixture();
+    const late = deferred();
+    let calls = 0;
+    const cloudCall = async (_, data, options) => {
+      calls++;
+      assert.equal(options.deferPostImages, true);
+      assert.equal(data.deferPostImages, undefined);
+      if (calls === 1) return late.promise;
+      return { result: { success: true, posts: [{ _id: 'new' }] } };
+    };
+    const api = load('api-cache/' + file + '.js', { ...base, cloudCall,
+      callCloudAndUnwrap: async (...args) => (await cloudCall(...args)).result
+    }, [name]);
+    const first = api[name]().catch(error => error.code);
+    const second = api[name]().catch(error => error.code);
+    await clock.tick(8000);
+    assert.equal(await first, 'TIMEOUT');
+    assert.equal(await second, 'TIMEOUT');
+    assert.equal(calls, 1);
+    assert.equal((await api[name]())[0]._id, 'new');
+    late.resolve({ result: { success: true, posts: [{ _id: 'old' }] } });
+    await drain();
+    assert.equal((await api[name]())[0]._id, 'new');
+    assert.equal(calls, 2);
+  }
+}
+
+(async () => {
+  // 假时钟下悬挂的 Promise 不会保持 Node 进程存活，需要显式检测。
+  const watchdog = setTimeout(() => { throw Error('信息流任务没有结算'); }, 10000);
+  try {
+    for (const test of [testSelectiveStorage, testLateMedia, testLinkTimeout, testTimeoutAndRetry]) {
+      await test();
+      console.log('PASS ' + test.name);
+    }
+  } finally { clearTimeout(watchdog); }
+})().catch(error => { console.error(error); process.exitCode = 1; });

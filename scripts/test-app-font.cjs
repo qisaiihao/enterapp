@@ -3,13 +3,13 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 
-function createRuntime(platform = 'app') {
+function createRuntime(platform = 'app', target = 'APP-PLUS') {
   let source = fs.readFileSync(path.join(__dirname, '../utils/fontManager.js'), 'utf8');
   const active = [true];
   source = source.split('\n').filter(line => {
     const match = line.match(/\/\/ #ifdef (.+)/);
     if (match) {
-      active.push(active[active.length - 1] && match[1].trim() === 'APP-PLUS');
+      active.push(active[active.length - 1] && match[1].trim().split(/\s*\|\|\s*/).includes(target));
       return false;
     }
     if (line.includes('// #endif')) { active.pop(); return false; }
@@ -89,9 +89,37 @@ function createRuntime(platform = 'app') {
   finishRegistration(true);
   await assert.rejects(pending, /页面已切换/);
   assert.equal(manager.isFontLoaded('汇文明朝'), false);
+
+  // Harmony builds may still expose plus and report "app". Its _www resolves
+  // to writable storage, outside the package containing the view and font.
+  const harmony = createRuntime('app', 'APP-HARMONY');
+  const bundledPath = '/static/fonts/Huiwen-mincho-compressed.woff2';
+  harmony.manager.getPlusInstance = () => { throw new Error('Harmony must not convert _www'); };
+  harmony.manager.cacheInfo.fonts['汇文明朝'] = { cloudUrl: 'https://old.example/font.ttf' };
+  const selectionPage = harmony.state.page;
+  const paths = await Promise.all(['汇文明朝', 'Huiwen-mincho'].map(name => harmony.manager.ensureFontAvailable(name)));
+  assert.deepEqual(paths, [bundledPath, bundledPath]);
+  assert.equal(harmony.state.calls.length, 1);
+  assert.equal(harmony.state.calls[0].family, 'Huiwen-mincho');
+  assert.equal(harmony.state.calls[0].source, `url("${bundledPath}")`);
+  harmony.state.platform = 'app-harmony';
+  assert.equal(harmony.manager.isFontLoaded('汇文明朝'), true);
+  harmony.state.page = {};
+  assert.equal(harmony.manager.isFontLoaded('Huiwen-mincho'), false);
+  harmony.state.fail = true;
+  await assert.rejects(harmony.manager.ensureFontAvailable('汇文明朝'), /本地字体注册失败/);
+  assert.equal(harmony.manager.isFontLoaded('汇文明朝'), false);
+  harmony.state.fail = false;
+  await harmony.manager.loadFontToMemory('Huiwen-mincho');
+  assert.equal(harmony.manager.isFontLoaded('汇文明朝'), true);
+  assert.equal(harmony.state.calls.length, 3);
+  harmony.state.page = selectionPage;
+  await harmony.manager.ensureFontAvailable('汇文明朝');
+  assert.equal(harmony.state.calls.length, 3, 'Returning to weekly selection should reuse its registration');
+
   // Protect the package resource contract as well as the JavaScript behavior.
   const font = fs.readFileSync(path.join(__dirname, '../static/fonts/Huiwen-mincho-compressed.woff2'));
   assert.equal(font.subarray(0, 4).toString(), 'wOF2', 'Bundled font must be a WOFF2 file');
   assert.equal(font.readUInt32BE(8), font.length, 'Bundled font must not be truncated');
-  console.log('App font tests passed: local paths, aliases, no cloud, page scope, deduplication, retry');
+  console.log('App font tests passed: App Plus and Harmony local paths, aliases, no cloud, page scope, deduplication, retry');
 })().catch(error => { console.error(error); process.exitCode = 1; });

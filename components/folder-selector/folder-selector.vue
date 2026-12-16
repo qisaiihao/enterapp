@@ -7,6 +7,16 @@
                 <template #default="{ select }">
                 <view class="collection-sheet">
                     <view class="modal-body">
+                        <view v-if="showWeeklyCandidate" class="folder-item weekly-candidate" @tap="addWeeklyCandidate">
+                            <view class="folder-icon">
+                                <image class="folder-default-icon-img" src="/static/images/newicons/collection.png" mode="aspectFit" />
+                            </view>
+                            <view class="folder-info">
+                                <view class="folder-name">周刊候选</view>
+                                <view class="folder-count">仅自己可见 · 发布新周刊后清空</view>
+                            </view>
+                            <view class="recent-tag">管理员</view>
+                        </view>
                         <!-- 加载状态 -->
                         <view v-if="isLoading" class="loading-container">
                             <view class="loading-text">加载中...</view>
@@ -50,7 +60,7 @@
                         </view>
 
                         <!-- 空状态 -->
-                        <view v-else class="empty-state">
+                        <view v-else-if="!showWeeklyCandidate" class="empty-state">
                             <image class="empty-icon-img" src="/static/images/newicons/collection.png" mode="aspectFit"></image>
                             <view class="empty-text">还没有收藏夹</view>
                             <view class="empty-subtext">先创建一个收藏夹吧</view>
@@ -118,6 +128,8 @@ import { captureFavoriteRead } from '@/cache/favorites.js';
 import { getFavoriteFolders, createFavoriteFolder, updateFavoriteFolder, deleteFavoriteFolder, addFavorite } from '@/api-cache/favorite-actions.js';
 import { beginFavoriteChange } from '@/utils/favoriteInteraction.js';
 import { getOpenid } from '@/utils/app-state.js';
+import { hasCachedAdminAccess } from '@/utils/admin.js';
+import { setWeeklyCandidate } from '@/api-cache/weekly-candidates.js';
 import { cloudCall } from '../../utils/cloudCall.js';
 import { readFileAsBase64 } from '../../utils/fileReader.js';
 export default {
@@ -155,6 +167,11 @@ export default {
         }
     },
 
+    computed: {
+        showWeeklyCandidate() {
+            return this.showClone && !!this.postId && hasCachedAdminAccess(getOpenid());
+        }
+    },
     mounted() {
         this._favoriteFolderListener = event => {
             if (event.userId === getOpenid() && this.show) this.loadFolders().catch(() => {});
@@ -333,6 +350,18 @@ export default {
             });
             this._folderTask = { current, promise };
             return promise;
+        },
+
+        async addWeeklyCandidate() {
+            if (!this.showWeeklyCandidate || !this.showClone) return;
+            const postId = this.postId;
+            this.hideModal();
+            try {
+                const result = await setWeeklyCandidate(postId, true, this);
+                if (result) uni.showToast({ title: result.changed ? '已加入周刊候选' : '已在周刊候选中', icon: 'none' });
+            } catch (error) {
+                if (error.code !== 'FAVORITE_STALE') uni.showToast({ title: error.message || '加入候选失败，请重试', icon: 'none' });
+            }
         },
 
         // 选择收藏夹并直接收藏
@@ -566,15 +595,6 @@ export default {
                     reject(new Error('读取图片失败'));
                 });
             });
-        }
-    },
-
-    created: function () {
-        console.log('folder-selector组件创建，初始isLoading状态:', this.isLoading);
-        // 如果组件创建时show为true，立即加载数据
-        if (this.show) {
-            console.log('组件创建时show为true，开始加载收藏夹');
-            this.loadFolders().catch(() => {});
         }
     }
 };

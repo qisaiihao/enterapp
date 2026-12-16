@@ -39,6 +39,7 @@
   "functions/getWeeklyContent",
   "functions/likeComment",
   "functions/listMySingles",
+  "functions/prepareAnnualReports",
   "functions/searchPosts",
   "functions/societyManager",
   "functions/syncUserPostsMetadata",

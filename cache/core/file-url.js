@@ -11,9 +11,11 @@
  */
 
 import cacheManager from './manager';
+import { withTimeout } from '@/utils/asyncTimeout.js';
 
 const DEFAULT_BATCH_DELAY_MS = 200;
 const MAX_BATCH_SIZE = 50; // CloudBase 临时链接接口每次最多 50 个文件。
+const LINK_TIMEOUT_MS = 8000;
 const DEFAULT_TTL_MS = 55 * 60 * 1000;  // 55 分钟
 const EXPIRY_SKEW_MS = 60 * 1000;       // 1 分钟安全裕量
 
@@ -108,7 +110,8 @@ class FileUrlCache {
     for (let offset = 0; offset < ids.length; offset += MAX_BATCH_SIZE) {
       const chunk = ids.slice(offset, offset + MAX_BATCH_SIZE);
       let fetched = {};
-      try { fetched = await this._resolve(chunk) || {}; } catch (_) {}
+      // SDK 不回调时也必须释放 _pending，否则下一次进入页面仍会等同一批。
+      try { fetched = await withTimeout(this._resolve(chunk), LINK_TIMEOUT_MS) || {}; } catch (_) {}
       const selected = new Set(chunk);
       for (const task of tasks.filter(item => selected.has(item.id))) {
         const rec = fetched[task.id];

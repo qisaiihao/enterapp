@@ -17,8 +17,9 @@ function load(file, globals, exports, platform = 'H5') {
 }
 
 function makeCache(globals = {}) {
+  const { withTimeout } = load('utils/asyncTimeout.js', globals, 'withTimeout');
   const { FileUrlCache } = load('cache/core/file-url.js', {
-    cacheManager: { namespace: () => null }, ...globals
+    cacheManager: { namespace: () => null }, withTimeout, ...globals
   }, 'FileUrlCache');
   const cache = new FileUrlCache();
   cache.setBatchDelay(60_000); // Tests explicitly flush each batch without sleeps.

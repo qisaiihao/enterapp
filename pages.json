@@ -241,6 +241,15 @@
       "root": "pages-content",
       "pages": [
         {
+          "path": "special-event/special-event",
+          "style": {
+            "navigationStyle": "custom",
+            "disableScroll": true,
+            "backgroundColor": "#ffffff",
+            "app-plus": { "bounce": "none" }
+          }
+        },
+        {
           "path": "favorite-folders/favorite-folders",
           "style": {
             "usingComponents": {},

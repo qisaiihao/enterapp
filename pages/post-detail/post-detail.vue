@@ -26,7 +26,8 @@
                     :class="{ 'original-post': post.isOriginal, 'poem-post': post.isPoem, 'poem-horizontal': post.isPoem && !post.poemVertical }" :style="poemFontVars">
                     <view class="author-info">
                         <view class="author-basic">
-                            <image
+                            <view v-if="isCloudImage(postAuthorAvatarSrc)" class="author-avatar"></view>
+                            <image v-else
                                 class="author-avatar"
                                 :src="postAuthorAvatarSrc"
                                 mode="aspectFill"
@@ -91,6 +92,7 @@
                     <view v-if="post.imageUrl || (post.imageUrls && post.imageUrls.length > 0)" class="image-container" id="detail-image-container">
                         <block v-if="post.imageUrls && post.imageUrls.length === 1">
                             <image
+                                v-if="!isCloudImage(post.imageUrls[0])"
                                 :id="'single-image-' + (post && post._id ? post._id : '')"
                                 :src="post.imageUrls[0]"
                                 :mode="(post && post._id && imageClampHeights[post._id]) ? 'aspectFill' : 'widthFix'"
@@ -123,6 +125,7 @@
                                 <block v-for="(img, imgindex) in post.imageUrls" :key="imgindex">
                                     <swiper-item>
                                         <image
+                                            v-if="!isCloudImage(img)"
                                             :src="img"
                                             mode="aspectFill"
                                             @load="onImageLoad"
@@ -2118,6 +2121,10 @@ export default {
             return result;
         },
 
+
+        isCloudImage(url) {
+            return typeof url === 'string' && url.startsWith('cloud://');
+        },
 
         onAvatarError: function (e) {
             console.error('头像加载失败', e);

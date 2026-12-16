@@ -294,9 +294,11 @@ async function pageIntegrationTests() {
     return context.module.exports;
   }
   let openid = 'previous', resets = [], sessions = [], timers = [], switched = 0, relaunched = 0;
+  const adminLookups = [];
   const uni = { setStorageSync() {}, showToast() {}, switchTab() { switched++; }, reLaunch() { relaunched++; } };
   const page = load('pages/login/login.vue', {
     uni, getOpenid: () => openid, needsProfileSetup: auth.needsProfileSetup,
+    isCurrentUserAdmin() { adminLookups.push(openid); return false; },
     setUserSession(user, id) { sessions.push({ user, id }); openid = id; }, patchAppState() {},
     resetAllCachesOnAccountChange({ newOpenId }) { resets.push(newOpenId); return Promise.resolve(); },
     setTimeout(fn) { timers.push(fn); return timers.length; }, clearTimeout() {}
@@ -311,8 +313,10 @@ async function pageIntegrationTests() {
   await p.handleLoginResult({ result: { success: true, needBindWechat: true, userInfo: { poemId: 'poet-b' }, openid: 'owner-b' } });
   assert.equal(sessions.length, before, 'confirmation must keep the verified login pending');
   assert.equal(p.showBindWechatModal, true);
+  assert.deepEqual(adminLookups, [], '待绑定时不能查询未完成登录的账号');
   await p.handleLoginResult({ result: { success: true, needBindWechat: false, isPhoneVerified: true, userInfo: { poemId: 'poet-a' }, openid: 'owner-a' } });
   assert.equal(p.password, ''); assert.equal(timers.length, 1);
+  assert.deepEqual(adminLookups, ['owner-a'], '手动登录完成后复用已登录账号的身份检查');
   p.loginPageUnloaded = true; timers[0](); assert.equal(switched, 0, 'unloaded login page cannot redirect the next page');
   const count = sessions.length;
   await p.handleLoginResult({ success: true, userInfo: {}, openid: 'late' });

@@ -295,6 +295,10 @@ class FontManager {
         this.loadingFonts = new Map();
         this.downloadingFonts = new Map();
         this.appFontLoader = new AppFontLoader({
+            // 鸿蒙也会暴露 plus，运行时平台检测可能返回 app。
+            // #ifdef APP-HARMONY
+            isHarmony: true,
+            // #endif
             getPlus: () => this.getPlusInstance(),
             register: (...args) => this._loadFontFaceWithRetry(...args),
             onBuiltinReady: () => markBuiltinHuiwenFontReady({
@@ -765,9 +769,14 @@ class FontManager {
         return runtimeFamily ? `"${runtimeFamily}"` : displayName;
     }
 
+    _usesAppFontLoader(normalizedName) {
+        if (this.appFontLoader.isHarmony && normalizedName === BUILTIN_HUIWEN_FONT_FAMILY) return true;
+        return platformDetector.getCurrentPlatform() === 'app';
+    }
+
     isFontLoaded(fontFamily) {
         const normalizedName = this.normalizeFontName(fontFamily);
-        if (platformDetector.getCurrentPlatform() === 'app') {
+        if (this._usesAppFontLoader(normalizedName)) {
             return this.appFontLoader.isLoaded(normalizedName);
         }
         return this.loadedFonts.has(normalizedName);
@@ -919,7 +928,7 @@ class FontManager {
         const config = this.getFontConfig(normalizedName);
         if (!config) return null;
 
-        if (platformDetector.getCurrentPlatform() === 'app' && normalizedName === BUILTIN_HUIWEN_FONT_FAMILY) {
+        if (normalizedName === BUILTIN_HUIWEN_FONT_FAMILY && this._usesAppFontLoader(normalizedName)) {
             return APP_BUILTIN_FONT.path;
         }
 
@@ -1400,7 +1409,7 @@ class FontManager {
             throw new Error("未知字体: " + normalizedName);
         }
 
-        if (platformDetector.getCurrentPlatform() === 'app') {
+        if (this._usesAppFontLoader(normalizedName)) {
             return this.appFontLoader.ensure(normalizedName,
                 (page) => this._ensureFontAvailableInternal(normalizedName, onProgress, page), onProgress);
         }
@@ -1646,7 +1655,7 @@ class FontManager {
     }
     
     async loadFontToMemory(fontFamily) {
-        if (platformDetector.getCurrentPlatform() === 'app') return this.ensureFontAvailable(fontFamily);
+        if (this._usesAppFontLoader(this.normalizeFontName(fontFamily))) return this.ensureFontAvailable(fontFamily);
         const fontPath = await this.getFontPath(fontFamily);
         if (!fontPath) throw new Error(`字体路径不存在: ${fontFamily}`);
         return this._loadFontFace(fontFamily, fontPath);

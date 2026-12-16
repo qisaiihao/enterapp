@@ -94,7 +94,7 @@
                 <view class="menu-icon">🗞️</view>
                 <view class="menu-info">
                     <text class="menu-title">周刊管理</text>
-                    <text class="menu-desc">发布周刊、主题精选和热榜快照</text>
+                    <text class="menu-desc">选诗、编排周刊和主题精选，管理往期推荐</text>
                 </view>
                 <text class="menu-arrow">→</text>
             </view>

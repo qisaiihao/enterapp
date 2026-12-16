@@ -15,7 +15,19 @@
         <!-- 收藏夹列表 -->
         <scroll-view class="folders-list" :scroll-y="true">
             <view class="folders-content">
-                <view v-if="folders.length === 0" class="empty-state">
+                <view v-if="showWeeklyCandidate" class="folder-item-simple weekly-candidate" @tap="openWeeklyCandidates">
+                    <view class="folder-content">
+                        <view class="folder-icon">
+                            <image class="folder-default-icon-img" src="/static/images/newicons/collection.png" mode="aspectFit" />
+                        </view>
+                        <view class="folder-info">
+                            <text class="folder-name">周刊候选</text>
+                            <text class="folder-count">管理员专用 · 发布新周刊后清空</text>
+                        </view>
+                    </view>
+                    <text class="folder-count">选诗 ›</text>
+                </view>
+                <view v-if="!folders.length && !showWeeklyCandidate" class="empty-state">
                     <image class="empty-icon-img" src="/static/images/newicons/collection.png" mode="aspectFit"></image>
                     <text class="empty-text">暂无收藏夹</text>
                     <text class="empty-subtext">创建您的第一个收藏夹吧</text>
@@ -201,6 +213,8 @@ import { cloudCall } from '../../utils/cloudCall.js';
 import { readFileAsBase64 } from '@/utils/fileReader.js';
 import folderRename from '@/utils/folderRename.js';
 import { checkLoginOrPrompt } from '@/utils/authHelper.js';
+import { getOpenid } from '@/utils/app-state.js';
+import { hasCachedAdminAccess } from '@/utils/admin.js';
 import dualActionTopBar from '@/components/dual-action-top-bar/dual-action-top-bar.vue';
 
 export default {
@@ -212,6 +226,7 @@ export default {
     data() {
         return {
             safeAreaTop: 0,
+            folderOwner: '',
             folders: [],
             actionMenuFolder: null,
             isSorting: false,
@@ -233,11 +248,18 @@ export default {
         };
     },
     computed: {
+        showWeeklyCandidate() {
+            return hasCachedAdminAccess(this.folderOwner);
+        },
         actionMenuItems() {
             return this.isSorting ? ['编辑', '完成排序', '删除'] : ['编辑', '排序', '删除'];
         }
     },
+    onShow() {
+        this.folderOwner = getOpenid();
+    },
     onHide() {
+        this.folderOwner = '';
         this.isSorting = false;
         this.actionMenuFolder = null;
     },
@@ -260,6 +282,10 @@ export default {
         this.loadFolders().catch(() => {});
     },
     methods: {
+        openWeeklyCandidates() {
+            if (!this.showWeeklyCandidate || this.folderOwner !== getOpenid()) return;
+            uni.navigateTo({ url: '/pages-admin/weekly-management/weekly-management?source=candidates' });
+        },
         acceptFavoriteChange(event) {
             if (event?.kind === 'folder-updated' && folderRename.pending(this, event.folderId)) return false;
             return !event || event.source !== 'favorite-folders:reorder';

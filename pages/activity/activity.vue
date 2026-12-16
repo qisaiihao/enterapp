@@ -59,6 +59,7 @@ import ActivityNoticeCarousel from '@/components/activity/ActivityNoticeCarousel
 import ActivityPosterCard from '@/components/activity/ActivityPosterCard.vue';
 import { getActivityNotices, invalidateActivityNotices } from '@/api-cache/activity-notices.js';
 import { getRecentActivities, invalidateRecentActivities } from '@/api-cache/activities.js';
+import { getWeeklyHomePreview } from '@/api-cache/weekly.js';
 import activityBadge from '@/cache/stores/activity-badge.js';
 import { openActivityNoticeLink } from '@/utils/activityNoticeLink.js';
 
@@ -335,6 +336,8 @@ export default {
         return;
       }
       if (value === 'weekly') {
+        // 与页面跳转并行，周刊页会复用同一请求，失败由周刊页显示重试入口。
+        getWeeklyHomePreview({ context: this }).catch(() => {});
         uni.navigateTo({
           url: '/pages-content/weekly-home/weekly-home'
         });

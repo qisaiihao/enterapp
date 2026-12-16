@@ -77,7 +77,7 @@ async function follow() {
 
   const oldFeed = deferred();
   let reads = 0;
-  const poems = load('api-cache/poems.js', { cacheManager, buildCacheKey: () => 'following-page',
+  const poems = load('api-cache/poems.js', { cacheManager, setTimeout, clearTimeout, buildCacheKey: () => 'following-page',
     cloudCall: () => ++reads === 1 ? oldFeed.promise : { result: { success: true, posts: [] } }
   });
   const staleFeed = poems.getFollowingPoems({ forceRefresh: true });

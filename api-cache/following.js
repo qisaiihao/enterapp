@@ -1,6 +1,7 @@
 import { buildCacheKey } from './cache-key-builder.js';
 import cacheManager from '@/cache/core/manager';
 import { callCloudAndUnwrap, callActionAndUnwrap } from './_shared/cloud-wrapper.js';
+import { withFeedTimeout } from '@/utils/asyncTimeout.js';
 
 // Following feed cache: TTL 60s + SWR 30s
 const TTL_MS = 60 * 1000;
@@ -47,12 +48,12 @@ async function getFollowingPosts({
   console.log('[following] request', { key, forceRefresh, cloudParams });
 
   const fetchFollowingPosts = async () => {
-    const result = await callCloudAndUnwrap(
+    const result = await withFeedTimeout(callCloudAndUnwrap(
       'getFollowingPosts',
       cloudParams,
-      { pageTag: 'following', context, requireAuth: true },
+      { pageTag: 'following', context, requireAuth: true, deferPostImages: true, silent: true },
       '加载失败'
-    );
+    ));
     return result.posts || [];
   };
 

@@ -514,7 +514,7 @@ async function testCachedFirstFrame() {
 
   const processing = deferred();
   const index = load('pages/index/index.vue', { ...base, ...home, cacheManager,
-    processPostListSync: list => list.map(post => ({ ...post })), processPostList: () => processing.promise });
+    processPostListSync: list => list.map(post => ({ ...post })), hydrateTempUrls: () => processing.promise });
   const indexPage = { showNormalPostsOnly: true, setData(value) { Object.assign(this, value); } };
   index.methods.getIndexData.call(indexPage);
   assert.equal(indexPage.isLoading, false, '首页首帧不等待异步图片地址转换');

@@ -18,8 +18,12 @@
         <!-- 顶部筛选按钮插槽 -->
         <slot name="filter"></slot>
 
+        <view v-if="loadFailed && !posts.length" class="empty-state" v-show="!hideEmpty">
+            <view class="empty-text">暂时无法加载帖子</view>
+            <view class="feed-retry" role="button" @tap="$emit('load-more')">重新加载</view>
+        </view>
         <!-- 骨架屏：初次加载或正在加载且没有数据时显示 -->
-        <view v-if="(isLoading && posts.length === 0) || (posts.length === 0 && !hasEverLoaded)">
+        <view v-else-if="(isLoading && posts.length === 0) || (posts.length === 0 && !hasEverLoaded)">
             <skeleton pageType="index" />
         </view>
 
@@ -120,6 +124,9 @@
         <view v-if="isLoadingMore" class="loading-more">
             <text class="loading-text">加载中...</text>
         </view>
+        <view v-else-if="loadFailed && posts.length" class="loading-more">
+            <view class="feed-retry" role="button" @tap="$emit('load-more')">加载失败，点击重试</view>
+        </view>
 
         <!-- 底部提示 -->
         <view v-if="!hasMore && posts.length > 0" class="end-tip">
@@ -144,6 +151,7 @@ export default {
     props: {
         previewActive: Boolean,
         hideEmpty: Boolean,
+        loadFailed: Boolean,
         // 帖子列表
         posts: {
             type: Array,
@@ -318,7 +326,7 @@ export default {
         },
 
         handleScrollToLower() {
-            if (!this.hasMore || this.isLoading || this.isLoadingMore) {
+            if (this.loadFailed || !this.hasMore || this.isLoading || this.isLoadingMore) {
                 return;
             }
             this.$emit('load-more');
@@ -357,7 +365,7 @@ export default {
         },
 
         checkViewportFill() {
-            if (!this.hasMore || this.isLoading || this.isLoadingMore) return;
+            if (this.loadFailed || !this.hasMore || this.isLoading || this.isLoadingMore) return;
             if (!Array.isArray(this.posts) || this.posts.length === 0) return;
             if (this.viewportAutoFillCount >= 3) return;
 
@@ -383,7 +391,7 @@ export default {
 
         // 检查是否需要加载更多
         checkLoadMore() {
-            if (!this.hasMore || this.isLoading || this.isLoadingMore) {
+            if (this.loadFailed || !this.hasMore || this.isLoading || this.isLoadingMore) {
                 return;
             }
 
@@ -493,6 +501,15 @@ export default {
 .empty-subtext {
     font-size: 26rpx;
     color: var(--app-muted-text, #999);
+}
+
+.feed-retry {
+    padding: 16rpx 32rpx;
+    border-radius: 999rpx;
+    font-size: 28rpx;
+    color: var(--app-secondary-text, #666);
+    background: var(--app-subtle-surface-bg, #f2f2f2);
+    cursor: pointer;
 }
 
 .loading-more {

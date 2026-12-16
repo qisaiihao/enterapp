@@ -24,7 +24,9 @@
 
         <!-- 作者信息 -->
         <view class="author-info-outside">
+            <view v-if="previewEnabled && isCloudImage(authorAvatarSrc)" class="author-avatar" @tap.stop.prevent="onNavigateToUser"></view>
             <image
+                v-else
                 class="author-avatar"
                 :src="authorAvatarSrc"
                 mode="aspectFill"
@@ -61,6 +63,7 @@
                     <!-- 单张图片 -->
                     <block v-if="item.imageUrls.length === 1">
                         <image
+                            v-if="!previewEnabled || !isCloudImage(item.imageUrls[0])"
                             :id="'single-image-' + item._id"
                             class="post-image"
                             :src="item.imageUrls[0]"
@@ -94,6 +97,7 @@
                             <block v-for="(img, imgindex) in item.imageUrls" :key="imgindex">
                                 <swiper-item>
                                     <image
+                                        v-if="!previewEnabled || !isCloudImage(img)"
                                         class="post-image"
                                         :src="img"
                                         mode="aspectFill"
@@ -338,6 +342,9 @@ export default {
         }
     },
     methods: {
+        isCloudImage(url) {
+            return typeof url === 'string' && url.startsWith('cloud://');
+        },
         normalizeText(value) {
             if (value === undefined || value === null) {
                 return '';

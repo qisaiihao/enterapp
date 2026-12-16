@@ -13,6 +13,7 @@ const script = source.match(/<script>([\s\S]*?)<\/script>/)[1]
   .replace('export default', 'module.exports =');
 let query;
 const sandbox = {
+  WeeklyPreview: {},
   module: { exports: {} }, console, setTimeout, clearTimeout,
   uni: { showToast() {} },
   listAdminWeeklyCandidatePosts: args => query(args)

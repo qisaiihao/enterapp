@@ -1,0 +1,155 @@
+.weekly-admin-page {
+  --ink: var(--app-primary-text, #202322);
+  --note: var(--app-secondary-text, #636962);
+  --paper: var(--app-surface-bg, #fff);
+  --line: var(--app-border-color, #e6e8e4);
+  --wash: #f4f6f3;
+  --green: #34624d;
+  --amber: #936124;
+  --red: #b03b35;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  width: 100%;
+  margin: 0 auto;
+  max-width: 760px;
+  box-sizing: border-box;
+  padding-top: var(--weekly-admin-safe-area-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 28rpx;
+  line-height: 1.55;
+}
+.weekly-admin-page[data-app-theme="dark"] {
+  --wash: #252a31;
+  --green: #a6d6bb;
+  --amber: #e2bd7b;
+  --red: #ffaaa0;
+}
+.scroll { height: 0; flex: 1; min-height: 0; width: 100%; }
+.section { padding: 28rpx 36rpx 58rpx; }
+.flush { padding-top: 0; }
+.weekly-admin-page button {
+  margin: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  min-height: 84rpx;
+  font-size: 27rpx;
+  line-height: 1.4;
+  font-weight: 500;
+  border-radius: 0;
+  color: inherit;
+  overflow: visible;
+  white-space: nowrap;
+}
+.weekly-admin-page button::after { border: 0; }
+.weekly-admin-page button[disabled] { opacity: .36; }
+.weekly-admin-page .primary, .weekly-admin-page .secondary {
+  min-height: 92rpx;
+  padding: 0 18rpx;
+  border-radius: 22rpx;
+  font-size: 28rpx;
+}
+.weekly-admin-page .primary { color: var(--paper); background: var(--ink); font-weight: 600; }
+.weekly-admin-page .secondary { color: var(--ink); background: var(--wash); }
+.weekly-admin-page .link { font-weight: 600; color: var(--ink); }
+.weekly-admin-page .compact { min-height: 76rpx; padding: 0 26rpx; border-radius: 38rpx; }
+.weekly-admin-page .icon { width: 82rpx; font-size: 32rpx; }
+.weekly-admin-page .full { width: 100%; }
+.spread, .desk-header, .tabs, .row, .moves, .source-bar, .filters, .quick, .cover-row,
+.context, .dates, .dock, .decisions, .search, .counter {
+  display: flex; align-items: center; gap: 16rpx;
+}
+.spread, .source-bar, .context, .counts, .dates { justify-content: space-between; }
+.grow { flex: 1; min-width: 0; }
+.clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.desk-header { min-height: 92rpx; padding: 0 36rpx 0 12rpx; border-bottom: 1px solid var(--line); }
+/* #ifdef MP-WEIXIN */
+.desk-header { padding-right: 210rpx; }
+/* #endif */
+.weekly-admin-page .back { width: 76rpx; font-size: 58rpx; font-family: Arial, sans-serif; }
+.header-title { font-size: 34rpx; flex: 1; font-weight: 600; }
+.header-link { min-width: 84rpx; }
+.weekly-admin-page .save-state { color: var(--green); font-size: 24rpx; }
+.tabs, .filters { border-bottom: 1px solid var(--line); }
+.tabs { padding: 0 36rpx; gap: 55rpx; }
+.tabs .tab { min-height: 100rpx; font-size: 31rpx; }
+.filters { gap: 36rpx; }
+.inset { padding: 0 36rpx; }
+.tabs button, .filters button { color: var(--note); border-bottom: 4rpx solid transparent; }
+.tabs .active, .filters .active { color: var(--ink); font-weight: 650; border-color: var(--ink); }
+.row { padding: 21rpx 0; min-height: 82rpx; border-bottom: 1px solid var(--line); }
+.entry { padding: 26rpx 0; }
+.candidate-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 6rpx; }
+.weekly-admin-page .remove-candidate { min-height: 64rpx; font-size: 24rpx; color: var(--note); }
+.moves { gap: 0; margin-right: -18rpx; }
+.number { color: var(--note); font: italic 32rpx Georgia, serif; min-width: 34rpx; }
+.name, .note, .hint, .warning, .notice, .subhead, .label, .part, .poem, .poem-title { display: block; overflow-wrap: anywhere; }
+.name { font-size: 30rpx; font-weight: 550; }
+.note, .flag, .hint, .warning { font-size: 24rpx; color: var(--note); }
+.note, .warning { margin-top: 6rpx; }
+.hint { margin: 19rpx 0; }
+.warning, .held { color: var(--amber); }
+.positive, .picked { color: var(--green); }
+.notice { border-radius: 18rpx; padding: 23rpx; margin: 24rpx 0; background: var(--wash); color: var(--note); font-size: 25rpx; }
+.pre { white-space: pre-wrap; }
+.weekly-admin-page .danger { color: var(--red); }
+.subhead { font-size: 30rpx; font-weight: 600; margin: 24rpx 0; }
+.empty { display: block; color: var(--note); padding: 76rpx 0; text-align: center; }
+.draft-section { margin: 18rpx 0 30rpx; }
+.resume { background: var(--wash); border-radius: 24rpx; padding: 0 28rpx 6rpx; margin-bottom: 16rpx; }
+.resume .name { font-family: 'Huiwen-mincho', '汇文明朝', serif; font-size: 36rpx; }
+.resume .icon { margin-right: -19rpx; }
+.source-bar, .context { background: var(--wash); padding: 4rpx 36rpx; font-size: 26rpx; }
+.context { background: var(--paper); border-bottom: 1px solid var(--line); }
+.weekly-admin-page .scope { min-width: 0; gap: 10rpx; justify-content: flex-start; }
+.source-bar .link { flex-shrink: 0; }
+.quick { margin-bottom: 28rpx; }
+.quick button, .dates picker { flex: 1; min-width: 0; }
+.dates .field { font-size: 26rpx; padding: 0 8rpx; display: flex; align-items: center; justify-content: center; }
+.search { padding: 22rpx 36rpx 0; }
+.search .icon { font-size: 26rpx; }
+.excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 12rpx; font-size: 26rpx; color: var(--note); }
+.paper { padding: 50rpx 54rpx 36rpx; position: relative; }
+.birds {
+  position: absolute; right: 0; top: 48rpx;
+  width: 286rpx; height: 108rpx;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 151 56'%3E%3Cpath d='M1 8Q77 36 151 27M38 0q61 20 113 18' fill='none' stroke='%235d8372' opacity='.65' stroke-width='.8'/%3E%3Cg fill='%235d8372'%3E%3Cpath d='M91 22q1-10 7-10 3 0 5-4 5-4 7 2l5 2-5 1q-1 9-10 10l3 4h-1l-3-4-3-1-10 6 4-5-6 2Z' transform='translate(-15 -3) rotate(5 100 12)'/%3E%3Cpath d='M92 20q2-9 10-10 5-7 9 0l6 1-6 2q-1 9-10 10v3h-1l-1-4-4-1-11 6Z' transform='translate(201 5) scale(-.84 .84)'/%3E%3C/g%3E%3C/svg%3E") right top / contain no-repeat;
+}
+.counter { font-size: 27rpx; gap: 24rpx; font-variant-numeric: tabular-nums; }
+.poem-title, .poem, .part { font-family: 'Huiwen-mincho', '汇文明朝', 'Songti SC', SimSun, serif; }
+.poem-title { font-weight: 600; font-size: 46rpx; margin: 48rpx 0 12rpx; letter-spacing: 2rpx; }
+.poem { font-size: 34rpx; white-space: pre-wrap; line-height: 1.95; }
+.part { font-weight: 600; margin-bottom: 20rpx; font-size: 32rpx; }
+.stanza { margin-top: 42rpx; }
+.tail { margin-top: 52rpx; }
+.tail .link { font-size: 24rpx; color: var(--note); }
+.dock, .decisions { padding: 24rpx 32rpx; flex-shrink: 0; }
+.dock { border-top: 1px solid var(--line); }
+.dock .secondary, .decisions .secondary { flex: 1; }
+.dock .primary, .decisions .primary { flex: 1.8; }
+.decisions .plain { min-width: 96rpx; color: var(--note); }
+.counts { padding: 10rpx 36rpx 16rpx; }
+.counts .plain { color: var(--note); }
+.counts .link { margin-left: auto; color: var(--ink); font-size: 29rpx; }
+.label { margin: 34rpx 0 14rpx; color: var(--note); font-size: 26rpx; }
+.section > .label:first-child { margin-top: 0; }
+.field {
+  background: var(--wash); border-radius: 16rpx; padding: 0 22rpx; height: 90rpx; width: 100%;
+  font-size: 29rpx; box-sizing: border-box; color: var(--ink);
+}
+.area { height: 170rpx; padding: 18rpx 22rpx; line-height: 1.6; }
+.cover-row { gap: 30rpx; }
+.cover { width: 168rpx; height: 224rpx; display: flex; align-items: center; justify-content: center; color: var(--note); font-size: 50rpx; border-radius: 8rpx; overflow: hidden; background: var(--wash); }
+.cover-image { width: 100%; height: 100%; }
+.book-title { margin: 16rpx; font-size: 24rpx; line-height: 1.5; }
+@media (max-width: 360px) {
+  .decisions { padding: 20rpx; gap: 10rpx; }
+  .decisions .primary, .decisions .secondary { padding: 0 8rpx; }
+  .tabs { gap: 38rpx; }
+  .section { padding-left: 28rpx; padding-right: 28rpx; }
+}

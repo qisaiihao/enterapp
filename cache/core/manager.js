@@ -138,14 +138,24 @@ class NamespaceHandle {
     }
   }
 
-  get(key) {
-    const nowTs = now();
-    this.stats.gets++;
+  // 历史列表里存在误写为永久有效的分页。按需淘汰当前键，首屏不遍历存储。
+  _readRecord(key, requireTtl) {
     let rec = this.mem.get(key);
-    if (!rec) {
+    if (!rec && this.persistent) {
       rec = this._readPersist(key);
       if (rec) this.mem.set(key, rec);
     }
+    if (requireTtl && rec?.e === 0) {
+      this.delete(key);
+      return null;
+    }
+    return rec;
+  }
+
+  get(key, { requireTtl = false } = {}) {
+    const nowTs = now();
+    this.stats.gets++;
+    const rec = this._readRecord(key, requireTtl);
     if (!rec) { this.stats.misses++; return undefined; }
     if (typeof rec.e === 'number' && rec.e > 0 && rec.e <= nowTs) {
       this.mem.delete(key);
@@ -289,12 +299,7 @@ class NamespaceHandle {
     const onBackgroundUpdate = opts && opts.onBackgroundUpdate;
 
     const nowTs = now();
-    let rec = this.mem.get(key);
-    if (!rec && this.persistent) {
-      rec = this._readPersist(key);
-      if (rec) this.mem.set(key, rec);
-    }
-
+    const rec = this._readRecord(key, opts?.requireTtl);
     const isFresh = rec && (rec.e === 0 || rec.e > nowTs);
     const isStale = rec && rec.e > 0 && rec.e <= nowTs;
     const isInSWRWindow = isStale && swrMs > 0 && nowTs - rec.e <= swrMs;

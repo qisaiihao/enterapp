@@ -1,0 +1,27 @@
+{
+  "envId": "cloud1-5gb0pbyl400845f5",
+  "functionRoot": "./functions",
+  "functions": [
+    {
+      "name": "prepareAnnualReports",
+      "root": "./functions/prepareAnnualReports",
+      "runtime": "Nodejs18.15",
+      "handler": "index.main",
+      "memorySize": 512,
+      "timeout": 600,
+      "installDependency": true,
+      "triggers": [
+        { "name": "annual2026", "type": "timer", "config": "0 0 2 25 12 * 2026" }
+      ]
+    },
+    {
+      "name": "getAnnualReport",
+      "root": "./functions/getAnnualReport",
+      "runtime": "Nodejs18.15",
+      "handler": "index.main",
+      "memorySize": 256,
+      "timeout": 15,
+      "installDependency": true
+    }
+  ]
+}

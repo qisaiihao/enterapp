@@ -217,6 +217,7 @@ import { cloudCall } from '@/utils/cloudCall.js';
 import { resetAllCachesOnAccountChange } from '@/utils/accountCacheReset.js';
 import { applyAuthenticatedUserSession } from '@/utils/appBackground.js';
 import { getAppState, getOpenid, patchAppState, setUserSession } from '@/utils/app-state.js';
+import { isCurrentUserAdmin } from '@/utils/admin.js';
 import { ensureRuntimeOpenid } from '@/utils/runtime-bootstrap.js';
 import { needsProfileSetup } from '@/utils/profileSetup.js';
 
@@ -996,6 +997,8 @@ export default {
                 this.applyUserSession(result.userInfo, result.openid, {
                     isLoggedIn: true
                 });
+                // 手动登录不会重走 App 启动流程。复用身份缓存和进行中的请求，不阻塞跳转。
+                isCurrentUserAdmin();
 
                 // 微信自动创建的新账号必须先填写昵称/头像，不能直接以“微信用户”进入。
                 if (needsProfileSetup(result.userInfo)) {

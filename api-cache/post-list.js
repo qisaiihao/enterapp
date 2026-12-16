@@ -1,7 +1,7 @@
 import cacheManager from '@/cache/core/manager.js';
 import { buildCacheKey } from './cache-key-builder.js';
 import { callCloudAndUnwrap } from './_shared/cloud-wrapper.js';
-import { withTimeout } from '@/utils/asyncTimeout.js';
+import { withFeedTimeout } from '@/utils/asyncTimeout.js';
 import { filterExpiredPublicPosts } from '@/utils/postVisibility.js';
 
 // 通用帖子列表缓存：TTL 90s + SWR 45s
@@ -42,13 +42,13 @@ export async function getPostList({
   forceRefresh = false,
   onBackgroundUpdate,
   timeoutMs,
-  silent = false
+  silent = isPoem === true
 } = {}) {
   const fetchPosts = async () => {
-    const result = await withTimeout(callCloudAndUnwrap(
+    const result = await withFeedTimeout(callCloudAndUnwrap(
       'getPostList',
       buildCloudParams({ page, pageSize, isPoem, isOriginal, isDiscussion, tag, excludeAnonymous, author, randomPoems, excludePostIds }),
-      { pageTag: 'post-list', context, timeoutMs, silent },
+      { pageTag: 'post-list', context, timeoutMs, silent, deferPostImages: isPoem === true },
       '加载帖子失败'
     ), timeoutMs);
     return result.posts || [];
@@ -66,6 +66,7 @@ export async function getPostList({
     {
       ttlMs: TTL_MS,
       swrMs: SWR_MS,
+      requireTtl: true,
       onBackgroundUpdate
     }
   ).then(filterExpiredPublicPosts);

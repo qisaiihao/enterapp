@@ -208,6 +208,8 @@ export async function cloudCall(name, data = {}, options = {}) {
                 customReqOpts: typeof timeoutMs === 'number' && timeoutMs > 0 ? { timeout: timeoutMs } : undefined
             });
             console.log(`[cloudCall][${pageTag}] "${name}" succeeded`);
+            // 信息流会在渲染正文后按需补图。其他调用方仍接收已转换的图片地址。
+            if (options.deferPostImages && payload.rawImages === true) return result;
             return await resolveCloudPostImages(name, result);
         } catch (error) {
             const isLastAttempt = attempt === totalAttempts;

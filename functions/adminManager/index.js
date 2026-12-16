@@ -1,4 +1,4 @@
-const { createPostsDatabase, withPostResponse } = require('./_lib/posts');
+const { createPostsDatabase, withPostResponse, publicVisibilityWhere } = require('./_lib/posts');
 // 管理员功能云函数
 const cloud = require('wx-server-sdk')
 
@@ -84,6 +84,7 @@ const {
   buildAdminActivityView
 } = require('./_lib/activity')
 const { isAdminByPoemId, listAdminUsersByPoemId } = require('./_lib/admin-auth')
+const { candidateFolder, setCandidate, listCandidates } = require('./weekly-candidates')
 const { submitPostReport, listPostReports, getPostReport, resolvePostReport } = require('./_lib/post-report')
 const { listModerationReviews, getModerationReview, resolveModerationReview } = require('./_lib/moderation-review')
 const { normalizeType: normalizeMaterialType, normalizeGroupId, normalizeList: normalizeMaterialList, normalizeGroupList, validateMaterialInput, validateMaterialName, validateGroupInput } = require('./_lib/collage-material')
@@ -139,7 +140,11 @@ const actionHandlers = {
   setWeeklyFeaturedIssueIds: (event) => setWeeklyFeaturedIssueIds(event),
   generateWeeklyRanking: (event) => generateWeeklyRanking(event),
   listWeeklyCandidatePosts: (event) => listWeeklyCandidatePosts(event),
+  listWeeklySavedCandidates: (event, openid) => listWeeklyCandidatePosts(event, { folderOwner: openid }),
+  setWeeklyCandidate: (event, openid) => setCandidate(db, WEEKLY_CONFIG_COLLECTION, openid, event, weeklyPoemWhere()),
   listWeeklySubmissionPosts: (event) => listWeeklyCandidatePosts(event, { submissionsOnly: true }),
+  inspectWeeklyPosts: (event) => inspectWeeklyPosts(event),
+  releaseWeeklyEdition: (event, openid) => releaseWeeklyEdition(event, openid),
   listWeeklyTopics: (event) => listWeeklyTopics(event),
   createWeeklyTopic: (event, openid) => createWeeklyTopic(event, openid),
   updateWeeklyTopic: (event, openid) => updateWeeklyTopic(event, openid),
@@ -1654,7 +1659,9 @@ async function fetchPostsByIds(postIds = []) {
   const result = await db.collection('posts')
     .where({
       _id: _.in(ids),
-      isHidden: _.neq(true)
+      isHidden: _.neq(true),
+      isDeleted: _.neq(true),
+      $and: [publicVisibilityWhere()]
     })
     .limit(ids.length)
     .get()
@@ -1665,6 +1672,97 @@ async function fetchPostsByIds(postIds = []) {
 async function buildSelectedPostSnapshots(postIds = []) {
   const posts = await fetchPostsByIds(postIds)
   return posts.map((post, index) => buildPostSnapshot(post, index + 1))
+}
+
+// 只给编辑端返回阅读所需的字段，不把整条帖子、账号标识写入草稿或公开快照。
+function buildEditorPost(post, rank) {
+  const card = buildPostSnapshot(post, rank)
+  const blocks = post.seriesBlocks?.length ? post.seriesBlocks : post.seriesPoems
+  const parts = Array.isArray(blocks) ? blocks.filter(Boolean) : []
+  const highlights = item => {
+    const lines = (Array.isArray(item.highlightLines) ? item.highlightLines : [])
+      .filter(line => typeof line === 'string' && line.trim())
+    return lines.length ? lines : [item.highlightSentence || '']
+  }
+  const direct = highlights(post)
+  const lines = direct.some(Boolean) ? direct : parts.flatMap(highlights)
+  card.copy = lines.join('\n').split(/\r?\n/).map(line => line.trim()).filter(Boolean).join('\n') || card.copy
+  card.seriesBlocks = parts.map(item => ({ subtitle: item.subtitle || '', content: item.content || '' }))
+  card.activityTitle = post.joinedActivityTitleSnapshot || ''
+  card.activityId = post.joinedActivityId || ''
+  return card
+}
+
+async function inspectWeeklyPosts({ postIds } = {}) {
+  if (!Array.isArray(postIds) || postIds.length > 100) return { success: false, error: '每次最多核对 100 首作品' }
+  const rows = await fetchPostsByIds(postIds)
+  const counts = new Map()
+  for (const post of rows) {
+    if (post._openid && !post.isAnonymous) counts.set(post._openid, (counts.get(post._openid) || 0) + 1)
+  }
+  return {
+    success: true,
+    posts: rows.map((post, index) => ({
+      ...buildEditorPost(post, index + 1),
+      authorCount: post.isAnonymous ? 0 : counts.get(post._openid) || 0
+    }))
+  }
+}
+
+// 草稿和已发布内容共用文档。写入时校验打开编辑器时的版本，避免覆盖另一个管理员的更新。
+async function writeWeeklyEdition(collection, current, fields, expectedUpdatedAt) {
+  const version = current.updatedAt ? +new Date(current.updatedAt) : 0
+  const conflict = { success: false, error: '内容已被其他操作更新，请先保留本机草稿并重新打开最新版本' }
+  if (expectedUpdatedAt !== undefined && Number(expectedUpdatedAt) !== version) return conflict
+  const updatedAt = new Date(Math.max(Date.now(), version + 1))
+  const firstPublication = collection === WEEKLY_COLLECTION_ISSUES && fields.status === 'published' &&
+    current.status === 'draft' && !current.publishedAt
+  if (firstPublication) {
+    // 发布和清空同一事务提交。锁定当前版本，重试、编辑旧刊都不能清掉下一期候选。
+    return db.runTransaction(async transaction => {
+      const issue = transaction.collection(collection).doc(current._id)
+      const { data: latest } = await issue.get()
+      if (!latest || latest.isDeleted || latest.status !== 'draft' || latest.publishedAt ||
+        (latest.updatedAt ? +new Date(latest.updatedAt) : 0) !== version) return conflict
+      const write = await issue.update({ data: { ...fields, updatedAt } })
+      if (write.stats?.updated === 0) throw new Error(conflict.error)
+      await candidateFolder(transaction, WEEKLY_CONFIG_COLLECTION, fields.updatedBy).set({ data: { postIds: [] } })
+      return { success: true, updatedAt, candidatesCleared: true }
+    })
+  }
+  const where = { _id: current._id, isDeleted: _.neq(true) }
+  if (current.updatedAt !== undefined) where.updatedAt = current.updatedAt
+  else where.updatedAt = _.exists(false)
+  const result = await db.collection(collection).where(where).update({ data: { ...fields, updatedAt } })
+  if (result.stats.updated !== 1) return conflict
+  return { success: true, updatedAt }
+}
+
+// 新客户端提交整个预览版本。直到校验、快照和热榜全部准备好才执行一次写入。
+async function releaseWeeklyEdition({ kind, edition = {} }, openid) {
+  const topic = kind === 'topic'
+  const id = topic ? edition.topicId : edition.issueId
+  if ((!topic && kind !== 'issue') || !id) return { success: false, error: '缺少待发布的周刊或主题' }
+  if (!Number.isFinite(edition.expectedUpdatedAt)) return { success: false, error: '缺少编辑版本，请重新打开最新稿件' }
+  const collection = topic ? WEEKLY_COLLECTION_TOPICS : WEEKLY_COLLECTION_ISSUES
+  const { data: current } = await db.collection(collection).doc(id).get()
+  if (!current || current.isDeleted) return { success: false, error: '该内容已删除' }
+  const ids = topic ? edition.selectedPostIds : edition.featuredPostIds
+  if (!Array.isArray(ids) || !ids.length || normalizeStringArray(ids, ids.length).length !== ids.length) {
+    return { success: false, error: '请检查收录清单，至少选择一首且不能重复' }
+  }
+  if (ids.length > (topic ? 50 : 30)) return { success: false, error: topic ? '每个主题最多收录 50 首作品' : '每期周刊最多收录 30 首作品' }
+  const build = topic ? buildWeeklyTopicPayload : buildWeeklyIssuePayload
+  const { data, error } = await build(edition, { current, requireTitle: true })
+  if (error) return { success: false, error }
+  if ((topic ? data.selectedSnapshots : data.featuredSnapshots).length !== ids.length) {
+    return { success: false, error: '有作品已隐藏或删除，请返回编排重新核对' }
+  }
+  if (!topic) data.rankingSnapshot = await computeWeeklyRanking(data.periodStart, data.periodEnd)
+  return writeWeeklyEdition(collection, current, {
+    ...data, status: 'published', updatedBy: openid,
+    publishedAt: current.status === 'published' && current.publishedAt ? current.publishedAt : new Date()
+  }, edition.expectedUpdatedAt)
 }
 
 function buildWeeklyIssueView(issue = {}) {
@@ -1692,6 +1790,7 @@ function buildWeeklyIssueView(issue = {}) {
 
 function buildWeeklyTopicView(topic = {}) {
   return {
+    activityId: topic.activityId || '',
     _id: topic._id || '',
     title: topic.title || '',
     coverImage: topic.coverImage || '',
@@ -1742,12 +1841,13 @@ async function listWeeklyIssues(data = {}) {
     const status = data.status ? normalizeWeeklyStatus(data.status) : ''
     if (status) where.status = status
 
+    const query = db.collection(WEEKLY_COLLECTION_ISSUES).where(where)
     const [countRes, listRes] = await Promise.all([
       db.collection(WEEKLY_COLLECTION_ISSUES).where(where).count(),
-      db.collection(WEEKLY_COLLECTION_ISSUES)
-        .where(where)
+      (data.summaryOnly ? query.field({ featuredSnapshots: false, rankingSnapshot: false }) : query)
         .orderBy('publishedAt', 'desc')
         .orderBy('periodEnd', 'desc')
+        .orderBy('_id', 'desc')
         .skip(skip)
         .limit(limit)
         .get()
@@ -1807,10 +1907,9 @@ async function updateWeeklyIssue(data = {}, openid) {
     if (payload.error) return { success: false, error: payload.error }
     if (!Object.keys(payload.data).length) return { success: false, error: 'no updatable fields' }
 
-    payload.data.updatedAt = new Date()
+    if (data.draftOnly && currentRes.data.status !== 'draft') return { success: false, error: '当前周刊已不是草稿，请重新打开' }
     payload.data.updatedBy = openid
-    await db.collection(WEEKLY_COLLECTION_ISSUES).doc(issueId).update({ data: payload.data })
-    return { success: true, message: 'weekly issue updated' }
+    return await writeWeeklyEdition(WEEKLY_COLLECTION_ISSUES, currentRes.data, payload.data, data.expectedUpdatedAt)
   } catch (error) {
     console.error('[adminManager] updateWeeklyIssue failed:', error)
     return { success: false, error: '更新周刊失败' }
@@ -1826,17 +1925,12 @@ async function publishWeeklyIssue(data = {}, openid) {
     const current = docRes.data
     const rankingSnapshot = await computeWeeklyRanking(current.periodStart, current.periodEnd)
     const featuredSnapshots = await buildSelectedPostSnapshots(current.featuredPostIds || [])
-    await db.collection(WEEKLY_COLLECTION_ISSUES).doc(issueId).update({
-      data: {
-        status: 'published',
-        rankingSnapshot,
-        featuredSnapshots,
-        publishedAt: new Date(),
-        updatedAt: new Date(),
-        updatedBy: openid
-      }
+    if (featuredSnapshots.length !== (current.featuredPostIds || []).length) return { success: false, error: '有作品已不可见，请重新选诗' }
+    const result = await writeWeeklyEdition(WEEKLY_COLLECTION_ISSUES, current, {
+      status: 'published', rankingSnapshot, featuredSnapshots, publishedAt: new Date(), updatedBy: openid
     })
-    return { success: true, message: 'weekly issue published', rankingSnapshot, featuredSnapshots }
+    if (!result.success) return result
+    return { ...result, message: 'weekly issue published', rankingSnapshot, featuredSnapshots }
   } catch (error) {
     console.error('[adminManager] publishWeeklyIssue failed:', error)
     return { success: false, error: '发布周刊失败' }
@@ -1960,7 +2054,8 @@ async function buildWeeklyIssuePayload(data = {}, { current = {}, requireTitle =
     payload.heroItems = normalizeHeroItems(data.heroItems)
   }
   if (Object.prototype.hasOwnProperty.call(data, 'featuredPostIds')) {
-    payload.featuredPostIds = normalizeStringArray(data.featuredPostIds, 30)
+    payload.featuredPostIds = normalizeStringArray(data.featuredPostIds, 31)
+    if (payload.featuredPostIds.length > 30) return { error: '每期周刊最多收录 30 首作品' }
     payload.featuredSnapshots = await buildSelectedPostSnapshots(payload.featuredPostIds)
   }
   if (Object.prototype.hasOwnProperty.call(data, 'topicIds')) {
@@ -1978,26 +2073,23 @@ async function buildWeeklyIssuePayload(data = {}, { current = {}, requireTitle =
   return { data: payload }
 }
 
-async function listWeeklyCandidatePosts(data = {}, { submissionsOnly = false } = {}) {
+function weeklyPoemWhere() {
+  return { isPoem: true, isOriginal: true, isHidden: _.neq(true), isDeleted: _.neq(true), $and: [publicVisibilityWhere()] }
+}
+
+async function listWeeklyCandidatePosts(data = {}, { submissionsOnly = false, folderOwner = '' } = {}) {
   const skip = Math.max(0, Number(data.skip) || 0)
   const limit = Math.min(200, Math.max(1, Number(data.limit) || 20))
   const keyword = String(data.keyword || '').trim()
-  const where = { isHidden: _.neq(true) }
+  const where = submissionsOnly
+    ? { isHidden: _.neq(true), isDeleted: _.neq(true), $and: [publicVisibilityWhere()] }
+    : weeklyPoemWhere()
   if (submissionsOnly) {
     const activityId = String(data.activityId || '').trim()
     where.joinedActivityId = activityId || { $exists: true, $nin: ['', null] }
-    where.$and = [{ $or: [
-      { visibility: { $exists: false } },
-      { visibility: 'public' },
-      { visibility: 'scheduled', hideAt: { $gt: Date.now() } }
-    ] }]
-  } else {
-    where.isPoem = true
-    where.isOriginal = true
-    if (data.periodStart && data.periodEnd) {
-      const bounds = getWeeklyPeriodBounds(data.periodStart, data.periodEnd)
-      if (bounds) where.createTime = _.gte(bounds.start).and(_.lte(bounds.end))
-    }
+  } else if (!folderOwner && data.periodStart && data.periodEnd) {
+    const bounds = getWeeklyPeriodBounds(data.periodStart, data.periodEnd)
+    if (bounds) where.createTime = _.gte(bounds.start).and(_.lte(bounds.end))
   }
   if (keyword) {
     const regexp = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -2006,17 +2098,17 @@ async function listWeeklyCandidatePosts(data = {}, { submissionsOnly = false } =
       .map(field => ({ [field]: match }))
   }
   try {
+    if (folderOwner) {
+      const { posts, total } = await listCandidates(db, WEEKLY_CONFIG_COLLECTION, folderOwner, where, skip, limit)
+      return { success: true, posts: posts.map((post, i) => buildEditorPost(post, skip + i + 1)), total, hasMore: skip + posts.length < total }
+    }
     const query = db.collection('posts').where(where)
     const ordered = query.orderBy('createTime', 'desc')
     const [countRes, listRes] = await Promise.all([
       query.count(),
-      (submissionsOnly ? ordered.orderBy('_id', 'desc') : ordered).skip(skip).limit(limit).get()
+      ordered.orderBy('_id', 'desc').skip(skip).limit(limit).get()
     ])
-    const posts = (listRes.data || []).map((post, index) => {
-      const snapshot = buildPostSnapshot(post, skip + index + 1)
-      if (submissionsOnly) snapshot.activityTitle = post.joinedActivityTitleSnapshot || ''
-      return snapshot
-    })
+    const posts = (listRes.data || []).map((post, index) => buildEditorPost(post, skip + index + 1))
     return {
       success: true,
       posts,
@@ -2176,12 +2268,13 @@ async function listWeeklyTopics(data = {}) {
     const where = { isDeleted: _.neq(true) }
     const status = data.status ? normalizeWeeklyStatus(data.status) : ''
     if (status) where.status = status
+    const query = db.collection(WEEKLY_COLLECTION_TOPICS).where(where)
     const [countRes, listRes] = await Promise.all([
       db.collection(WEEKLY_COLLECTION_TOPICS).where(where).count(),
-      db.collection(WEEKLY_COLLECTION_TOPICS)
-        .where(where)
+      (data.summaryOnly ? query.field({ selectedSnapshots: false }) : query)
         .orderBy('publishedAt', 'desc')
         .orderBy('periodEnd', 'desc')
+        .orderBy('_id', 'desc')
         .skip(skip)
         .limit(limit)
         .get()
@@ -2240,10 +2333,9 @@ async function updateWeeklyTopic(data = {}, openid) {
     if (payload.data.status === 'published' && !currentRes.data.publishedAt) {
       payload.data.publishedAt = now
     }
-    payload.data.updatedAt = now
+    if (data.draftOnly && currentRes.data.status !== 'draft') return { success: false, error: '当前主题已不是草稿，请重新打开' }
     payload.data.updatedBy = openid
-    await db.collection(WEEKLY_COLLECTION_TOPICS).doc(topicId).update({ data: payload.data })
-    return { success: true, message: '主题已更新' }
+    return await writeWeeklyEdition(WEEKLY_COLLECTION_TOPICS, currentRes.data, payload.data, data.expectedUpdatedAt)
   } catch (error) {
     console.error('[adminManager] updateWeeklyTopic failed:', error)
     return { success: false, error: '更新主题失败' }
@@ -2257,6 +2349,7 @@ async function publishWeeklyTopic(data = {}, openid) {
     const docRes = await db.collection(WEEKLY_COLLECTION_TOPICS).doc(topicId).get()
     if (!docRes.data || docRes.data.isDeleted === true) return { success: false, error: '主题不存在' }
     const selectedSnapshots = await buildSelectedPostSnapshots(docRes.data.selectedPostIds || [])
+    if (selectedSnapshots.length !== (docRes.data.selectedPostIds || []).length) return { success: false, error: '有作品已不可见，请重新选诗' }
     await db.collection(WEEKLY_COLLECTION_TOPICS).doc(topicId).update({
       data: {
         status: 'published',
@@ -2293,6 +2386,7 @@ async function setWeeklyTopicStatus(data = {}, openid, status) {
 
 async function buildWeeklyTopicPayload(data = {}, { current = {}, requireTitle = false } = {}) {
   const payload = {}
+  if (typeof data.activityId === 'string') payload.activityId = data.activityId.trim().slice(0, 128)
   if (Object.prototype.hasOwnProperty.call(data, 'coverImage')) {
     const coverImage = String(data.coverImage || '').trim()
     payload.coverImage = coverImage.length <= 200 ? coverImage : ''
@@ -2329,7 +2423,8 @@ async function buildWeeklyTopicPayload(data = {}, { current = {}, requireTitle =
     payload.status = status
   }
   if (Object.prototype.hasOwnProperty.call(data, 'selectedPostIds')) {
-    payload.selectedPostIds = normalizeStringArray(data.selectedPostIds, 50)
+    payload.selectedPostIds = normalizeStringArray(data.selectedPostIds, 51)
+    if (payload.selectedPostIds.length > 50) return { error: '每个主题最多收录 50 首作品' }
     payload.selectedSnapshots = await buildSelectedPostSnapshots(payload.selectedPostIds)
   }
   if (Object.prototype.hasOwnProperty.call(data, 'sortWeight')) {

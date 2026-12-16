@@ -35,7 +35,8 @@ function runtime() {
   };
   const cacheManager = load('cache/core/manager.js', globals);
   const { createCachedBatchReader } = load('cache/core/batch-reader.js', {}, ['createCachedBatchReader']);
-  return { clock, storage, globals: { ...globals, cacheManager, createCachedBatchReader }, cacheManager };
+  const { withTimeout } = load('utils/asyncTimeout.js', globals, ['withTimeout']);
+  return { clock, storage, globals: { ...globals, cacheManager, createCachedBatchReader, withTimeout }, cacheManager };
 }
 function deferred() {
   let resolve, reject;

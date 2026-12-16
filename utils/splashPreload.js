@@ -9,7 +9,6 @@ import { withTimeout } from '@/utils/asyncTimeout.js';
 let active = null;
 let snapshot = null;
 const DATA_BUDGET_MS = 5000;
-const IMAGE_BUDGET_MS = 800;
 const HANDOFF_TTL_MS = 30000;
 const READING_FILTER = { isPoem: true, isOriginal: false, excludeAnonymous: true };
 let feedAccount = null;
@@ -122,9 +121,9 @@ export function preloadPoemSquare(context) {
     const entry = { source, posts: clonePosts(source), version: getOriginalPoemsVersion(),
       openid: getOpenid() || '', createdAt: Date.now(), claimed: false, inTransit: false };
     snapshot = entry;
-    // 数据先交接；图片失效/超时不阻止显示已有文字。
-    try { await withTimeout(warmVisibleSignatures(entry), IMAGE_BUDGET_MS, '首屏签名预热超时'); } catch (_) {}
     if (!isCurrent(entry)) throw invalidatedPreload();
+    // 只利用打字、登录与路由期间的空档预热。领取后由页面复用在途的链接请求。
+    warmVisibleSignatures(entry).catch(() => {});
     return { count: entry.posts.length };
   })();
   active = task;

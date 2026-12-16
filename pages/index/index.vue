@@ -30,6 +30,7 @@
                             :hide-empty="showingOutbox"
                             :preview-active="feedVisible && swiperCurrent === 0"
                             :is-loading="homeFeedIsLoading"
+                            :load-failed="homeLoadFailed"
                             :is-loading-more="homeFeedIsLoadingMore"
                             :has-more="homeFeedHasMore"
                             :has-ever-loaded="homeFeedHasEverLoaded"
@@ -75,6 +76,7 @@
                             :posts="followingPostList"
                             :preview-active="feedVisible && swiperCurrent === 1"
                             :is-loading="followingIsLoading"
+                            :load-failed="followingLoadFailed"
                             :is-loading-more="followingIsLoadingMore"
                             :has-more="followingHasMore"
                             :has-ever-loaded="followingHasEverLoaded"
@@ -124,6 +126,7 @@
                             :posts="discussionPostList"
                             :preview-active="feedVisible && swiperCurrent === 2"
                             :is-loading="discussionIsLoading"
+                            :load-failed="discussionLoadFailed"
                             :is-loading-more="discussionIsLoadingMore"
                             :has-more="discussionHasMore"
                             :has-ever-loaded="discussionHasEverLoaded"
@@ -253,7 +256,7 @@ import { getFollowingPosts, invalidateFollowingPosts } from '@/api-cache/followi
 import { getDiscussionPosts, invalidateDiscussionPosts } from '@/api-cache/discussion.js';
 
 // 工具函数导入
-import { hydrateTempUrls, warmTempUrlsFromPosts } from '@/_utils/hydrate-temp-urls';
+import { hydrateTempUrls } from '@/cache/core/hydrate.js';
 import { navigateToTagFilter, navigateToPostDetail, navigateToUserProfile as navigateToUserProfileUtil, extractDataset } from '@/utils/navigation.js';
 import { updateTabBarStatus } from '@/utils/tabBarCompatibility.js';
 import { getLatestLikeStatus } from '@/utils/likeStatusSync.js';
@@ -262,11 +265,9 @@ import likeIcon from '@/utils/likeIcon';
 import { togglePostLike } from '@/utils/likeService.js';
 import followCache from '@/cache/stores/follow.js';
 import { previewImage } from '@/utils/imagePreview.js';
-import { normalizePostList } from '@/utils/postNormalizer.js';
 import { processPostList, processPostListSync } from '@/utils/postProcessor.js';
 import { cloudCall } from '@/utils/cloudCall.js';
 import postGalleryMixin from '@/mixins/postGallery.js';
-import cacheManager from '@/cache/core/manager.js';
 import { getShareAppMessageConfig, getShareTimelineConfig } from '@/utils/shareHelper.js';
 import { getOpenid } from '@/utils/app-state.js';
 import { getSystemInfoCompat, getWindowInfoCompat } from '@/utils/system-info.js';
@@ -278,6 +279,22 @@ const DISCOVER_PAGE_SIZE = 5;
 const MAX_DISCOVER_EXCLUDE_IDS = 200;
 const HOME_NORMAL_POSTS_FILTER_KEY = 'homeShowNormalPostsOnly';
 const HOME_POSTS_EXPANDED_KEY = 'homeAllPostsExpanded';
+
+// 从已提交的响应式列表取本批卡片。点赞会浅复制卡片，刷新则会重新标准化图片数组。
+// 只更新仍属这一批的图片字段，避免覆盖后续分页、点赞、评论或新筛选的内容。
+function hydrateFeedImages(vm, key = 'postList', start = 0, count = PAGE_SIZE) {
+    const rows = vm[key].slice(start, start + count);
+    hydrateTempUrls(rows, {
+        currentPost(row, index) {
+            if (vm._feedDisposed) return null;
+            const list = vm[key];
+            const atIndex = list[start + index];
+            const current = atIndex?._id === row._id ? atIndex : list.find(post => post._id === row._id);
+            return current && current.imageUrls === row.imageUrls ? current : null;
+        }
+    }).catch(() => {});
+}
+
 export default {
     components: { AppMotion,
         skeleton,
@@ -347,6 +364,9 @@ export default {
             followingSelectedUserId: null,
             // 各个页面的加载完成标识符
             homeHasEverLoaded: false,
+            homeLoadFailed: false,
+            followingLoadFailed: false,
+            discussionLoadFailed: false,
             followingHasEverLoaded: false,
             discussionHasEverLoaded: false,
             selected: 0,
@@ -517,13 +537,14 @@ export default {
                     onBackgroundUpdate: async (newPosts) => {
                         if (!Array.isArray(newPosts) || newPosts.length === 0) return;
                         try {
-                            const posts = await processPostList(newPosts);
+                            const posts = processPostListSync(newPosts, { useCachedLikeStatus: true });
                             if (requestId === this._homeFeedRequestId && this.page === 1
                                 && this.currentPage === 'home' && this.swiperCurrent === 0) {
                                 const currentPostIds = this.postList.map(p => p._id).join(',');
                                 const newPostIds = posts.map(p => p._id).join(',');
                                 if (currentPostIds !== newPostIds) {
                                     this.setData({ postList: posts, hasMore: posts.length === PAGE_SIZE });
+                                    hydrateFeedImages(this);
                                 }
                             }
                         } catch (_) {}
@@ -547,8 +568,11 @@ export default {
     },
     onUnload: function () {
         this.feedVisible = false;
+        this._feedDisposed = true;
         this._publishedReads = null;
         this._homeFeedRequestId = (this._homeFeedRequestId || 0) + 1;
+        this._followingRequestId = (this._followingRequestId || 0) + 1;
+        this._discussionRequestId = (this._discussionRequestId || 0) + 1;
         this.releaseGlobalEventBindings();
         if (this.swiperChangeTimer) {
             clearTimeout(this.swiperChangeTimer);
@@ -701,7 +725,7 @@ export default {
                 }
                 if (!post) { entry.failed = true; return; }
                 if (!isPublicPreview(post)) return this.onPublishedVisibility({ postId, isHidden: true });
-                const [card] = await processPostList([post], { useCachedLikeStatus: true });
+                const [card] = processPostListSync([post], { useCachedLikeStatus: true });
                 if (!current()) return;
                 if (!this.canShowPublishedPoems) {
                     entry.post = card;
@@ -717,6 +741,7 @@ export default {
             const order = this._publishedOrder;
             this.publishedPoems = [card, ...this.publishedPoems.filter(post => post._id !== card._id)]
                 .sort((a, b) => order.indexOf(a._id) - order.indexOf(b._id)).slice(0, 5);
+            hydrateFeedImages(this, 'publishedPoems');
             this._publishedReads.delete(row.id);
             dismissPoem(row.id);
         },
@@ -1012,6 +1037,9 @@ export default {
                         break;
                 }
 
+                // 点击顶部标签已经初始化了目标页，swiper 的回调不能重复请求刚失败或为空的列表。
+                if (current === this.swiperCurrent && pageType === this.currentPage) return;
+
                 // 批量更新状态，减少渲染次数
                 const updateData = {
                     swiperCurrent: current,
@@ -1112,13 +1140,7 @@ export default {
             console.log('🔍 [getIndexData] 开始加载首页数据');
             const requestId = (this._homeFeedRequestId || 0) + 1;
             this._homeFeedRequestId = requestId;
-            this.setData({ isLoadingMore: false, isRefreshing: false });
-
-            // 清理永不过期缓存（修复旧的错误缓存）
-            try {
-                const ns = cacheManager.namespace('posts:list', { persistent: true, maxItems: 256 });
-                if (ns.clearInfiniteCache) ns.clearInfiniteCache();
-            } catch (_) {}
+            this.setData({ isLoadingMore: false, isRefreshing: false, homeLoadFailed: false });
 
             // 根据showNormalPostsOnly状态决定筛选参数
             const filterParams = {};
@@ -1133,6 +1155,7 @@ export default {
                 const posts = processPostListSync(cached, { useCachedLikeStatus: true });
                 this.setData({ postList: posts, page: 1, isLoading: false,
                     hasMore: posts.length === PAGE_SIZE, homeHasEverLoaded: true });
+                hydrateFeedImages(this);
             } else {
                 this.setData({ isLoading: true, postList: [], page: 0, hasMore: true, homeHasEverLoaded: false });
             }
@@ -1146,56 +1169,34 @@ export default {
                 onBackgroundUpdate: async (newPosts) => {
                     if (!Array.isArray(newPosts) || newPosts.length === 0) return;
                     try {
-                        const posts = await processPostList(newPosts);
+                        const posts = processPostListSync(newPosts, { useCachedLikeStatus: true });
                         if (requestId === this._homeFeedRequestId && this.page === 1
                             && this.currentPage === 'home' && this.swiperCurrent === 0) {
                             const currentPostIds = this.postList.map(p => p._id).join(',');
                             const newPostIds = posts.map(p => p._id).join(',');
                             if (currentPostIds !== newPostIds) {
                                 this.setData({ postList: posts, hasMore: posts.length === PAGE_SIZE });
+                                hydrateFeedImages(this);
                             }
                         }
                     } catch (_) {}
                 }
             })
-                .then(async (list) => {
+                .then((list) => {
                     if (requestId !== this._homeFeedRequestId) return;
-                    console.log('🔍 [getIndexData] 云函数返回数据:', list?.length || 0, '条');
-                    const postsRaw = Array.isArray(list) ? list : [];
-                    console.log('🔍 [getIndexData] 开始处理帖子数据...');
-                    const posts = await processPostList(postsRaw);
-                    if (requestId !== this._homeFeedRequestId) return;
-                    console.log('🔍 [getIndexData] 帖子数据处理完成:', posts.length, '条');
-                    console.log('🔍 [getIndexData] 第一条帖子:', posts[0]);
-
-                    // 【关键修复】确保数据正确设置
-                    this.setData({
-                        postList: posts,
-                        page: 1,
-                        isLoading: false,
-                        hasMore: posts.length === PAGE_SIZE,
-                        homeHasEverLoaded: true
-                    });
-
-                    console.log('🔍 [getIndexData] setData 完成，当前状态:');
-                    console.log('   - postList.length:', this.postList?.length || 0);
-                    console.log('   - isLoading:', this.isLoading);
-                    console.log('   - homeHasEverLoaded:', this.homeHasEverLoaded);
-                    console.log('   - homeFeedPosts.length:', this.homeFeedPosts?.length || 0);
-                    console.log('   - homeFeedHasEverLoaded:', this.homeFeedHasEverLoaded);
-
-                    const self = this;
-                    setTimeout(() => {
-                        if (self.preloadUserData && typeof self.preloadUserData === 'function') {
-                            self.preloadUserData(posts);
-                        }
-                    }, 500);
+                    if (list !== cached) {
+                        const posts = processPostListSync(list, { useCachedLikeStatus: true });
+                        this.setData({ postList: posts, page: 1, isLoading: false,
+                            hasMore: posts.length === PAGE_SIZE, homeHasEverLoaded: true });
+                        hydrateFeedImages(this);
+                    }
+                    const posts = this.postList;
+                    setTimeout(() => this.preloadUserData?.(posts), 500);
                 })
                 .catch((err) => {
                     if (requestId !== this._homeFeedRequestId) return;
                     console.error('【首页】getIndexData（缓存封装）失败:', err);
-                    this.setData({ isLoading: false, homeHasEverLoaded: true });
-                    uni.showToast({ title: '网络错误', icon: 'none' });
+                    this.setData({ isLoading: false, homeHasEverLoaded: true, homeLoadFailed: !this.postList.length });
                 });
         },
 
@@ -1396,6 +1397,7 @@ export default {
             const imageUrls = posts
                 .filter((post) => post.imageUrls && post.imageUrls.length > 0)
                 .map((post) => post.imageUrls[0])
+                .filter(url => typeof url === 'string' && !url.startsWith('cloud://'))
                 .slice(0, 3); // 只预加载前3张图片
 
             if (imageUrls.length > 0) {
@@ -1493,7 +1495,8 @@ export default {
                 PAGE_SIZE
             });
 
-            this.setData({ isLoading: isFirstLoad && !refresh, isLoadingMore: !isFirstLoad });
+            this.setData({ isLoading: isFirstLoad && (!refresh || !this.postList.length),
+                isLoadingMore: !isFirstLoad, homeLoadFailed: false });
             // 根据showNormalPostsOnly状态决定筛选参数
             const filterParams = {};
             if (this.showNormalPostsOnly) {
@@ -1521,8 +1524,7 @@ export default {
                     console.log('✅ [首页] 获取到帖子数量（缓存封装）:', postsRaw.length);
                     console.log('✅ [首页] 原始数据示例:', postsRaw[0]);
 
-                    const posts = await processPostList(postsRaw);
-                    if (requestId !== this._homeFeedRequestId) return;
+                    const posts = processPostListSync(postsRaw, { useCachedLikeStatus: true });
                     console.log('✅ [首页] 处理后帖子数量:', posts.length);
                     console.log('✅ [首页] 处理后数据示例:', posts[0]);
 
@@ -1558,12 +1560,7 @@ export default {
                     });
                     this.setData(updateData);
 
-                    // 【调试】验证 setData 后的状态
-                    console.log('✅ [首页] setData 后验证:');
-                    console.log('   - this.postList.length:', this.postList?.length || 0);
-                    console.log('   - this.homeFeedPosts.length:', this.homeFeedPosts?.length || 0);
-                    console.log('   - this.isLoading:', this.isLoading);
-                    console.log('   - this.homeHasEverLoaded:', this.homeHasEverLoaded);
+                    hydrateFeedImages(this, 'postList', isFirstLoad ? 0 : currentPostList.length);
 
                     if (isFirstLoad) {
                         this.preloadImages(posts);
@@ -1572,8 +1569,10 @@ export default {
                 .catch((err) => {
                     if (requestId !== this._homeFeedRequestId) return;
                     console.error('【首页】getPostList（缓存封装）失败:', err);
-                    if (isFirstLoad) {
+                    if (isFirstLoad && this.postList.length) {
                         uni.showToast({ title: '网络错误', icon: 'none' });
+                    } else {
+                        this.setData({ homeLoadFailed: true, homeHasEverLoaded: true });
                     }
                 })
                 .finally(() => {
@@ -2081,7 +2080,9 @@ export default {
             }
 
             const isInitialLoad = this.discussionPage === 0 && this.discussionPostList.length === 0;
+            const requestId = this._discussionRequestId = (this._discussionRequestId || 0) + 1;
             this.setData({
+                discussionLoadFailed: false,
                 discussionIsLoading: isInitialLoad,
                 discussionIsLoadingMore: !isInitialLoad
             });
@@ -2093,10 +2094,11 @@ export default {
                 forceRefresh: forceRefresh,
                 // SWR后台更新回调：讨论页后台更新完成时调用
                 onBackgroundUpdate: async (newPosts) => {
+                    if (requestId !== this._discussionRequestId) return;
                     console.log('🔄 [SWR-Discussion] 后台更新完成', newPosts?.length);
                     if (Array.isArray(newPosts) && newPosts.length > 0 && this.currentPage === 'discussion') {
                         try {
-                            const processedPosts = await processPostList(newPosts);
+                            const processedPosts = processPostListSync(newPosts, { useCachedLikeStatus: true });
                             // 只在数据有变化时更新
                             const currentPostIds = this.discussionPostList.slice(0, PAGE_SIZE).map(p => p._id).join(',');
                             const newPostIds = processedPosts.map(p => p._id).join(',');
@@ -2105,6 +2107,7 @@ export default {
                                 this.setData({
                                     discussionPostList: [...processedPosts, ...existingLaterPosts]
                                 });
+                                hydrateFeedImages(this, 'discussionPostList', 0, processedPosts.length);
                                 console.log('✨ [SWR-Discussion] 页面数据已后台更新');
                             }
                         } catch (error) {
@@ -2113,8 +2116,9 @@ export default {
                     }
                 }
             }).then(async (posts) => {
+                if (requestId !== this._discussionRequestId) return;
                 if (posts && posts.length > 0) {
-                    const processedPosts = await processPostList(posts);
+                    const processedPosts = processPostListSync(posts, { useCachedLikeStatus: true });
 
                     // 处理分页数据，避免重复
                     const currentList = this.discussionPage === 0 ? [] : this.discussionPostList;
@@ -2130,6 +2134,7 @@ export default {
                         discussionIsLoadingMore: false,
                         discussionHasEverLoaded: true
                     });
+                    hydrateFeedImages(this, 'discussionPostList', currentList.length);
 
                     console.log('讨论页数据加载完成，帖子数量:', processedPosts.length, '累计:', newList.length);
 
@@ -2165,15 +2170,13 @@ export default {
                     }
                 }
             }).catch((err) => {
+                if (requestId !== this._discussionRequestId) return;
                 console.error('加载讨论页数据失败:', err);
                 this.setData({
+                    discussionLoadFailed: true,
                     discussionIsLoading: false,
                     discussionIsLoadingMore: false,
                     discussionHasEverLoaded: true
-                });
-                uni.showToast({
-                    title: '加载失败',
-                    icon: 'none'
                 });
                 // 调用回调函数（用于刷新完成通知）
                 if (callback && typeof callback === 'function') {
@@ -2312,6 +2315,7 @@ export default {
             const isInitialLoad = this.followingPage === 0 && this.followingPostList.length === 0;
             const requestId = this._followingRequestId = (this._followingRequestId || 0) + 1;
             this.setData({
+                followingLoadFailed: false,
                 followingIsLoading: isInitialLoad,
                 followingIsLoadingMore: !isInitialLoad
             });
@@ -2328,7 +2332,7 @@ export default {
                     if (Array.isArray(newPosts) && newPosts.length > 0 && this.currentPage === 'following' && this.swiperCurrent === 1) {
                         try {
                             // 使用统一处理函数，启用缓存点赞状态
-                            const processedPosts = await processPostList(newPosts, { useCachedLikeStatus: true });
+                            const processedPosts = processPostListSync(newPosts, { useCachedLikeStatus: true });
                             if (requestId !== this._followingRequestId) return;
                             // 只在数据有变化时更新
                             const currentPostIds = this.followingPostList.slice(0, PAGE_SIZE).map(p => p._id).join(',');
@@ -2338,6 +2342,7 @@ export default {
                                 this.setData({
                                     followingPostList: [...processedPosts, ...existingLaterPosts]
                                 });
+                                hydrateFeedImages(this, 'followingPostList', 0, processedPosts.length);
                                 console.log('✨ [SWR-Following] 页面数据已后台更新');
                             }
                         } catch (error) {
@@ -2349,8 +2354,7 @@ export default {
                 if (requestId !== this._followingRequestId) return;
                 if (posts && posts.length > 0) {
                     // 使用统一处理函数，优先使用本地缓存中的点赞状态
-                    const processedPosts = await processPostList(posts, { useCachedLikeStatus: true });
-                    if (requestId !== this._followingRequestId) return;
+                    const processedPosts = processPostListSync(posts, { useCachedLikeStatus: true });
 
                     // 处理分页数据，避免重复
                     const currentList = this.followingPage === 0 ? [] : this.followingPostList;
@@ -2366,6 +2370,7 @@ export default {
                         followingIsLoadingMore: false,
                         followingHasEverLoaded: true
                     });
+                    hydrateFeedImages(this, 'followingPostList', currentList.length);
 
                     console.log('关注页数据加载完成，帖子数量:', processedPosts.length, '累计:', newList.length);
 
@@ -2423,13 +2428,10 @@ export default {
                 if (requestId !== this._followingRequestId) return;
                 console.error('加载关注页数据失败:', err);
                 this.setData({
+                    followingLoadFailed: true,
                     followingIsLoading: false,
                     followingIsLoadingMore: false,
                     followingHasEverLoaded: true
-                });
-                uni.showToast({
-                    title: '加载失败',
-                    icon: 'none'
                 });
                 // 调用回调函数（用于刷新完成通知）
                 if (callback && typeof callback === 'function') {

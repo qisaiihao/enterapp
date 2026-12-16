@@ -77,7 +77,8 @@ function esModule(file, globals, names) {
   const managerSource = read('cache/core/manager.js').replace(/export \{[^}]*\};?/g, '').replace('export default singleton;', 'this.manager = singleton;');
   const box = { console: quiet, setTimeout, clearTimeout }; vm.runInNewContext(managerSource, box);
   const fileSource = read('cache/core/file-url.js').replace(/^import .*;\r?$/gm, '').replace(/export \{[^}]*\};?/g, '').replace(/export default ([^;]+);/, 'this.urls = $1;');
-  const fileBox = { cacheManager: box.manager, console: quiet, setTimeout, clearTimeout };
+  const { withTimeout } = esModule('utils/asyncTimeout.js', { setTimeout, clearTimeout }, ['withTimeout']);
+  const fileBox = { cacheManager: box.manager, console: quiet, setTimeout, clearTimeout, withTimeout };
   vm.runInNewContext(fileSource, fileBox);
   const urls = fileBox.urls; urls.setBatchDelay(0);
   let batches = 0, generation = 1;

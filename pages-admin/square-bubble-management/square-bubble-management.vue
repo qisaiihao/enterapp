@@ -16,13 +16,17 @@
       <picker :value="targetIndex" :range="targets" range-key="label" :disabled="saving" @change="form.target = targets[Number($event.detail.value)].value">
         <view class="target-picker">{{ targets[targetIndex].label }} <text>›</text></view>
       </picker>
+      <button v-if="isAnnualReport" class="suggestion" :disabled="saving" @tap="form.text = annualText">
+        使用文案「{{ annualText }}」
+      </button>
       <text class="label">预览</text>
       <view class="preview">
         <image class="crow" src="/static/images/icons/activities.png" mode="aspectFit" />
         <SquareSpeechBubble v-if="form.enabled && form.text.trim()" :text="form.text.trim()" />
       </view>
       <button class="save-button" :disabled="saving" :loading="saving" @tap="save">保存</button>
-      <text class="hint">气泡点击后会在本机记为已读，不再重复显示；修改文案或跳转页面后会重新显示。关闭气泡不会隐藏活动入口。</text>
+      <text v-if="isAnnualReport" class="hint">开启并保存会替换当前气泡。年度报告生成完成后，新版原创页才会显示这条气泡。开放期间可以反复查看。</text>
+      <text v-else class="hint">气泡点击后会在本机记为已读，不再重复显示。修改文案或跳转页面后会重新显示。关闭气泡不会隐藏活动入口。</text>
     </view>
   </view>
     <app-overlay-host />
@@ -30,16 +34,18 @@
 
 <script>
 import SquareSpeechBubble from '@/components/SquareSpeechBubble.vue';
-import { getSquareBubbleConfig, saveSquareBubbleConfig, SQUARE_BUBBLE_TARGETS } from '@/api-cache/square-bubble.js';
+import { ANNUAL_REPORT_TARGET, getSquareBubbleConfig, saveSquareBubbleConfig, SQUARE_BUBBLE_TARGETS } from '@/api-cache/square-bubble.js';
 import { refreshAdminStatus } from '@/utils/admin.js';
 
 export default {
   components: { SquareSpeechBubble },
   data() {
     return { loading: true, saving: false, authorized: false, error: '', targets: SQUARE_BUBBLE_TARGETS,
+      annualText: '我们做了年度报告，来看看',
       form: { enabled: true, text: '来看看本期周刊', target: 'weekly' } };
   },
   computed: {
+    isAnnualReport() { return this.form.target === ANNUAL_REPORT_TARGET; },
     targetIndex() { return Math.max(0, this.targets.findIndex(item => item.value === this.form.target)); }
   },
   onLoad() { this.loadConfig(); },
@@ -50,7 +56,8 @@ export default {
       try {
         this.authorized = await refreshAdminStatus();
         if (!this.authorized) throw new Error('仅管理员可编辑，请确认登录账号后重试');
-        this.form = await getSquareBubbleConfig(this);
+        // 表单独立于原创页共用的缓存，预览和未保存的修改不影响当前气泡。
+        this.form = { ...await getSquareBubbleConfig(this) };
       } catch (error) { this.error = error.message || '加载失败'; }
       finally { this.loading = false; }
     },
@@ -62,7 +69,7 @@ export default {
       }
       this.saving = true;
       try {
-        this.form = await saveSquareBubbleConfig(this.form, this);
+        this.form = { ...await saveSquareBubbleConfig(this.form, this) };
         uni.showToast({ title: '已保存', icon: 'success' });
       } catch (error) { uni.showToast({ title: error.message || '保存失败', icon: 'none' }); }
       finally { this.saving = false; }
@@ -81,5 +88,6 @@ export default {
 .preview { display: flex; align-items: center; gap: 16rpx; min-height: 130rpx; }
 .crow { width: 120rpx; height: 98rpx; flex-shrink: 0; }
 .save-button { margin-top: 32rpx; background: #000; color: #fff; }
+.suggestion { margin: 16rpx 0 0; font-size: 24rpx; color: #4c6044; background: #f1f4ed; }
 .hint { display: block; margin-top: 24rpx; font-size: 24rpx; line-height: 36rpx; color: #777; }
 </style>

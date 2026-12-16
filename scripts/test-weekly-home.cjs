@@ -6,7 +6,9 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../functions/getWeeklyContent/index.js'), 'utf8');
 const context = {
   exports: {}, console,
-  require: () => ({ init() {}, database: () => ({ command: { aggregate: {} } }) })
+  require: name => name === 'wx-server-sdk'
+    ? { init() {}, database: () => ({ command: { aggregate: {} } }) }
+    : require(path.join(__dirname, '../functions/getWeeklyContent', name))
 };
 vm.createContext(context);
 vm.runInContext(source, context);
@@ -42,5 +44,34 @@ Object.assign(context, {
   assert.equal(result.success, true);
   assert.equal(result.currentIssue, null);
   assert.equal(result.issues.length, 0);
+
+  const unexpected = () => assert.fail('首屏不能等待热榜、实时统计或点赞查询');
+  Object.assign(context, {
+    listPublishedIssues: async ({ limit }) => {
+      assert.equal(limit, 3);
+      return [latest];
+    },
+    fetchPublishedIssuesByIds: async () => [older],
+    getIssueViewCountMap: unexpected, applyFreshIssueStats: unexpected, applyFreshTopicStats: unexpected,
+    computeRecentWeeklyRanking: unexpected, attachLikedStateToDetail: unexpected, attachLikedToSnapshotList: unexpected,
+    listPublishedTopics: async ({ limit }) => {
+      assert.equal(limit, 5);
+      return [{ _id: 'spring', title: '春', dateRange: '本月', selectedSnapshots: [{ content: '正文' }] }];
+    }
+  });
+  latest.featuredSnapshots = [{ imageUrls: ['cloud://cover'], content: '诗歌正文' }];
+  latest.heroItems = [{ text: '新一期' }];
+  const preview = await context.exports.main({ mode: 'home', homePreview: true });
+  assert.equal(preview.success, true);
+  assert.equal(preview.currentIssue.coverImage, 'cloud://cover');
+  assert.equal(preview.heroItems[0].text, '新一期');
+  assert.equal(preview.issues[0].id, 'older');
+  assert.equal(preview.topics[0].dateRange, '本月');
+  assert.ok(!('rankingItems' in preview), '未计算的榜单与空榜区分');
+  assert.doesNotMatch(JSON.stringify(preview), /正文|Snapshots/);
+  context.fetchPublishedIssuesByIds = async () => [];
+  const fallback = await context.exports.main({ mode: 'home', homePreview: true });
+  assert.equal(fallback.issues[0].id, 'latest');
+
   console.log('周刊首页回归检查通过');
 })().catch(error => { console.error(error); process.exitCode = 1; });

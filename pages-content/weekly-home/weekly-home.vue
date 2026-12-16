@@ -1,5 +1,5 @@
 <template>
-  <view class="weekly-page" :style="[pageInlineStyle, readFontVars]">
+  <view class="weekly-page" :style="[appThemeVars, pageInlineStyle, readFontVars]">
     <view class="weekly-header">
       <view class="weekly-back-btn" @tap="goBack">
         <image class="back-icon" src="/static/images/left_exit.png" mode="aspectFit"></image>
@@ -7,7 +7,10 @@
       <text class="weekly-header-title">什么周刊</text>
     </view>
 
-    <view v-if="heroSlides.length" class="weekly-hero">
+    <view v-if="loading" class="weekly-hero" aria-label="周刊加载中">
+      <weekly-cover hero placeholder />
+    </view>
+    <view v-else-if="heroSlides.length" class="weekly-hero">
       <swiper
         class="hero-swiper"
         :autoplay="heroSlides.length > 1"
@@ -19,7 +22,13 @@
       >
         <swiper-item v-for="item in heroSlides" :key="item.value">
           <view class="hero-slide" :class="{ 'has-cover': item.cover }" @tap="handleHeroTap(item)">
-            <image v-if="item.cover" class="hero-cover" :src="item.cover" mode="aspectFill"></image>
+            <weekly-cover
+              v-if="item.cover"
+              hero
+              :src="item.cover"
+              :has-copy="!!(item.title || item.text)"
+              :fallback="currentIssue && currentIssue.title"
+            />
             <text class="hero-title">{{ item.title }}</text>
             <text v-if="item.text" class="hero-copy">{{ item.text }}</text>
           </view>
@@ -36,38 +45,38 @@
     </view>
 
     <view class="weekly-content">
-      <view v-if="issues.length" class="weekly-section">
+      <view v-if="loading || issues.length" class="weekly-section">
         <view class="section-header">
           <text class="section-title">往期精选</text>
           <text class="section-action" @tap="goWeeklySelection">更多</text>
         </view>
-        <view class="past-grid">
+        <view v-if="loading" class="past-grid" aria-hidden="true">
+          <view v-for="i in 3" :key="i" class="past-card"><weekly-cover placeholder /></view>
+        </view>
+        <view v-else class="past-grid">
           <view
-            v-for="issue in displayIssues"
+            v-for="issue in issues"
             :key="issue.id"
             class="past-card"
             @tap="goIssueDetail(issue)"
           >
-            <view class="past-cover">
-              <image
-                v-if="issue.coverImage"
-                class="past-cover-image"
-                :src="issue.coverImage"
-                mode="aspectFill"
-              ></image>
-            </view>
+            <weekly-cover :src="issue.coverImage" :fallback="issue.title || '往期精选'" />
           </view>
         </view>
       </view>
 
-      <view v-if="rankingItems.length" class="weekly-section ranking-section">
+      <view v-if="loading || rankingLoading || rankingFailed || rankingItems.length" class="weekly-section ranking-section">
         <view class="section-header">
           <text class="section-title">本周热榜</text>
           <text class="section-action" @tap="goWeeklyRanking">查看详细榜单</text>
         </view>
-        <view class="rank-list">
+        <view v-if="loading || rankingLoading" class="rank-list rank-skeleton" aria-label="热榜加载中">
+          <view v-for="i in 10" :key="i" class="rank-row"><view class="rank-placeholder"></view></view>
+        </view>
+        <view v-else-if="rankingFailed" class="rank-retry" role="button" @tap="loadRanking">热榜加载失败，点击重试</view>
+        <view v-else class="rank-list">
           <view
-            v-for="item in displayRanks"
+            v-for="item in rankingItems"
             :key="item.postId || item.rank"
             class="rank-row"
             @tap="goPostDetail(item)"
@@ -85,20 +94,23 @@
         </view>
         <view class="past-grid">
           <view
-            v-for="topic in displayTopics"
+            v-for="topic in topics"
             :key="topic.id"
             class="topic-card"
             @tap="goTopicDetail(topic)"
           >
             <view class="past-card">
-              <view class="past-cover">
-                <image v-if="topic.coverImage" class="past-cover-image" :src="topic.coverImage" mode="aspectFill"></image>
-              </view>
+              <weekly-cover :src="topic.coverImage" :fallback="topic.title" />
             </view>
             <text class="topic-title">{{ topic.title }}</text>
             <text v-if="topic.dateRange" class="topic-date">{{ topic.dateRange }}</text>
           </view>
         </view>
+      </view>
+
+      <view v-if="!loading && !rankingLoading && !rankingFailed && !hasContent" class="weekly-state">
+        <text>{{ loadFailed ? '周刊加载失败' : '暂无周刊内容' }}</text>
+        <view v-if="loadFailed" class="weekly-retry" role="button" @tap="loadWeeklyHome">重新加载</view>
       </view>
     </view>
   </view>
@@ -107,29 +119,20 @@
 
 <script>
 import { getSystemInfoCompat } from '@/utils/system-info.js';
-import { getWeeklyHome } from '@/api-cache/weekly.js';
+import { getWeeklyHomePreview } from '@/api-cache/weekly.js';
 import { navigateToPostDetail } from '@/utils/navigation.js';
-
-function toArray(value) {
-  if (Array.isArray(value)) return value.filter(Boolean);
-  return value ? [value] : [];
-}
-
-function pickIssueCover(item = {}) {
-  const imageUrls = toArray(item.imageUrls);
-  const originalImageUrls = toArray(item.originalImageUrls);
-  return item.coverImage ||
-    item.imageUrl ||
-    imageUrls[0] ||
-    item.poemBgImage ||
-    item.originalImageUrl ||
-    originalImageUrls[0] ||
-    '';
-}
+import WeeklyCover from './WeeklyCover.vue';
 
 export default {
+  components: { WeeklyCover },
   data() {
     return {
+      loading: true,
+      loadFailed: false,
+      rankingLoading: false,
+      rankingFailed: false,
+      homeRequestId: 0,
+      rankingRequestId: 0,
       heroIndex: 0,
       pageInlineStyle: {},
       currentIssue: null,
@@ -167,16 +170,8 @@ export default {
       return fallbackSlide.cover ? [fallbackSlide] : [];
     },
 
-    displayIssues() {
-      return this.issues.slice(0, 3);
-    },
-
-    displayRanks() {
-      return this.rankingItems.slice(0, 10);
-    },
-
-    displayTopics() {
-      return this.topics.slice(0, 5);
+    hasContent() {
+      return !!(this.heroSlides.length || this.issues.length || this.rankingItems.length || this.topics.length);
     }
   },
   onLoad() {
@@ -185,51 +180,57 @@ export default {
   onShow() {
     this.loadWeeklyHome();
   },
+  onUnload() {
+    this.homeRequestId++;
+    this.rankingRequestId++;
+  },
   methods: {
     async loadWeeklyHome() {
-      const result = await getWeeklyHome({ context: this, forceRefresh: true });
-      this.currentIssue = result.currentIssue || null;
-      this.heroItems = Array.isArray(result.heroItems) ? result.heroItems : [];
-      this.issues = this.normalizeIssues(result.issues);
-      this.rankingItems = this.normalizeRanks(result.rankingItems);
-      this.topics = this.normalizeTopics(result.topics);
+      const requestId = ++this.homeRequestId;
+      this.loading = !this.hasContent;
+      this.loadFailed = false;
+      const apply = result => {
+        if (requestId !== this.homeRequestId) return;
+        this.currentIssue = result.currentIssue;
+        this.heroItems = result.heroItems;
+        this.issues = result.issues;
+        this.topics = result.topics;
+        if (this.heroIndex >= this.heroSlides.length) this.heroIndex = 0;
+        this.loading = false;
+        if (Array.isArray(result.rankingItems)) {
+          // 旧云函数已返回热榜，空榜也无需再请求。
+          this.rankingRequestId++;
+          this.rankingItems = result.rankingItems;
+          this.rankingLoading = this.rankingFailed = false;
+        } else {
+          this.loadRanking();
+        }
+      };
+      try {
+        apply(await getWeeklyHomePreview({ context: this, onBackgroundUpdate: apply }));
+      } catch (error) {
+        if (requestId !== this.homeRequestId) return;
+        this.loading = false;
+        this.loadFailed = true;
+      }
     },
 
-    normalizeIssues(items = []) {
-      return (Array.isArray(items) ? items : [])
-        .map((item, index) => ({
-          id: item.id || item._id || '',
-          title: item.title || `精选 ${index + 1}`,
-          coverImage: pickIssueCover(item),
-          imageUrl: item.imageUrl || '',
-          imageUrls: toArray(item.imageUrls),
-          dateRange: item.dateRange || '',
-          views: Number(item.views) || 0,
-          likes: Number(item.likes) || 0,
-          comments: Number(item.comments) || 0
-        }))
-        .filter(item => item.id);
-    },
-
-    normalizeRanks(items = []) {
-      return (Array.isArray(items) ? items : [])
-        .map((item, index) => ({
-          postId: item.postId || item._id || item.id || '',
-          rank: Number(item.rank) || index + 1,
-          title: item.title || '未命名作品'
-        }))
-        .filter(item => item.title);
-    },
-
-    normalizeTopics(items = []) {
-      return (Array.isArray(items) ? items : [])
-        .map((item, index) => ({
-          id: item.id || item._id || '',
-          title: item.title || item.summary || `主题 ${index + 1}`,
-          coverImage: item.coverImage || '',
-          dateRange: item.dateRange || ''
-        }))
-        .filter(item => item.id || item.title);
+    async loadRanking() {
+      const requestId = ++this.rankingRequestId;
+      this.rankingLoading = !this.rankingItems.length;
+      this.rankingFailed = false;
+      const apply = result => {
+        if (requestId !== this.rankingRequestId) return;
+        this.rankingItems = result.rankingItems;
+        this.rankingLoading = false;
+      };
+      try {
+        apply(await getWeeklyHomePreview({ mode: 'ranking', context: this, onBackgroundUpdate: apply }));
+      } catch (error) {
+        if (requestId !== this.rankingRequestId) return;
+        this.rankingLoading = false;
+        this.rankingFailed = !this.rankingItems.length;
+      }
     },
 
     setupHeaderLayout() {
@@ -381,15 +382,6 @@ export default {
   overflow: hidden;
 }
 
-.hero-cover {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-
 .hero-title {
   position: relative;
   z-index: 1;
@@ -464,14 +456,14 @@ export default {
 }
 
 .section-title {
-  color: #111111;
+  color: var(--app-primary-text, #111111);
   font-size: 34rpx;
   line-height: 44rpx;
   font-weight: 700;
 }
 
 .section-action {
-  color: #333333;
+  color: var(--app-secondary-text, #333333);
   font-size: 22rpx;
   line-height: 30rpx;
   white-space: nowrap;
@@ -486,24 +478,10 @@ export default {
 }
 
 .past-card {
+  position: relative;
   width: 100%;
   aspect-ratio: 0.76;
   box-sizing: border-box;
-  display: flex;
-  align-items: stretch;
-}
-
-.past-cover {
-  width: 100%;
-  height: 100%;
-  background: #d9d9d9;
-  overflow: hidden;
-}
-
-.past-cover-image {
-  width: 100%;
-  height: 100%;
-  display: block;
 }
 
 .rank-list {
@@ -520,6 +498,36 @@ export default {
   min-height: 38rpx;
   display: flex;
   align-items: center;
+}
+
+.rank-placeholder {
+  width: 80%;
+  height: 20rpx;
+  border-radius: 6rpx;
+  background: var(--app-skeleton-block-bg, #e9edf3);
+}
+
+.rank-row:nth-child(even) .rank-placeholder {
+  width: 56%;
+}
+
+.rank-retry, .weekly-state {
+  padding: 36rpx 0;
+  text-align: center;
+  color: var(--app-secondary-text, #333);
+  font-size: 26rpx;
+}
+
+.weekly-state {
+  padding-top: 28vh;
+}
+
+.weekly-retry {
+  width: 184rpx;
+  margin: 28rpx auto 0;
+  line-height: 76rpx;
+  background: var(--app-control-soft-bg, #f5f6f7);
+  border-radius: 38rpx;
 }
 
 .rank-index {

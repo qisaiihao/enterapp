@@ -21,7 +21,7 @@ function sourcesFor(post) {
   });
 }
 
-export async function hydrateTempUrls(posts = []) {
+export async function hydrateTempUrls(posts = [], { currentPost } = {}) {
   if (!Array.isArray(posts) || posts.length === 0) return posts;
   const entries = posts.filter(post => post && typeof post === 'object').map(post => ({ post, fields: sourcesFor(post) }));
   const ids = new Set();
@@ -31,7 +31,9 @@ export async function hydrateTempUrls(posts = []) {
   if (!ids.size) return posts;
   const map = await fileUrlCache.getTempUrls(Array.from(ids));
   const convert = value => isCloud(value) && map[value] ? map[value] : value;
-  entries.forEach(({ post, fields }) => {
+  entries.forEach(({ post: initial, fields }, index) => {
+    const post = currentPost ? currentPost(initial, index) : initial;
+    if (!post) return;
     const stored = {};
     fields.forEach(({ field, source, current }) => {
       if (!sameValue(post[field], current)) return;

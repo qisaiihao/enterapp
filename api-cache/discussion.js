@@ -1,6 +1,7 @@
 import cacheManager from '@/cache/core/manager.js';
 import { buildCacheKey } from './cache-key-builder.js';
 import { cloudCall } from '@/utils/cloudCall.js';
+import { withFeedTimeout } from '@/utils/asyncTimeout.js';
 
 // 讨论页帖子：TTL 120s + SWR 60s（讨论内容更新相对较慢，缓存时间可以较长）
 const TTL_MS = 120 * 1000;
@@ -38,14 +39,14 @@ export async function getDiscussionPosts({
     key,
     async () => {
       console.log(' [discussion] 缓存未命中，调用云函数 - key:', key);
-      const res = await cloudCall(
+      const res = await withFeedTimeout(cloudCall(
         'getDiscussionPosts',
         {
           skip: page * pageSize,
           limit: pageSize
         },
-        { pageTag: 'discussion', context, requireAuth: false }
-      );
+        { pageTag: 'discussion', context, requireAuth: false, deferPostImages: true, silent: true }
+      ));
       console.log('🔍 [discussion] 云函数返回 - success:', res?.result?.success, 'posts数量:', res?.result?.posts?.length);
       if (res && res.result && res.result.success) {
         return res.result.posts || [];

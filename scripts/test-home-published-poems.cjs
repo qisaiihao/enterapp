@@ -13,12 +13,13 @@ function fixture() {
   });
   const { isPublicPreview } = load('api-cache/detail-preview.js', { cacheManager: { namespace() {} } }, ['isPublicPreview']);
   const likeIcon = { getLikeIcon: (_, liked) => liked ? 'yes' : 'no' };
-  const { processPostList } = load('utils/postProcessor.js', {
+  const { processPostListSync } = load('utils/postProcessor.js', {
     likeIcon, normalizePostList, getLatestLikeStatus: () => null,
     hydrateTempUrls: async posts => posts, warmTempUrlsFromPosts() {}
-  }, ['processPostList']);
+  }, ['processPostListSync']);
   const definition = load('pages/index/index.vue', {
-    ...fakeTime().globals, uni, isPublicPreview, processPostList, likeIcon, getLatestLikeStatus: () => null,
+    ...fakeTime().globals, uni, isPublicPreview, processPostListSync, hydrateTempUrls: async posts => posts,
+    likeIcon, getLatestLikeStatus: () => null,
     getOpenid: () => account, isUserLoggedIn: () => true, updateTabBarStatus() {}, invalidateHomePosts() {},
     poemOutboxRows: () => rows.filter(row => row.account === account),
     dismissPoem(id) { const i = rows.findIndex(row => row.id === id); if (i !== -1) rows.splice(i, 1); },

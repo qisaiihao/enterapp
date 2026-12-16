@@ -1,9 +1,13 @@
 import { cloudCall } from './cloudCall.js';
+import { shallowRef } from 'vue';
+import { getOpenid } from './app-state.js';
 
 const ADMIN_FLAG_STORAGE_KEY = 'adminFlag';
 const ADMIN_FLAG_TTL = 30 * 60 * 1000;
 
-let memoryFlag = null;
+const memoryFlag = shallowRef(null);
+let sessionFlag = null;
+let pendingCheck = null;
 
 function getAppUserInfo() {
     if (typeof getApp !== 'function') {
@@ -40,12 +44,12 @@ function normalizePoemId(poemId) {
 
 function getCurrentOpenid() {
     const userInfo = getCurrentUserInfo();
-    return (userInfo && (userInfo._openid || userInfo.openid)) || '';
+    return (userInfo && (userInfo._openid || userInfo.openid || getOpenid())) || '';
 }
 
 function readCachedAdminFlag() {
-    if (memoryFlag) {
-        return memoryFlag;
+    if (memoryFlag.value) {
+        return memoryFlag.value;
     }
     if (typeof uni === 'undefined' || typeof uni.getStorageSync !== 'function') {
         return null;
@@ -53,7 +57,7 @@ function readCachedAdminFlag() {
     try {
         const raw = uni.getStorageSync(ADMIN_FLAG_STORAGE_KEY);
         if (raw && typeof raw === 'object') {
-            memoryFlag = raw;
+            memoryFlag.value = raw;
             return raw;
         }
     } catch (error) {}
@@ -61,7 +65,8 @@ function readCachedAdminFlag() {
 }
 
 function saveCachedAdminFlag(flag) {
-    memoryFlag = flag;
+    sessionFlag = flag;
+    memoryFlag.value = flag;
     if (typeof uni !== 'undefined' && typeof uni.setStorageSync === 'function') {
         try {
             uni.setStorageSync(ADMIN_FLAG_STORAGE_KEY, flag);
@@ -70,12 +75,14 @@ function saveCachedAdminFlag(flag) {
 }
 
 function clearCachedAdminFlag() {
-    memoryFlag = null;
+    pendingCheck = null;
+    sessionFlag = null;
     if (typeof uni !== 'undefined' && typeof uni.removeStorageSync === 'function') {
         try {
             uni.removeStorageSync(ADMIN_FLAG_STORAGE_KEY);
         } catch (error) {}
     }
+    memoryFlag.value = null;
 }
 
 function isFlagFresh(flag, openid) {
@@ -91,12 +98,32 @@ function isFlagFresh(flag, openid) {
     return Date.now() < flag.expireAt;
 }
 
+// 收藏面板仅读取当前账号已有的身份结果。登录检查尚未完成时，响应式更新入口。
+function hasCachedAdminAccess(openid) {
+    const flag = readCachedAdminFlag();
+    // 本次登录已确认的入口随身份变更更新，避免长时间读诗中途消失。跨启动缓存必须仍有效。
+    return !!(openid && flag?.openid === openid && flag.isAdmin === true && (flag === sessionFlag || isFlagFresh(flag, openid)));
+}
+
 async function refreshAdminStatus() {
     const openid = getCurrentOpenid();
     if (!openid) {
         return false;
     }
 
+    if (pendingCheck?.openid === openid) return pendingCheck.promise;
+    const check = { openid };
+    pendingCheck = check;
+    check.promise = requestAdminStatus(check);
+    try {
+        return await check.promise;
+    } finally {
+        if (pendingCheck === check) pendingCheck = null;
+    }
+}
+
+async function requestAdminStatus(check) {
+    const { openid } = check;
     try {
         const res = await cloudCall('checkAdmin', {}, {
             pageTag: 'admin-status',
@@ -104,6 +131,7 @@ async function refreshAdminStatus() {
             silent: true
         });
         const result = res && res.result && typeof res.result === 'object' ? res.result : res;
+        if (pendingCheck !== check || getCurrentOpenid() !== openid || (result?.openid && result.openid !== openid)) return false;
         const isAdmin = !!(result && result.isAdmin);
         saveCachedAdminFlag({
             isAdmin,
@@ -168,6 +196,7 @@ function isAdminPoemId(poemId) {
 
 const adminUtils = {
     getCurrentUserInfo,
+    hasCachedAdminAccess,
     isAdminPoemId,
     isAdminUser,
     isCurrentUserAdmin,
@@ -177,6 +206,7 @@ const adminUtils = {
 
 export {
     getCurrentUserInfo,
+    hasCachedAdminAccess,
     isAdminPoemId,
     isAdminUser,
     isCurrentUserAdmin,

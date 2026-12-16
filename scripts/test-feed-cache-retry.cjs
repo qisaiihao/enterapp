@@ -4,6 +4,7 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const { load: loadModule } = require('./test-splash-startup.cjs');
 const { filterExpiredPublicPosts } = loadModule('utils/postVisibility.js', {}, ['filterExpiredPublicPosts']);
+const { withFeedTimeout } = loadModule('utils/asyncTimeout.js', { setTimeout, clearTimeout }, ['withFeedTimeout']);
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const quiet = { log() {}, warn() {}, error() {} };
 function manager() {
@@ -12,7 +13,7 @@ function manager() {
   return box.cache;
 }
 function load(file, globals, name) {
-  const box = { console: quiet, filterExpiredPublicPosts, ...globals };
+  const box = { console: quiet, filterExpiredPublicPosts, withFeedTimeout, ...globals };
   vm.runInNewContext(read(file).replace(/^import .*;\r?$/gm, '').replace(/export /g, '') + `\nthis.run = ${name};`, box);
   return box.run;
 }
@@ -23,7 +24,6 @@ function load(file, globals, name) {
   ]) {
     let requests = 0;
     const run = load(`api-cache/${file}.js`, { cacheManager: manager(), buildCacheKey: () => 'page:0',
-      withTimeout: value => value,
       async cloudCall() { requests++; return { result: requests === 1 ? { success: false, message: 'temporary failure' } : { success: true, posts: [{ _id: 'ok' }], hasMore: true } }; }
     }, name);
     await assert.rejects(run(options), /temporary failure/);
@@ -31,7 +31,7 @@ function load(file, globals, name) {
     assert.equal(requests, 2, `${file}: failure is retryable; success is cached`);
   }
   const cache = manager(); const resolve = [];
-  const list = load('api-cache/post-list.js', { cacheManager: cache, buildCacheKey: () => 'page:0', withTimeout: value => value,
+  const list = load('api-cache/post-list.js', { cacheManager: cache, buildCacheKey: () => 'page:0',
     callCloudAndUnwrap: () => new Promise(done => resolve.push(done))
   }, 'getPostList');
   const old = list({ forceRefresh: true }); await Promise.resolve();

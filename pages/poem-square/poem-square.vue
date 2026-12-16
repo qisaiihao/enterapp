@@ -23,7 +23,7 @@
           >
             <text class="poem-mode-tab-text">读诗</text>
           </view>
-          <view class="poem-mode-indicator" :style="poemModeIndicatorStyle"></view>
+          <view class="poem-mode-indicator" :style="{ left: isReadingMode ? '75%' : '25%' }"></view>
         </view>
       </template>
     </top-bar>
@@ -103,6 +103,10 @@
     <!-- 内容列表 -->
     <view v-else :class="['square-mode-container', hasAvatarBar ? 'with-avatar-bar' : '', { 'square-mode-container--wide': isWideLayout }]" :style="poemContentContainerStyle">
       <view v-if="isLoading" class="empty-state"><text>加载中...</text></view>
+      <view v-else-if="loadFailed && !postList.length" class="empty-state">
+        <view class="empty-text">暂时无法加载诗歌</view>
+        <view class="loading-footer-action" role="button" @tap="getIndexData()">重新加载</view>
+      </view>
       <view v-else-if="postList.length === 0" class="empty-state">
         <view class="empty-text">{{ !isReadingMode && showFollowingOnly ? '关注的人还没有发布诗歌哦～' : '还没刷出来，再等等~' }}</view>
         <view class="empty-subtext">{{ !isReadingMode && showFollowingOnly ? '去关注更多有趣的诗人吧！' : '去广场看看吧～' }}</view>
@@ -174,6 +178,7 @@
       <!-- 底部加载/结束提示 -->
       <view class="loading-footer">
         <text v-if="isLoadingMore" class="loading-footer-text">加载中...</text>
+        <text v-else-if="loadFailed && postList.length" class="loading-footer-action" role="button" @tap="loadMorePoems">加载失败，点击重试</text>
         <text v-else-if="hasMore && postList.length > 0" class="loading-footer-action" @tap="loadMorePoems">加载更多</text>
         <text v-else-if="!hasMore && postList.length > 0" class="loading-footer-text">—— 到底啦 ——</text>
       </view>
@@ -223,7 +228,7 @@ import fileUrlCache from '@/cache/core/file-url';
 import { updateTabBarStatus } from '@/utils/tabBarCompatibility.js';
 import activityBadge from '@/cache/stores/activity-badge.js';
 import SquareSpeechBubble from '@/components/SquareSpeechBubble.vue';
-import { getSquareBubbleConfig, SQUARE_BUBBLE_TARGETS } from '@/api-cache/square-bubble.js';
+import { ANNUAL_REPORT_TARGET, getSquareBubbleConfig, SQUARE_BUBBLE_TARGETS } from '@/api-cache/square-bubble.js';
 import { getShareAppMessageConfig, getShareTimelineConfig } from '@/utils/shareHelper.js';
 import { attachPoemDisplayFields } from '@/utils/poemDisplay.js';
 import { patchAppState, setUserSession } from '@/utils/app-state.js';
@@ -243,6 +248,7 @@ export default {
   },
   onShow() {
     this.feedVisible = true;
+    this._openingAnnualReport = false;
     // #ifndef MP-WEIXIN
     try { uni.hideTabBar({ animation: false }); } catch (e) {}
     // #endif
@@ -293,7 +299,7 @@ export default {
     try { this.syncLikeStatusFromCache && this.syncLikeStatusFromCache(); } catch (_) {}
   },
   onReachBottom() {
-    this.loadMorePoems();
+    if (!this.loadFailed) this.loadMorePoems();
   },
   watch: {
     viewportFillWatchKey() {
@@ -321,6 +327,7 @@ export default {
       hasMore: true,
       isLoading: true,
       isLoadingMore: false,
+      loadFailed: false,
       hasEverLoaded: false,
       lastUsedColorIndex: -1,
       backgroundColors: ['#a4c4bd', '#c9cfcf', '#906161', '#909388'],
@@ -346,11 +353,6 @@ export default {
   computed: {
     isReadingMode() { return this.poemMode === 'reading'; },
     isRandomPoemOrder() { return !this.isReadingMode && this.randomPoemOrder; },
-    poemModeIndicatorStyle() {
-      const index = this.isReadingMode ? 1 : 0;
-      const translateX = index * 50 + 25;
-      return `left: calc(${translateX}% - 22rpx);`;
-    },
     hasAvatarBar() { return this.isReadingMode || this.showFollowingOnly; },
     useTwoColumnPoems() {
       return !!(this.appLayout && this.appLayout.poemColumns >= 2);
@@ -403,7 +405,10 @@ export default {
       return JSON.stringify([this.squareBubble.text, this.squareBubble.target]);
     },
     showSquareBubble() {
-      return !!(this.squareBubble.enabled && this.squareBubble.text && this.squareBubbleKey !== this.squareBubbleReadKey);
+      const bubble = this.squareBubble;
+      if (!bubble.enabled || !bubble.text) return false;
+      if (bubble.target === ANNUAL_REPORT_TARGET) return bubble.annualReportReady === true;
+      return this.squareBubbleKey !== this.squareBubbleReadKey;
     }
   },
     onLoad(options) {
@@ -484,6 +489,7 @@ export default {
   },
   onUnload() {
     this.feedVisible = false;
+    this._feedDisposed = true;
     try { uni.$off && uni.$off('like-changed', this.onGlobalLikeChanged); } catch (_) {}
     try { uni.$off && uni.$off('follow-changed', this.onFollowChanged); } catch (_) {}
     // #ifdef MP-WEIXIN
@@ -496,11 +502,17 @@ export default {
   },
   onPullDownRefresh() {
     console.log('【poem-square】📱 下拉刷新，重新获取数据');
+    this.loadSquareBubble();
     if (!this.isRandomPoemOrder) {
       invalidatePostList({ isPoem: true, isOriginal: !this.isReadingMode, ...(this.isReadingMode ? { excludeAnonymous: true } : {}) });
     }
     if (this.isReadingMode) this.$refs.poetAvatarBar?.refresh();
     else invalidateFollowingPoems();
+    // 同一筛选下保留已读内容，刷新成功后再替换。失败时仍可继续翻页。
+    if (this.postList.length && !this.isLoading) {
+      this.getPostList(null, { refresh: true }).finally(() => uni.stopPullDownRefresh());
+      return;
+    }
     this.getIndexData(() => {
       console.log('【poem-square】✅ 下拉刷新完成，停止刷新动画');
       uni.stopPullDownRefresh();
@@ -512,7 +524,7 @@ export default {
     if (this._scrollTimer) clearTimeout(this._scrollTimer);
     this._scrollTimer = setTimeout(() => {
       // 双重检查：防止在定时器期间状态已变化
-      if (!this.hasMore || this.isLoadingMore || this.isLoading || this._loadingLock) return;
+      if (this.loadFailed || !this.hasMore || this.isLoadingMore || this.isLoading || this._loadingLock) return;
 
       try {
         const winH = this.getViewportHeight();
@@ -559,7 +571,7 @@ export default {
         clearTimeout(this._viewportFillTimer);
         this._viewportFillTimer = null;
       }
-      if (!this.hasMore || this.isLoading || this.isLoadingMore || this._loadingLock) return;
+      if (this.loadFailed || !this.hasMore || this.isLoading || this.isLoadingMore || this._loadingLock) return;
       if (!Array.isArray(this.postList) || this.postList.length === 0) return;
       if ((this._viewportAutoFillCount || 0) >= 4) return;
       if (typeof this.$nextTick !== 'function') return;
@@ -572,7 +584,7 @@ export default {
       });
     },
     checkViewportFill() {
-      if (!this.hasMore || this.isLoading || this.isLoadingMore || this._loadingLock) return;
+      if (this.loadFailed || !this.hasMore || this.isLoading || this.isLoadingMore || this._loadingLock) return;
       if (!Array.isArray(this.postList) || this.postList.length === 0) return;
       if ((this._viewportAutoFillCount || 0) >= 4) return;
 
@@ -581,7 +593,7 @@ export default {
         if (!winH) return;
         uni.createSelectorQuery().in(this).select('#post-list-container').boundingClientRect((rect) => {
           if (!rect || !rect.height) return;
-          if (!this.hasMore || this.isLoading || this.isLoadingMore || this._loadingLock) return;
+          if (this.loadFailed || !this.hasMore || this.isLoading || this.isLoadingMore || this._loadingLock) return;
           const rectBottom = Number.isFinite(rect.bottom) ? rect.bottom : ((rect.top || 0) + rect.height);
           // 宽屏双列等场景下首屏内容不足一屏（无法触发页面滚动）时自动补载下一页
           if (rectBottom <= winH + 120) {
@@ -602,9 +614,9 @@ export default {
         return;
       }
       const states = this._poemModeStates || (this._poemModeStates = {});
-      states[this.poemMode] = !discardCurrent && !this.isLoading ? {
+      states[this.poemMode] = !discardCurrent && !this.isLoading && (!this.loadFailed || this.postList.length) ? {
         postList: this.postList, page: this.page, hasMore: this.hasMore,
-        hasEverLoaded: this.hasEverLoaded, scrollTop: this._poemScrollTop || 0
+        hasEverLoaded: this.hasEverLoaded, loadFailed: this.loadFailed, scrollTop: this._poemScrollTop || 0
       } : null;
       this.poemMode = this.isReadingMode ? 'original' : 'reading';
       this.showPoemFilterPanel = false;
@@ -644,6 +656,19 @@ export default {
       if (!this.showSquareBubble) return;
       const target = SQUARE_BUBBLE_TARGETS.find(item => item.value === this.squareBubble.target);
       if (!target) return;
+      // 年度报告在运营开放期间可反复查看。未登录、加载失败或换账号都不会消耗入口。
+      if (target.value === ANNUAL_REPORT_TARGET) {
+        if (this._openingAnnualReport) return;
+        this._openingAnnualReport = true;
+        uni.navigateTo({
+          url: target.url,
+          fail: () => {
+            this._openingAnnualReport = false;
+            uni.showToast({ title: '打开失败，请重试', icon: 'none' });
+          }
+        });
+        return;
+      }
       // 先记录当前气泡，返回页面或重新打开应用时不再重复提醒。
       this.squareBubbleReadKey = this.squareBubbleKey;
       try { uni.setStorageSync(SQUARE_BUBBLE_READ_KEY, this.squareBubbleReadKey); } catch (_) {}
@@ -800,6 +825,7 @@ export default {
     },
 
     getIndexData(callback) {
+      this.loadFailed = false;
       // 命中首批缓存时也要让上一轮加载失效。
       this._postListRequestId = (this._postListRequestId || 0) + 1;
       clearTimeout(this._viewportFillTimer);
@@ -844,8 +870,7 @@ export default {
           cachedData = peekMountainPoems({ pageSize: PAGE_SIZE, filterByPoet: this.selectedPoetName });
         } else if (!this.showFollowingOnly) {
           const ns = cacheManager.namespace('posts:list', { persistent: true, maxItems: 256 });
-          try { ns.clearInfiniteCache?.(); } catch (_) {}
-          cachedData = ns.get(`page:0:size:${PAGE_SIZE}:poem:true:orig:true`);
+          cachedData = ns.get(`page:0:size:${PAGE_SIZE}:poem:true:orig:true`, { requireTtl: true });
         }
       } catch (e) {
         console.error(`[poem-square-cache] cache read failed: ${formatErrorForLog(e)}`);
@@ -1050,17 +1075,21 @@ export default {
       return post;
     },
     async getPostList(cb, options = {}) {
-      const { forceRefresh = false } = options || {};
-      const requestPage = this.page;
+      const { forceRefresh = false, refresh = false } = options || {};
+      const requestPage = refresh ? 0 : this.page;
       // 双重检查：防止重复调用（首次加载时isLoading为true是正常的）
-      const isFirstLoad = this.page === 0;
+      const isFirstLoad = requestPage === 0;
       if (!isFirstLoad && (this.isLoadingMore || this._loadingLock)) {
         console.log('【poem-square】正在加载中或已锁定，跳过请求');
         if (typeof cb === 'function') cb();
         return;
       }
       // 设置加载锁定（首次加载时isLoading已经设置为true）
-      if (!isFirstLoad) {
+      this.loadFailed = false;
+      if (refresh) {
+        this._loadingLock = true;
+        this.isLoadingMore = false;
+      } else if (!isFirstLoad) {
         this._loadingLock = true;
         this.applyLocalState({ isLoadingMore: true });
       }
@@ -1073,7 +1102,7 @@ export default {
         try {
           return await load();
         } catch (error) {
-          if (requestId !== this._postListRequestId || !isFirstLoad || error?.code !== 'TIMEOUT') throw error;
+          if (requestId !== this._postListRequestId || !isFirstLoad || !error?.preloadTimeout) throw error;
           return load();
         }
       };
@@ -1087,7 +1116,7 @@ export default {
               this.updateFeedFirstPage(newPosts, requestId);
             }
           }));
-          await this.processPostList(list, cb, requestId);
+          this.processPostList(list, cb, requestId, requestPage);
           return;
         }
         // 根据模式选择不同的云函数
@@ -1103,37 +1132,12 @@ export default {
             forceRefresh,
             filterByUserId: this.followingSelectedUserId || undefined,
             // SWR后台更新回调：关注诗歌后台更新完成时调用
-            onBackgroundUpdate: async (newPosts) => {
+            onBackgroundUpdate: (newPosts) => {
               if (requestId !== this._postListRequestId || requestPage !== 0) return;
-              console.log(' [SWR-PoemSquare-Following] 后台更新完成', newPosts?.length);
-              if (Array.isArray(newPosts) && newPosts.length > 0 && this.showFollowingOnly) {
-                try {
-                  const visibleList = newPosts.filter(p => p && !p.isAnonymous);
-                  visibleList.forEach((p) => {
-                    this.normalizePoemCardPost(p);
-                  });
-                  
-                  // 转换 cloud:// URLs
-                  await this.convertCloudUrls(visibleList);
-                  if (requestId !== this._postListRequestId) return;
-                  
-                  // 只在数据有变化时更新
-                  const currentPostIds = this.postList.slice(0, PAGE_SIZE).map(p => p._id).join(',');
-                  const newPostIds = visibleList.map(p => p._id).join(',');
-                  if (currentPostIds !== newPostIds) {
-                    const existingLaterPosts = this.postList.slice(PAGE_SIZE);
-                    this.applyLocalState({
-                      postList: [...visibleList, ...existingLaterPosts]
-                    });
-                    console.log(' [SWR-PoemSquare-Following] 页面数据已后台更新');
-                  }
-                } catch (error) {
-                  console.error(`[SWR-PoemSquare-Following] background update processing failed: ${formatErrorForLog(error)}`);
-                }
-              }
+              if (this.showFollowingOnly) this.updateFeedFirstPage(newPosts, requestId);
             }
           });
-          await this.processPostList(list, cb, requestId);
+          this.processPostList(list, cb, requestId, requestPage);
           return;
         }
 
@@ -1146,74 +1150,43 @@ export default {
           context: this,
           forceRefresh,
           // SWR后台更新回调：原创诗歌后台更新完成时调用
-          onBackgroundUpdate: async (newPosts) => {
+          onBackgroundUpdate: (newPosts) => {
             if (requestId !== this._postListRequestId || requestPage !== 0) return;
-            console.log(' [SWR-PoemSquare-Original] 后台更新完成', newPosts?.length);
-            if (Array.isArray(newPosts) && newPosts.length > 0 && !this.showFollowingOnly && this.page === 0) {
-              try {
-                const visibleList = newPosts.filter(Boolean);
-                visibleList.forEach((p) => {
-                  this.normalizePoemCardPost(p);
-                });
-                
-                // 转换 cloud:// URLs
-                await this.convertCloudUrls(visibleList);
-                if (requestId !== this._postListRequestId || this.page !== 0) return;
-                
-                // 只在数据有变化时更新
-                const currentPostIds = this.postList.slice(0, PAGE_SIZE).map(p => p._id).join(',');
-                const newPostIds = visibleList.map(p => p._id).join(',');
-                if (currentPostIds !== newPostIds) {
-                  const existingLaterPosts = this.postList.slice(PAGE_SIZE);
-                  this.applyLocalState({
-                    postList: [...visibleList, ...existingLaterPosts]
-                  });
-                  console.log(' [SWR-PoemSquare-Original] 页面数据已后台更新');
-                }
-              } catch (error) {
-                console.error(`[SWR-PoemSquare-Original] background update processing failed: ${formatErrorForLog(error)}`);
-              }
-            }
+            if (!this.showFollowingOnly) this.updateFeedFirstPage(newPosts, requestId);
           }
         });
         
         const list = await loadWithRetry(loadOriginalPoems);
-        await this.processPostList(list, cb, requestId);
+        this.processPostList(list, cb, requestId, requestPage);
       } catch (e) {
         if (requestId !== this._postListRequestId) return;
         console.error(`[poem-square] getPostList failed: ${formatErrorForLog(e)}`);
-        uni.showToast({ title: '加载失败', icon: 'none' });
-        // 只有非首次加载时才设置isLoadingMore
-        if (this.page !== 0) {
-          this.applyLocalState({ isLoadingMore: false });
-        }
+        if (refresh) uni.showToast({ title: '刷新失败，请稍后重试', icon: 'none' });
+        this.applyLocalState({ isLoading: false, isLoadingMore: false, loadFailed: !refresh });
         this._loadingLock = false;
         if (typeof cb === 'function') cb();
       }
     },
     
-    async updateFeedFirstPage(posts, requestId) {
-      if (!Array.isArray(posts)) return;
-      const visibleList = posts.filter(post => post && !post.isAnonymous)
+    preparePoemCards(posts) {
+      return posts.filter(post => post && (!(this.isReadingMode || this.showFollowingOnly) || !post.isAnonymous))
         .map(post => this.normalizePoemCardPost({ ...post }));
-      await this.convertCloudUrls(visibleList);
-      if (requestId !== this._postListRequestId) return;
+    },
+    updateFeedFirstPage(posts, requestId) {
+      if (!Array.isArray(posts) || requestId !== this._postListRequestId) return;
+      const visibleList = this.preparePoemCards(posts);
+      const firstPage = this.postList.slice(0, PAGE_SIZE);
+      if (!this.isReadingMode && (!posts.length || (firstPage.length === visibleList.length &&
+          firstPage.every((post, i) => post._id === visibleList[i]._id)))) return;
       this.applyLocalState({ postList: [...visibleList, ...this.postList.slice(PAGE_SIZE)] });
+      this.convertCloudUrls(visibleList).catch(() => {});
       this.syncLikeStatusFromCache();
     },
-    async processPostList(list, cb, requestId = this._postListRequestId) {
+    processPostList(list, cb, requestId = this._postListRequestId, requestPage = this.page) {
       if (requestId !== this._postListRequestId) return;
-      const visibleList = list.filter(p => p && (!(this.isReadingMode || this.showFollowingOnly) || !p.isAnonymous));
+      const visibleList = this.preparePoemCards(list);
       
-      visibleList.forEach((p) => {
-        this.normalizePoemCardPost(p);
-      });
-      
-      // 客户端安全网：转换任何未转换的 cloud:// URLs
-      await this.convertCloudUrls(visibleList);
-      if (requestId !== this._postListRequestId) return;
-      
-      const isFirstPage = this.page === 0;
+      const isFirstPage = requestPage === 0;
       const prevLength = Array.isArray(this.postList) ? this.postList.length : 0;
       let newPostList;
       if (isFirstPage) {
@@ -1229,20 +1202,16 @@ export default {
       
       this.applyLocalState({
         postList: newPostList,
-        page: this.page + 1,
+        page: requestPage + 1,
+        isLoading: false,
+        isLoadingMore: false,
         hasEverLoaded: true,
         hasMore: list.length === PAGE_SIZE
       });
-      // URL 转换期间也可能收到其他页面的点赞事件。
+      // 先提交文字和分页，签名链接不占用加载锁。
+      this.convertCloudUrls(visibleList).catch(() => {});
       this.syncLikeStatusFromCache();
       
-      // authorSignature已从云函数返回，无需额外获取
-      console.log('【poem-square】数据处理完成');
-      
-      // 只有非首次加载时才设置isLoadingMore
-      if (this.page !== 0) {
-        this.applyLocalState({ isLoadingMore: false });
-      }
       this._loadingLock = false;
       if (typeof cb === 'function') {
         console.log('【poem-square】执行回调函数');
@@ -1463,42 +1432,25 @@ export default {
       console.warn('[poem-square] hidden broken signature image', result);
     },
     
-    // 客户端转换 cloud:// URLs 为 HTTP URLs（安全网）
+    // 诗卡只显示签名。读诗模式连签名也不展示，头像和配图留给详情页。
     async convertCloudUrls(posts) {
-      if (!posts || posts.length === 0) return;
-      
-      // 收集所有需要转换的 cloud:// URLs
-      const cloudUrls = [];
-      posts.forEach(post => {
-        if (post.authorSignature && post.authorSignature.startsWith('cloud://')) {
-          cloudUrls.push(post.authorSignature);
+      if (this.isReadingMode || !posts?.length) return;
+      const sources = new Map();
+      for (const post of posts) {
+        if (!post.isAnonymous && typeof post.authorSignature === 'string' && post.authorSignature.startsWith('cloud://')) {
+          sources.set(post._id, post.authorSignature);
         }
-        if (post.authorAvatar && post.authorAvatar.startsWith('cloud://')) {
-          cloudUrls.push(post.authorAvatar);
+      }
+      if (!sources.size) return;
+      const urls = await fileUrlCache.getTempUrls([...new Set(sources.values())]);
+      if (this._feedDisposed) return;
+      // 翻页、点赞或展开会替换列表对象，只补同一首诗仍在使用的签名。
+      const current = this.isReadingMode ? this._poemModeStates?.original?.postList : this.postList;
+      for (const post of current || []) {
+        const source = sources.get(post._id);
+        if (source && !post.isAnonymous && post.authorSignature === source && urls[source]) {
+          post.authorSignature = this.isBrokenSignatureUrl(urls[source]) ? '' : urls[source];
         }
-      });
-      
-      if (cloudUrls.length === 0) return;
-      
-      console.log('【poem-square】客户端转换 cloud:// URLs，数量:', cloudUrls.length);
-      
-      try {
-        // 使用 fileUrlCache 批量转换
-        const urlMap = await fileUrlCache.getTempUrls(cloudUrls);
-        
-        // 更新帖子数据
-        posts.forEach(post => {
-          if (post.authorSignature && urlMap[post.authorSignature]) {
-            post.authorSignature = urlMap[post.authorSignature];
-          }
-          if (post.authorAvatar && urlMap[post.authorAvatar]) {
-            post.authorAvatar = urlMap[post.authorAvatar];
-          }
-        });
-        
-        console.log('【poem-square】cloud:// URLs 转换完成');
-      } catch (error) {
-        console.error(`[poem-square] cloud URL conversion failed: ${formatErrorForLog(error)}`);
       }
     },
     
@@ -1764,31 +1716,38 @@ export default {
 
 .poem-mode-tabs {
   position: relative;
-  top: -4rpx;
   display: flex;
   align-items: center;
-  flex-shrink: 0;
-  height: 100rpx;
+  /* 与广场每项占一行的 1/3 对齐，窄屏只使用两侧按钮之间的空间。 */
+  flex: 1;
+  min-width: 0;
+  max-width: calc(200vw / 3);
+  height: 88rpx;
+}
+
+.poem-square--wide-rail .poem-mode-tabs {
+  /* 广场宽屏的三项共用 320px，这里保留相同的单项宽度。 */
+  max-width: calc(320px * 2 / 3);
+  height: 100%;
 }
 
 .poem-mode-tab {
+  flex: 1;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-width: 104rpx;
   height: 100%;
-  padding: 0 8rpx;
-  box-sizing: border-box;
+  cursor: pointer;
 }
 
 .poem-mode-tab:active {
-  transform: scale(0.96);
+  transform: scale(0.97);
 }
 
 .poem-mode-tab-text {
   font-size: 30rpx;
-  line-height: 1;
-  color: var(--app-secondary-text, #999);
+  color: var(--app-secondary-text, #333);
   font-weight: 500;
   transition: color 0.2s ease, transform 0.2s ease;
 }
@@ -1801,9 +1760,10 @@ export default {
 
 .poem-mode-indicator {
   position: absolute;
-  bottom: 22rpx;
-  width: 44rpx;
+  bottom: 8rpx;
+  width: 60rpx;
   height: 6rpx;
+  transform: translateX(-50%);
   border-radius: 3rpx;
   background: var(--app-primary-text, #333);
   transition: left 0.28s cubic-bezier(0.4, 0, 0.2, 1);

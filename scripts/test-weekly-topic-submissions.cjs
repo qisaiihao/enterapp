@@ -59,6 +59,7 @@ vm.runInNewContext(stripImports(read('api-cache/admin-weekly.js')).split('export
 vm.runInNewContext(stripImports(read('api-cache/admin-activities.js')).split('export {')[0], api);
 
 const page = {
+  WeeklyPreview: {},
   module: { exports: {} }, Date, console, setTimeout, clearTimeout,
   uni: { showToast({ title }) { throw new Error(title); } },
   listAdminActivities: api.listAdminActivities,
@@ -68,7 +69,7 @@ const page = {
 const script = read('pages-admin/weekly-management/weekly-management.vue').match(/<script>([\s\S]*?)<\/script>/)[1];
 vm.runInNewContext(stripImports(script).replace('export default', 'module.exports ='), page);
 const component = page.module.exports;
-const state = Object.assign(component.data(), component.methods, { loadCoverPreview() {} });
+const state = Object.assign(component.data(), component.methods, { loadCoverPreview() {}, $nextTick(fn) { fn(); } });
 for (const [name, compute] of Object.entries(component.computed)) {
   Object.defineProperty(state, name, { get: compute.bind(state) });
 }
@@ -95,9 +96,12 @@ const postIds = posts => Array.from(posts, post => post.postId);
   await state.loadTopicSubmissions(true);
   assert.equal(state.topicSubmissions.length, 32);
   assert.equal(state.topicSubmissions[31].postId, 'early-submission');
-  state.toggleTopicPostSelection(state.topicSubmissions[31]);
+  state.readPost(state.topicSubmissions[31]);
+  await state.decide('picked');
+  assert.equal(state.currentId, 'submission-0', '阅读列表末尾后可继续阅读尚未处理的首篇');
 
-  await state.onTopicSubmissionActivityChange({ detail: { value: String(windIndex) } });
+  state.sourceActivity = state.topicSubmissionActivityOptions[windIndex]._id;
+  await state.applySource();
   assert.equal(requests.at(-1).payload.activityId, 'activity');
   await state.loadTopicSubmissions(true);
   assert.equal(state.topicSubmissions.length, 31);
@@ -113,7 +117,8 @@ const postIds = posts => Array.from(posts, post => post.postId);
   resolveOld({ posts: [{ postId: 'old-result' }] });
   await pending;
   assert.deepEqual(postIds(state.topicSubmissions), ['submission-30']);
-  await state.onTopicSubmissionActivityChange({ detail: { value: '0' } });
+  state.sourceActivity = state.topicSubmissionActivityOptions[0]._id;
+  await state.applySource();
   assert.deepEqual(postIds(state.topicSubmissions), ['submission-30', 'early-submission']);
   assert.deepEqual(Array.from(state.buildTopicPayload().selectedPostIds), ['ordinary-poem', 'early-submission']);
 

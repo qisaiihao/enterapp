@@ -12,10 +12,10 @@ async function callAdminWeekly(action, payload = {}, { pageTag, context, fallbac
   });
 }
 
-function listAdminWeeklyIssues({ skip = 0, limit = 20, status = '', context } = {}) {
+function listAdminWeeklyIssues({ skip = 0, limit = 20, status = '', summaryOnly = false, context } = {}) {
   return callAdminWeekly(
     'listWeeklyIssues',
-    { skip, limit, status },
+    { skip, limit, status, summaryOnly },
     { pageTag: 'admin-weekly-issues', context, fallbackMessage: '加载周刊失败' }
   );
 }
@@ -36,7 +36,8 @@ function updateAdminWeeklyIssue(payload = {}, { context } = {}) {
   );
 }
 
-function publishAdminWeeklyIssue({ issueId, context } = {}) {
+function publishAdminWeeklyIssue({ issueId, edition, context } = {}) {
+  if (edition) return releaseEdition('issue', edition, context);
   return callAdminWeekly(
     'publishWeeklyIssue',
     { issueId },
@@ -84,10 +85,10 @@ function updateAdminWeeklyFeaturedIssues(issueIds = [], { context } = {}) {
   );
 }
 
-function listAdminWeeklyCandidatePosts({ skip = 0, limit = 20, keyword = '', periodStart = '', periodEnd = '', context } = {}) {
+function listAdminWeeklyCandidatePosts({ skip = 0, limit = 20, keyword = '', periodStart = '', periodEnd = '', fromFolder = false, context } = {}) {
   return callAdminWeekly(
-    'listWeeklyCandidatePosts',
-    { skip, limit, keyword, periodStart, periodEnd },
+    fromFolder ? 'listWeeklySavedCandidates' : 'listWeeklyCandidatePosts',
+    fromFolder ? { skip, limit, keyword } : { skip, limit, keyword, periodStart, periodEnd },
     { pageTag: 'admin-weekly-candidates', context, fallbackMessage: '加载候选作品失败' }
   );
 }
@@ -100,10 +101,18 @@ function listAdminWeeklySubmissionPosts({ skip = 0, limit = 20, keyword = '', ac
   );
 }
 
-function listAdminWeeklyTopics({ skip = 0, limit = 20, status = '', context } = {}) {
+function inspectAdminWeeklyPosts(postIds, { context } = {}) {
+  return callAdminWeekly('inspectWeeklyPosts', { postIds }, { context, fallbackMessage: '核对作品失败' });
+}
+
+function releaseEdition(kind, edition, context) {
+  return callAdminWeekly('releaseWeeklyEdition', { kind, edition }, { context, fallbackMessage: '发布失败' });
+}
+
+function listAdminWeeklyTopics({ skip = 0, limit = 20, status = '', summaryOnly = false, context } = {}) {
   return callAdminWeekly(
     'listWeeklyTopics',
-    { skip, limit, status },
+    { skip, limit, status, summaryOnly },
     { pageTag: 'admin-weekly-topics', context, fallbackMessage: '加载主题失败' }
   );
 }
@@ -124,7 +133,8 @@ function updateAdminWeeklyTopic(payload = {}, { context } = {}) {
   );
 }
 
-function publishAdminWeeklyTopic({ topicId, context } = {}) {
+function publishAdminWeeklyTopic({ topicId, edition, context } = {}) {
+  if (edition) return releaseEdition('topic', edition, context);
   return callAdminWeekly(
     'publishWeeklyTopic',
     { topicId },
@@ -142,6 +152,7 @@ function archiveAdminWeeklyTopic({ topicId, context } = {}) {
 
 const adminWeeklyApi = {
   callAdminWeekly,
+  inspectAdminWeeklyPosts,
   listAdminWeeklyIssues,
   createAdminWeeklyIssue,
   updateAdminWeeklyIssue,
@@ -162,6 +173,7 @@ const adminWeeklyApi = {
 
 export {
   callAdminWeekly,
+  inspectAdminWeeklyPosts,
   listAdminWeeklyIssues,
   createAdminWeeklyIssue,
   updateAdminWeeklyIssue,

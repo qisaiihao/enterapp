@@ -42,7 +42,11 @@ const db = {
     };
   }
 };
-const context = { exports: {}, console, require: () => ({ init() {}, database: () => db }) };
+const context = { exports: {}, console, require(name) {
+  if (name === './_lib/posts') return { createPostsDatabase: raw => raw, withPostResponse: handler => handler };
+  assert.equal(name, 'wx-server-sdk');
+  return { init() {}, database: () => db };
+} };
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../functions/getWeeklyContent/index.js'), 'utf8'), context);
 context.getPostStatsMap = async ids => {
@@ -80,6 +84,11 @@ context.getPostStatsMap = async ids => {
   assert.equal(home.rankingItems.length, 10, '没有已发布周刊也能展示首页热榜');
   assert.equal(detail.rankingItems.length, 20);
   assert.deepEqual(Array.from(home.rankingItems, item => item.postId), Array.from(detail.rankingItems.slice(0, 10), item => item.postId));
+  context.attachLikedToSnapshotList = () => assert.fail('预览热榜不读取个人点赞状态');
+  const preview = await context.exports.main({ mode: 'ranking', homePreview: true });
+  assert.deepEqual(Array.from(preview.rankingItems, item => ({ ...item })),
+    Array.from(home.rankingItems, ({ postId, rank, title }) => ({ postId, rank, title })));
+  context.attachLikedToSnapshotList = async items => items;
   posts = [];
   const empty = await context.exports.main({ mode: 'ranking' });
   assert.equal(empty.rankingItems.length, 0, '没有近期诗歌时不回退到旧快照');

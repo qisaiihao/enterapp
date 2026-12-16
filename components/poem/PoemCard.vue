@@ -303,7 +303,8 @@ export default {
       return Array.isArray(this.post.displayHighlightLines) ? this.post.displayHighlightLines : [];
     },
     canShowSignature() {
-      return this.showSignature && !this.post.isAnonymous && !!this.post.authorSignature;
+      const signature = this.post.authorSignature;
+      return this.showSignature && !this.post.isAnonymous && !!signature && !String(signature).startsWith('cloud://');
     }
   },
   methods: {

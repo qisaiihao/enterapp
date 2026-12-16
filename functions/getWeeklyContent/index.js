@@ -618,9 +618,9 @@ function buildTopicView(topic = {}, { includeDetail = false } = {}) {
   return view
 }
 
-async function listPublishedIssues({ skip = 0, limit = 20 } = {}) {
+async function listPublishedIssues({ skip = 0, limit = 20, fields } = {}) {
   try {
-    const res = await db.collection(ISSUE_COLLECTION)
+    const query = db.collection(ISSUE_COLLECTION)
       .where({
         status: 'published',
         isDeleted: _.neq(true)
@@ -629,7 +629,7 @@ async function listPublishedIssues({ skip = 0, limit = 20 } = {}) {
       .orderBy('periodEnd', 'desc')
       .skip(Math.max(0, Number(skip) || 0))
       .limit(Math.min(50, Math.max(1, Number(limit) || 20)))
-      .get()
+    const res = await (fields ? query.field(fields) : query).get()
     return res.data || []
   } catch (error) {
     if (isCollectionMissing(error)) return []
@@ -651,20 +651,20 @@ async function getConfiguredFeaturedIssueIds() {
   }
 }
 
-async function fetchPublishedIssuesByIds(ids = []) {
+async function fetchPublishedIssuesByIds(ids = [], fields) {
   const list = (Array.isArray(ids) ? ids : []).map((id) => String(id || '').trim()).filter(Boolean)
   if (!list.length) return []
   const byId = new Map()
   try {
     for (let index = 0; index < list.length; index += 100) {
       const chunk = list.slice(index, index + 100)
-      const res = await db.collection(ISSUE_COLLECTION)
+      const query = db.collection(ISSUE_COLLECTION)
         .where({
           _id: _.in(chunk),
           status: 'published',
           isDeleted: _.neq(true)
         })
-        .get()
+      const res = await (fields ? query.field(fields) : query).get()
       ;(res.data || []).forEach((issue) => {
         if (issue && issue._id) byId.set(issue._id, issue)
       })
@@ -675,9 +675,9 @@ async function fetchPublishedIssuesByIds(ids = []) {
   return list.map((id) => byId.get(id)).filter(Boolean)
 }
 
-async function listPublishedTopics({ skip = 0, limit = 20 } = {}) {
+async function listPublishedTopics({ skip = 0, limit = 20, fields } = {}) {
   try {
-    const res = await db.collection(TOPIC_COLLECTION)
+    const query = db.collection(TOPIC_COLLECTION)
       .where({
         status: 'published',
         isDeleted: _.neq(true)
@@ -686,11 +686,45 @@ async function listPublishedTopics({ skip = 0, limit = 20 } = {}) {
       .orderBy('periodEnd', 'desc')
       .skip(Math.max(0, Number(skip) || 0))
       .limit(Math.min(50, Math.max(1, Number(limit) || 20)))
-      .get()
+    const res = await (fields ? query.field(fields) : query).get()
     return res.data || []
   } catch (error) {
     if (isCollectionMissing(error)) return []
     throw error
+  }
+}
+
+// 首页只展示封面和标题。保留精选快照作为旧刊的封面来源，跳过详情统计和用户点赞查询。
+function previewIssue(issue) {
+  return {
+    id: issue._id,
+    title: issue.title,
+    coverImage: getIssueCoverImage(issue, issue.featuredSnapshots)
+  }
+}
+
+async function getWeeklyHomePreview() {
+  const issueFields = { _id: true, title: true, coverImage: true, featuredSnapshots: true }
+  const [latest, featured, topics] = await Promise.all([
+    listPublishedIssues({ limit: 3, fields: { ...issueFields, heroItems: true } }),
+    getConfiguredFeaturedIssueIds().then(ids => fetchPublishedIssuesByIds(ids, issueFields)),
+    listPublishedTopics({
+      limit: 5,
+      fields: { _id: true, title: true, coverImage: true, periodStart: true, periodEnd: true, dateRange: true }
+    })
+  ])
+  const current = latest[0]
+  return {
+    success: true,
+    currentIssue: current ? previewIssue(current) : null,
+    heroItems: current && Array.isArray(current.heroItems) ? current.heroItems : [],
+    issues: (featured.length ? featured : latest).slice(0, 3).map(previewIssue),
+    topics: topics.map(topic => ({
+      id: topic._id,
+      title: topic.title || 'Weekly Topic',
+      coverImage: topic.coverImage || '',
+      dateRange: topic.dateRange || formatDateRange(topic.periodStart, topic.periodEnd)
+    }))
   }
 }
 
@@ -981,6 +1015,19 @@ exports.main = async (event = {}) => {
       return {
         success: true,
         detail
+      }
+    }
+
+    // 仅新版首页分两次取数。旧客户端仍能一次取得完整首页和热榜。
+    if (mode === 'home' && event.homePreview === true) {
+      return await getWeeklyHomePreview()
+    }
+
+    if (mode === 'ranking' && event.homePreview === true) {
+      const rankingItems = await computeRecentWeeklyRanking({ limit: WEEKLY_RANKING_LIMIT })
+      return {
+        success: true,
+        rankingItems: rankingItems.map(({ postId, rank, title }) => ({ postId, rank, title }))
       }
     }
 

@@ -66,6 +66,15 @@ function renderPost(vm, load, rawPost, count) {
     patch.isCommentLoading = !vm.commentLoadFailed && count !== 0;
   }
   vm.setData(patch);
+  // 列表可能在图片链接返回前就打开了详情。复用在途请求，正式详情到达后淘汰预览补图。
+  const rendered = vm.post;
+  const media = { ...post };
+  hydrateTempUrls([media]).then(() => {
+    if (!current(vm, load) || vm.post !== rendered || !media._cloudFileSources) return;
+    const images = {};
+    for (const field of Object.keys(media._cloudFileSources)) images['post.' + field] = media[field];
+    vm.setData(images);
+  }).catch(() => {});
   if (load.full) {
     if (!load.full.rendered) renderComments(vm, load, load.full.result);
     load.full.save(post, load.full.result);
@@ -132,14 +141,6 @@ export default {
       }
       renderPost(this, load, post, detail.commentCount ?? post.commentCount);
       this.prepareFollowState(post._openid);
-      // 已经是 HTTPS 的字段不需要重绘，缺失的临时链接在正文显示后独立补齐。
-      const media = { ...post };
-      hydrateTempUrls([media]).then(() => {
-        if (!current(this, load) || !media._cloudFileSources) return;
-        const patch = {};
-        for (const field of Object.keys(media._cloudFileSources)) patch['post.' + field] = media[field];
-        this.setData(patch);
-      }).catch(() => {});
     },
 
     async getComments(id) {

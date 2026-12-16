@@ -1,10 +1,47 @@
 import cacheManager from '@/cache/core/manager.js';
 import { callCloudAndUnwrap } from './_shared/cloud-wrapper.js';
 import { hydrateTempUrls } from '@/cache/core/hydrate.js';
+import { withTimeout } from '@/utils/asyncTimeout.js';
 
 const TTL_MS = 60 * 1000;
 const SWR_MS = 30 * 1000;
+const HOME_SWR_MS = 5 * 60 * 1000;
+const PREVIEW_TIMEOUT_MS = 10 * 1000;
 const weeklyNs = cacheManager.namespace('weekly:content', { persistent: true, maxItems: 128 });
+
+function previewIssue(item) {
+  const first = value => Array.isArray(value) ? value.find(Boolean) : value;
+  return {
+    id: item.id || item._id || '',
+    title: item.title || '',
+    coverImage: item.coverImage || item.imageUrl || first(item.imageUrls) ||
+      item.poemBgImage || item.originalImageUrl || first(item.originalImageUrls) || ''
+  };
+}
+
+// 兼容仍返回完整首页的旧云函数。只缓存展示字段，封面由视图按需批量换取链接。
+function projectHomePreview(result, mode) {
+  const rankingItems = Array.isArray(result.rankingItems)
+    ? result.rankingItems.slice(0, 10).map((item, index) => ({
+      postId: item.postId || item._id || item.id || '',
+      rank: Number(item.rank) || index + 1,
+      title: item.title || '未命名作品'
+    }))
+    : null;
+  if (mode === 'ranking') return { rankingItems: rankingItems || [] };
+  return {
+    currentIssue: result.currentIssue ? previewIssue(result.currentIssue) : null,
+    heroItems: Array.isArray(result.heroItems) ? result.heroItems : [],
+    issues: (Array.isArray(result.issues) ? result.issues : []).map(previewIssue).filter(item => item.id).slice(0, 3),
+    topics: (Array.isArray(result.topics) ? result.topics : []).slice(0, 5).map((item, index) => ({
+      id: item.id || item._id || '',
+      title: item.title || item.summary || `主题 ${index + 1}`,
+      coverImage: item.coverImage || '',
+      dateRange: item.dateRange || ''
+    })),
+    rankingItems
+  };
+}
 
 async function hydrateWeeklyPosts(items = []) {
   const list = Array.isArray(items) ? items : [];
@@ -47,7 +84,16 @@ async function fetchWeeklyContent(payload = {}, { context } = {}) {
     },
     '获取周刊内容失败'
   );
-  return hydrateWeeklyPayload(result);
+  return payload.homePreview ? projectHomePreview(result, payload.mode) : hydrateWeeklyPayload(result);
+}
+
+function getWeeklyHomePreview({ context, onBackgroundUpdate, mode = 'home' } = {}) {
+  return weeklyNs.getOrFetch(
+    `home-preview:${mode}`,
+    // 超时要释放缓存中的进行中请求，确保点击重试能真正发起新请求。
+    () => withTimeout(fetchWeeklyContent({ mode, homePreview: true }, { context }), PREVIEW_TIMEOUT_MS),
+    { ttlMs: TTL_MS, swrMs: mode === 'home' ? HOME_SWR_MS : SWR_MS, onBackgroundUpdate }
+  );
 }
 
 async function getWeeklyContent({
@@ -109,6 +155,7 @@ function getWeeklyRanking(options = {}) {
 const weeklyApi = {
   getWeeklyContent,
   getWeeklyHome,
+  getWeeklyHomePreview,
   getWeeklyIssues,
   getWeeklyIssueDetail,
   getWeeklyTopics,
@@ -120,6 +167,7 @@ const weeklyApi = {
 export {
   getWeeklyContent,
   getWeeklyHome,
+  getWeeklyHomePreview,
   getWeeklyIssues,
   getWeeklyIssueDetail,
   getWeeklyTopics,

@@ -1,7 +1,7 @@
 import cacheManager from '@/cache/core/manager.js';
 import { buildCacheKey } from './cache-key-builder.js';
 import { cloudCall } from '@/utils/cloudCall.js';
-import { withTimeout } from '@/utils/asyncTimeout.js';
+import { withFeedTimeout } from '@/utils/asyncTimeout.js';
 import { filterExpiredPublicPosts } from '@/utils/postVisibility.js';
 
 // 首页广场分页：TTL 90s + SWR 45s
@@ -21,7 +21,8 @@ function homeQueryParams(params) {
 }
 
 export function peekHomePosts({ page = 0, pageSize = 10, isPoem, isOriginal, isDiscussion, tag, excludeAnonymous } = {}) {
-  return filterExpiredPublicPosts(ns.get(buildCacheKey(homeQueryParams({ page, pageSize, isPoem, isOriginal, isDiscussion, tag, excludeAnonymous }))));
+  const key = buildCacheKey(homeQueryParams({ page, pageSize, isPoem, isOriginal, isDiscussion, tag, excludeAnonymous }));
+  return filterExpiredPublicPosts(ns.get(key, { requireTtl: true }));
 }
 
 /**
@@ -56,13 +57,13 @@ export async function getHomePosts({
   previousPostIds,
   onBackgroundUpdate,
   timeoutMs,
-  silent = false
+  silent = true
 } = {}) {
   const queryParams = homeQueryParams({ isPoem, isOriginal, isDiscussion, tag, excludeAnonymous });
   const random = queryParams.homeMix && homeRandom === true;
 
   const fetchPosts = async () => {
-    const res = await withTimeout(cloudCall(
+    const res = await withFeedTimeout(cloudCall(
       'getPostList',
       {
         skip: page * pageSize, limit: pageSize, ...queryParams,
@@ -70,7 +71,7 @@ export async function getHomePosts({
         ...(queryParams.homeMix && page > 0 && Array.isArray(excludePostIds) ? { excludePostIds } : {}),
         ...(queryParams.homeMix && page === 0 && previousPostIds?.length ? { previousPostIds } : {})
       },
-      { pageTag: 'home', context, timeoutMs, silent }
+      { pageTag: 'home', context, timeoutMs, silent, deferPostImages: true }
     ), timeoutMs);
     if (res && res.result && res.result.success) {
       return res.result.posts || [];
@@ -83,7 +84,7 @@ export async function getHomePosts({
   if (page === 0 && (forceRefresh || (queryParams.homeMix && previousPostIds?.length))) {
     ns.delete(key);
   }
-  return ns.getOrFetch(key, fetchPosts, { ttlMs: TTL_MS, swrMs: SWR_MS, onBackgroundUpdate })
+  return ns.getOrFetch(key, fetchPosts, { ttlMs: TTL_MS, swrMs: SWR_MS, requireTtl: true, onBackgroundUpdate })
     .then(filterExpiredPublicPosts);
 }
 
