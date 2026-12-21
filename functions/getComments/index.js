@@ -15,7 +15,7 @@ const postFields = {
 };
 
 // 先过滤公开范围再关联。每个帖子的排序和条数限制都在自己的子查询内。
-async function loadPublicThreads(ids, preview) {
+async function loadPublicThreads(ids, preview, weekly) {
   const scope = {
     _id: _.in(ids), isHidden: _.neq(true), isDeleted: _.neq(true),
     $or: [{ visibility: _.exists(false) }, { visibility: 'public' }]
@@ -25,22 +25,22 @@ async function loadPublicThreads(ids, preview) {
     scope.$and = [{ $or: [
       { auditStatus: _.exists(false) }, { auditStatus: null }, { auditStatus: '' }, { auditStatus: 'approved' }
     ] }];
-    match.$or = [{ parentId: { $exists: false } }, { parentId: null }, { parentId: '' }];
+    if (!weekly) match.$or = [{ parentId: { $exists: false } }, { parentId: null }, { parentId: '' }];
   }
   const pipeline = [
     { $match: match },
     { $sort: { createTime: 1 } },
-    { $limit: preview ? MAX_PREVIEW_COMMENTS : THREAD_LIMIT }
+    { $limit: preview && !weekly ? MAX_PREVIEW_COMMENTS : THREAD_LIMIT }
   ];
   if (preview) pipeline.push({ $project: {
-    _id: 1, _openid: 1, postId: 1, content: 1, createTime: 1, likes: 1,
+    _id: 1, _openid: 1, postId: 1, content: 1, createTime: 1, likes: 1, parentId: 1,
     isAnonymous: 1, authorDeleted: 1, imageUrls: 1, originalImageUrls: 1, hasImages: 1
   } });
   const { list } = await db.collection('posts').aggregate()
     .match(scope)
     .lookup({
       from: 'comments',
-      let: { threadId: preview ? { $cond: [{ $eq: ['$commentCount', 0] }, '', '$_id'] } : '$_id' },
+      let: { threadId: preview && !weekly ? { $cond: [{ $eq: ['$commentCount', 0] }, '', '$_id'] } : '$_id' },
       pipeline,
       as: 'comments'
     })
@@ -162,6 +162,7 @@ exports.main = withPostResponse(async (event = {}) => {
   }
 
   const preview = event.previewPostIds !== undefined;
+  const weekly = preview && event.previewMode === 'weekly';
   const requested = preview ? event.previewPostIds : [event.postId];
   if (!Array.isArray(requested) || !requested.length || requested.length > MAX_PREVIEW_POSTS ||
       requested.some(id => typeof id !== 'string' || !id.trim() || id.length > 128)) {
@@ -170,11 +171,20 @@ exports.main = withPostResponse(async (event = {}) => {
 
   try {
     const ids = [...new Set(requested)];
-    const visible = await loadPublicThreads(ids, preview);
+    const visible = await loadPublicThreads(ids, preview, weekly);
     if (!preview && !visible.length) {
       const result = await loadRestrictedThread(ids[0], openid);
       if (!result.success) return result;
       visible.push(result.post);
+    }
+    if (weekly) {
+      // 周刊沿用详情首批的范围，先保留总数，再只为可展示的三条评论补作者和图片。
+      for (const post of visible) {
+        post.commentCount = post.comments.length ? totalComments(post, post.comments) : 0;
+        post.comments = post.comments
+          .filter(item => !item.parentId && (String(item.content || '').trim() || (item.imageUrls && item.imageUrls.length)))
+          .slice(-MAX_PREVIEW_COMMENTS).reverse();
+      }
     }
     visible.forEach(maskComments);
     const comments = [].concat(...visible.map(post => post.comments));
@@ -194,7 +204,7 @@ exports.main = withPostResponse(async (event = {}) => {
       comments: threads(post.comments),
       commentCount: totalComments(post, post.comments)
     }));
-    return { success: true, previews };
+    return weekly ? { success: true, previewMode: 'weekly', previews } : { success: true, previews };
   } catch (error) {
     console.error('getComments error', error);
     return { success: false, message: 'Failed to get comments.', error: error.toString() };
