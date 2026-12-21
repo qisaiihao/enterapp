@@ -21,6 +21,16 @@ function getComments(postId, options = {}) {
   );
 }
 
+async function getWeeklyCommentPreviews(postIds, context) {
+  const result = await callCloudAndUnwrap(
+    'getComments',
+    { previewPostIds: postIds, previewMode: 'weekly' },
+    { pageTag: 'weekly:comments', injectOpenId: true, silent: true, context },
+    '获取周刊评论失败'
+  );
+  return result.previewMode === 'weekly' ? result.previews : null;
+}
+
 function submitComment(commentData, options = {}) {
   if (!commentData) {
     return Promise.reject(new Error('评论数据不能为空'));
@@ -162,6 +172,7 @@ function getCommentReplies(commentId, options = {}) {
 
 const commentApi = {
   getComments,
+  getWeeklyCommentPreviews,
   submitComment,
   deleteComment,
   likeComment,
@@ -172,6 +183,7 @@ const commentApi = {
 
 export {
   getComments,
+  getWeeklyCommentPreviews,
   submitComment,
   deleteComment,
   likeComment,
