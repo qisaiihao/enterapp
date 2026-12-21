@@ -24,6 +24,65 @@ function normalizeAppBackgroundMode(mode, backgroundUrl = '') {
     : 'full';
 }
 
+async function readCommentCounts(postIds) {
+  if (!postIds.length) return new Map();
+  try {
+    const result = await db.collection('comments').aggregate()
+      .match({ postId: db.command.in(postIds) })
+      .group({ _id: '$postId', count: $.sum(1) })
+      .end();
+    return new Map(result.list.map(row => [row._id, row.count]));
+  } catch (error) {
+    console.error('批量获取评论数量失败:', error);
+    return new Map();
+  }
+}
+
+async function readPageVotes(openid, postIds) {
+  if (!postIds.length) return new Set();
+  try {
+    const result = await db.collection('votes_log')
+      .where({ _openid: openid, postId: db.command.in(postIds) })
+      .field({ postId: true })
+      .get();
+    return new Set(result.data.map(vote => vote.postId));
+  } catch (error) {
+    console.error('获取点赞状态失败:', error);
+    return new Set();
+  }
+}
+
+async function resolveImages(userInfo, posts, onlyProfile) {
+  const fileIds = new Set();
+  const collect = url => {
+    if (typeof url === 'string' && url.startsWith('cloud://')) fileIds.add(url);
+  };
+  const defaults = { avatarUrl: '/static/images/avatar.png', signatureUrl: '', appBackgroundUrl: '' };
+  Object.keys(defaults).forEach(key => collect(userInfo[key]));
+  posts.forEach(post => {
+    collect(post.imageUrl);
+    post.imageUrls.forEach(collect);
+    post.originalImageUrls.forEach(collect);
+  });
+  if (!fileIds.size) return;
+  try {
+    const { fileList } = await cloud.getTempFileURL({ fileList: Array.from(fileIds) });
+    const urls = new Map(fileList.filter(item => item.status === 0).map(item => [item.fileID, item.tempFileURL]));
+    const resolve = url => urls.get(url) || url;
+    posts.forEach(post => {
+      if (post.imageUrl) post.imageUrl = resolve(post.imageUrl);
+      post.imageUrls = post.imageUrls.map(resolve);
+      post.originalImageUrls = post.originalImageUrls.map(resolve);
+    });
+    Object.keys(defaults).forEach(key => {
+      const url = userInfo[key];
+      if (fileIds.has(url)) userInfo[key] = urls.get(url) || (onlyProfile ? url : defaults[key]);
+    });
+  } catch (error) {
+    console.error('文件URL转换失败:', error);
+  }
+}
+
 // 云函数入口函数
 exports.main = async (event, context) => {
   const wxContext = cloud.getWXContext();
@@ -69,11 +128,13 @@ exports.main = async (event, context) => {
 
     // 获取被屏蔽的用户ID列表（用于过滤帖子，使用缓存）
     let blockedUserIds = [];
-    try {
-      const getBlockedUserIds = require('./_lib/get-blocked-user-ids');
-      blockedUserIds = await getBlockedUserIds(currentOpenid, db);
-    } catch (blockError) {
-      console.error('获取屏蔽列表失败:', blockError);
+    if (!onlyProfile && !isOwner) {
+      try {
+        const getBlockedUserIds = require('./_lib/get-blocked-user-ids');
+        blockedUserIds = await getBlockedUserIds(currentOpenid, db);
+      } catch (blockError) {
+        console.error('获取屏蔽列表失败:', blockError);
+      }
     }
 
     // 获取目标用户的公开信息（如果只需要用户信息，跳过帖子查询）
@@ -209,188 +270,24 @@ exports.main = async (event, context) => {
           post.originalImageUrls = post.originalImageUrls ? [post.originalImageUrls] : [];
         }
       });
-
-      // 转换云存储URL为临时URL
-      const fileIDs = [];
-      posts.forEach(post => {
-        if (post.imageUrl && post.imageUrl.startsWith('cloud://')) {
-          fileIDs.push(post.imageUrl);
-        }
-        if (post.imageUrls && Array.isArray(post.imageUrls)) {
-          post.imageUrls.forEach(url => {
-            if (url && url.startsWith('cloud://')) {
-              fileIDs.push(url);
-            }
-          });
-        }
-        if (post.originalImageUrls && Array.isArray(post.originalImageUrls)) {
-          post.originalImageUrls.forEach(url => {
-            if (url && url.startsWith('cloud://')) {
-              fileIDs.push(url);
-            }
-          });
-        }
-      });
-
-      // 处理用户头像URL和签名URL
-      if (userInfo.avatarUrl && userInfo.avatarUrl.startsWith('cloud://')) {
-        fileIDs.push(userInfo.avatarUrl);
-      }
-      if (userInfo.signatureUrl && userInfo.signatureUrl.startsWith('cloud://')) {
-        fileIDs.push(userInfo.signatureUrl);
-      }
-      if (userInfo.appBackgroundUrl && userInfo.appBackgroundUrl.startsWith('cloud://')) {
-        fileIDs.push(userInfo.appBackgroundUrl);
-      }
-
-      if (fileIDs.length > 0) {
-        try {
-          const fileListResult = await cloud.getTempFileURL({ fileList: fileIDs });
-          const urlMap = new Map();
-          fileListResult.fileList.forEach(item => {
-            if (item.status === 0) {
-              urlMap.set(item.fileID, item.tempFileURL);
-            }
-          });
-
-          // 转换帖子图片URL
-          posts.forEach(post => {
-            if (post.imageUrl && urlMap.has(post.imageUrl)) {
-              post.imageUrl = urlMap.get(post.imageUrl);
-            }
-            if (post.imageUrls && Array.isArray(post.imageUrls)) {
-              post.imageUrls = post.imageUrls.map(url => {
-                return urlMap.has(url) ? urlMap.get(url) : url;
-              });
-            }
-            if (post.originalImageUrls && Array.isArray(post.originalImageUrls)) {
-              post.originalImageUrls = post.originalImageUrls.map(url => {
-                return urlMap.has(url) ? urlMap.get(url) : url;
-              });
-            }
-          });
-
-          // 转换用户头像URL和签名URL
-          if (userInfo.avatarUrl && urlMap.has(userInfo.avatarUrl)) {
-            userInfo.avatarUrl = urlMap.get(userInfo.avatarUrl);
-          } else if (userInfo.avatarUrl && userInfo.avatarUrl.startsWith('cloud://')) {
-            userInfo.avatarUrl = '/static/images/avatar.png';
-          }
-          if (userInfo.signatureUrl && urlMap.has(userInfo.signatureUrl)) {
-            userInfo.signatureUrl = urlMap.get(userInfo.signatureUrl);
-          } else if (userInfo.signatureUrl && userInfo.signatureUrl.startsWith('cloud://')) {
-            userInfo.signatureUrl = null;
-          }
-          if (userInfo.appBackgroundUrl && urlMap.has(userInfo.appBackgroundUrl)) {
-            userInfo.appBackgroundUrl = urlMap.get(userInfo.appBackgroundUrl);
-          } else if (userInfo.appBackgroundUrl && userInfo.appBackgroundUrl.startsWith('cloud://')) {
-            userInfo.appBackgroundUrl = '';
-          }
-        } catch (fileError) {
-          console.error('文件URL转换失败:', fileError);
-        }
-      }
-
-      // 批量获取所有帖子的评论数量（优化：并行查询而不是串行）
-      if (posts.length > 0) {
-        const postIds = posts.map(p => p._id);
-        try {
-          // 使用 aggregate 批量统计评论数
-          const commentCountsAgg = await db.collection('comments').aggregate()
-            .match({
-              postId: db.command.in(postIds)
-            })
-            .group({
-              _id: '$postId',
-              count: $.sum(1)
-            })
-            .end();
-          
-          // 创建评论数映射
-          const commentCountMap = new Map();
-          if (commentCountsAgg.list && commentCountsAgg.list.length > 0) {
-            commentCountsAgg.list.forEach(item => {
-              commentCountMap.set(item._id, item.count);
-            });
-          }
-          
-          // 为每个帖子设置评论数
-          posts.forEach(post => {
-            post.commentCount = commentCountMap.get(post._id) || 0;
-          });
-        } catch (err) {
-          console.error('批量获取评论数量失败:', err);
-          // 失败时设置默认值
-          posts.forEach(post => {
-            post.commentCount = 0;
-          });
-        }
-
-        // 检查当前用户是否点赞了这些帖子
-        try {
-          const votesResult = await db.collection('votes_log')
-            .where({
-              _openid: currentOpenid,
-              postId: db.command.in(postIds)
-            })
-            .get();
-
-          const votedPostIds = new Set(votesResult.data.map(v => v.postId));
-          posts.forEach(post => {
-            post.isVoted = votedPostIds.has(post._id);
-          });
-        } catch (err) {
-          console.error('获取点赞状态失败:', err);
-          posts.forEach(post => {
-            post.isVoted = false;
-          });
-        }
-      }
     }
 
-    // 处理用户头像和签名URL（轻量级模式或posts为空时）
-    if (onlyProfile || posts.length === 0) {
-      const fileIDs = [];
-      if (userInfo.avatarUrl && userInfo.avatarUrl.startsWith('cloud://')) {
-        fileIDs.push(userInfo.avatarUrl);
-      }
-      if (userInfo.signatureUrl && userInfo.signatureUrl.startsWith('cloud://')) {
-        fileIDs.push(userInfo.signatureUrl);
-      }
-      if (userInfo.appBackgroundUrl && userInfo.appBackgroundUrl.startsWith('cloud://')) {
-        fileIDs.push(userInfo.appBackgroundUrl);
-      }
-      
-      if (fileIDs.length > 0) {
-        try {
-          const fileListResult = await cloud.getTempFileURL({ fileList: fileIDs });
-          const urlMap = new Map();
-          fileListResult.fileList.forEach(item => {
-            if (item.status === 0) {
-              urlMap.set(item.fileID, item.tempFileURL);
-            }
-          });
-          
-          if (userInfo.avatarUrl && urlMap.has(userInfo.avatarUrl)) {
-            userInfo.avatarUrl = urlMap.get(userInfo.avatarUrl);
-          }
-          if (userInfo.signatureUrl && urlMap.has(userInfo.signatureUrl)) {
-            userInfo.signatureUrl = urlMap.get(userInfo.signatureUrl);
-          }
-          if (userInfo.appBackgroundUrl && urlMap.has(userInfo.appBackgroundUrl)) {
-            userInfo.appBackgroundUrl = urlMap.get(userInfo.appBackgroundUrl);
-          }
-        } catch (fileError) {
-          console.error('文件URL转换失败:', fileError);
-        }
-      }
-    }
+    const postIds = posts.map(post => post._id);
+    const [commentCounts, votedIds] = await Promise.all([
+      readCommentCounts(postIds),
+      readPageVotes(currentOpenid, postIds),
+      resolveImages(userInfo, posts, onlyProfile)
+    ]);
+    posts.forEach(post => {
+      post.commentCount = commentCounts.get(post._id) || 0;
+      post.isVoted = votedIds.has(post._id);
+    });
 
     userInfo.appBackgroundMode = normalizeAppBackgroundMode(userInfo.appBackgroundMode, userInfo.appBackgroundUrl);
 
     return {
       success: true,
-            userInfo: {
+      userInfo: {
         _openid: userInfo._openid,
         nickName: userInfo.nickName || '微信用户',
         avatarUrl: userInfo.avatarUrl || '',

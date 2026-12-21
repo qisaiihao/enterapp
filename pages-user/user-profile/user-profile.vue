@@ -375,7 +375,7 @@
 </template>
 
 <script>
-import { getUserInfo, getUserPosts, getUserPortfolios, getUserFavorites, invalidateUserInfo, invalidateUserPosts, invalidateUserPortfolios, invalidateUserFavorites } from '@/api-cache/user-profile.js';
+import { getUserProfileFirstPage, getUserPosts, getUserPortfolios, getUserFavorites, invalidateUserInfo, invalidateUserPosts, invalidateUserPortfolios, invalidateUserFavorites } from '@/api-cache/user-profile.js';
 import { hydrateTempUrls, warmTempUrlsFromPosts } from '../../_utils/hydrate-temp-urls';
 import { groupPostsByMonth, processPostsForTimeline, formatMonthLabel, formatDateLabel, toggleMonthCollapse } from '@/utils/timeline.js';
 import { calcBookHeight, calcShelfLineWidth } from '@/utils/bookLayout.js';
@@ -960,9 +960,9 @@ export default {
                 timelineLoading: false
             });
             let profileLoaded = false;
-            const infoPromise = getUserInfo(request.targetUserId, this);
-            const postsPromise = getUserPosts({ userId: request.targetUserId, page: 0, pageSize: this.PAGE_SIZE, context: this });
-            return Promise.all([infoPromise, postsPromise]).then(async ([userInfo, posts]) => {
+            return getUserProfileFirstPage({
+                userId: request.targetUserId, pageSize: this.PAGE_SIZE, context: this
+            }).then(async ([userInfo, posts]) => {
                 if (!this.isGuardedRequestCurrent('activeLoadToken', request)) {
                     return;
                 }

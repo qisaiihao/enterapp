@@ -61,11 +61,15 @@ async function randomHomePosts(db, baseFilter, options) {
 
 async function mixedHomePosts(db, baseFilter, options) {
   const { size, used, query, fillFromPrevious } = homePostCandidates(db, baseFilter, options);
-  const liked = validPostIds(options && options.likedPostIds);
   const groups = Math.floor(size / 10);
   const latestSize = size - groups * 4;
-  const latest = await rankedHomePosts(query(), { limit: latestSize });
+  // 最新位不依赖点赞记录，只有高赞位和随机位需要排除已点赞帖子。
+  const [latest, likedIds] = await Promise.all([
+    rankedHomePosts(query(), { limit: latestSize }),
+    groups ? options.loadLikedPostIds() : []
+  ]);
   if (latest.length < latestSize || !groups) return fillFromPrevious(latest, rankedHomePosts);
+  const liked = validPostIds(likedIds);
   latest.forEach(post => used.add(post._id));
 
   let hot = [];

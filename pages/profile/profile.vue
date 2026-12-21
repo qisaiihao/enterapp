@@ -1864,14 +1864,14 @@ export default {
             return nextCollapsed;
         },
 
-        async fetchProfileHeaderSnapshot({ forceRefresh = false } = {}) {
+        async fetchProfileHeaderSnapshot({ forceRefresh = false, firstPage } = {}) {
             if (forceRefresh) {
                 try {
                     invalidateMyProfile();
                 } catch (_) {}
             }
 
-            const user = await getMyInfo(this, { forceRefresh });
+            const user = await getMyInfo(this, { forceRefresh, firstPage });
 
             const nextUser = this.normalizeProfileUserInfo(user);
             return {
@@ -1882,12 +1882,13 @@ export default {
             };
         },
 
-        async fetchPostsTabRaw({ forceRefresh = false } = {}) {
+        async fetchPostsTabRaw({ forceRefresh = false, firstPage } = {}) {
             return await getMyPosts({
                 page: 0,
                 pageSize: PAGE_SIZE,
                 originalOnly: false,
                 context: this,
+                firstPage,
                 forceRefresh
             });
         },
@@ -1924,7 +1925,8 @@ export default {
                 throw new Error('无法获取用户openid');
             }
 
-            const headerPromise = this.fetchProfileHeaderSnapshot({ forceRefresh });
+            // 仅本次刷新共享第一页响应，资料和帖子仍各自处理缓存失效与账号切换。
+            const firstPage = {};
             let tabPromise;
 
             if (tab === 'favorites') {
@@ -1935,9 +1937,10 @@ export default {
                 }
                 tabPromise = this.fetchPortfolioTabRaw({ forceRefresh, openid });
             } else {
-                tabPromise = this.fetchPostsTabRaw({ forceRefresh });
+                tabPromise = this.fetchPostsTabRaw({ forceRefresh, firstPage });
             }
 
+            const headerPromise = this.fetchProfileHeaderSnapshot({ forceRefresh, firstPage });
             const [header, tabRaw] = await Promise.all([headerPromise, tabPromise]);
             const updates = {
                 userInfo: header.userInfo || {},

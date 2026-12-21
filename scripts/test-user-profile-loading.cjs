@@ -31,7 +31,12 @@ function runtime(overrides = {}) {
   const component = vm.runInNewContext(`(${source.slice(options.start, options.end)})`, {
     console: quiet, PAGE_SIZE: 5,
     skeleton: {}, TimelineView: {}, PortfolioBook: {}, PostItem: {}, postGalleryMixin: {}, favoriteRefresh: {}, followInteraction: {},
-    getUserInfo(userId, context) { calls.info.push({ userId, context }); return services.info(); },
+    getUserProfileFirstPage({ userId, pageSize, context }) {
+      const query = { userId, page: 0, pageSize, context };
+      calls.info.push({ userId, context });
+      calls.posts.push(query);
+      return Promise.all([services.info(), services.posts(query)]);
+    },
     getUserPosts(query) { calls.posts.push(query); return services.posts(query); },
     getUserPortfolios(userId, context) { calls.portfolios.push({ userId, context }); return services.portfolios(); },
     getUserFavorites: async () => [], captureFavoriteRead: () => () => true,

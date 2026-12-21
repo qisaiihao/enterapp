@@ -47,6 +47,7 @@ async function main() {
       uni.previewImage = options => { window.gallery = options }
       const base = 'https://636c-cloud1-5gb0pbyl400845f5-1378788263.tcb.qcloud.la/'
       window.batches = []
+      window.profileReads = []
       const post = { _id: 'sample', _openid: 'author', authorName: '测试作者', title: '图片加载', content: '图文',
         authorAvatar: base + 'user_avatars/avatar.jpg', imageUrls: [base + 'post_images/thumbnail.jpg'],
         originalImageUrls: [base + 'post_images/original.jpg'], createTime: Date.now() }
@@ -63,6 +64,7 @@ async function main() {
         if (name === 'getPoetList') return { result: {
           success: true, poets: [{ _id: 'p', name: '安妮·卡森', avatar: base + encodeURI('poets/安妮·卡森/poet.jpg') }]
         } }
+        if (name === 'getUserProfile') window.profileReads.push(data)
         if (name === 'getUserProfile') return { result: {
           success: true, posts: [], userInfo: {
             _openid: data.userId, nickName: '作者-' + data.userId, avatarUrl: '/static/images/avatar.png',
@@ -152,6 +154,9 @@ async function main() {
       }, {}, mode)
       const bg = mode === 'header' ? '.user-profile-page-root .profile-hero-bg-image' : '.user-profile-bg-image'
       await loaded(bg, 'backup.example/user_backgrounds/' + mode + '.jpg')
+      const requests = await page.evaluate(id => window.profileReads.filter(data => data.userId === id), mode)
+      assert.equal(requests.length, 1, '首次打开主页只调用一次 getUserProfile')
+      assert.equal(requests[0].skip, 0)
       assert.ok(await page.$eval(bg, node => node.offsetHeight > 0))
       assert.ok(loads.some(url => url.includes('tcb.qcloud.la/user_backgrounds/' + mode + '.jpg')))
     }

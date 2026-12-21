@@ -61,7 +61,7 @@
 		"test:feedback": "node scripts/test-feedback-notifications.cjs",
 		"test:messages": "node scripts/test-message-groups.cjs",
 		"test:unread-badge": "node scripts/test-unread-badge.cjs && npm run test:messages",
-		"test:cloud-savings": "node scripts/test-cloud-call-savings.cjs && node scripts/test-square-bubble.cjs && node scripts/test-cache-readers.cjs && node scripts/test-batch-user-profiles.cjs && node scripts/test-avatar-update.cjs && npm run test:app-avatar-upload && node scripts/test-post-image-links.cjs && node scripts/test-feed-cache-retry.cjs && node scripts/test-feed-loading.cjs",
+		"test:cloud-savings": "node scripts/test-cloud-call-savings.cjs && node scripts/test-backend-performance.cjs && node scripts/test-square-bubble.cjs && node scripts/test-cache-readers.cjs && node scripts/test-batch-user-profiles.cjs && node scripts/test-avatar-update.cjs && npm run test:app-avatar-upload && node scripts/test-post-image-links.cjs && node scripts/test-feed-cache-retry.cjs && node scripts/test-feed-loading.cjs",
 		"test:feed-loading:h5": "node scripts/test-feed-loading-h5.cjs",
 		"test:media:h5": "node scripts/test-media-fallback-h5.cjs",
 		"test:media": "node scripts/test-post-image-links.cjs && node scripts/test-media-routing.cjs",

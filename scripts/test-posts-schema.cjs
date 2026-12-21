@@ -32,6 +32,9 @@ async function main(){
   assert.equal(view.isPoem,true); assert.equal(view.highlightSentence,'二'); assert.equal(view.authorNameSnapshot,'昵称');
   const old=toPostView({_id:'old',isPoem:true,authorNameSnapshot:'旧昵称',imageUrl:'old-image',highlightSentence:'旧句',discussionSentences:[{sentences:['句'],comment:'评'}]});
   assert.equal(old.authorName,'旧昵称');assert.deepEqual(old.imageUrls,['old-image']);assert.equal(old.highlightSentence,'旧句');assert.equal(old.sentenceGroups.length,1);
+  const noImage=toPostView({_id:'no-image',isPoem:true,imageUrl:[],originalImageUrls:[]});
+  assert.deepEqual(noImage.imageUrls,[]);assert.deepEqual(noImage.originalImageUrls,[]);
+  assert.equal(noImage.imageUrl,'');assert.equal(noImage.poemBgImage,'');
   const noResurrection=toPostView({...modern,highlightLines:[],highlightSentence:'stale'});
   assert.equal(noResurrection.highlightSentence,'');
   const images=compactCreate({...base,imageUrls:['compressed'],originalImageUrls:['original'],poemBgImage:'compressed'});

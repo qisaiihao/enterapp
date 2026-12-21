@@ -206,6 +206,50 @@ async function testClearAll() {
   assert.equal(oldHandle.keys().length, 0, 'second clear removes both imported-handle cache and in-flight writes');
 }
 
+async function testProfileFirstPage() {
+  const { globals, cacheManager, clock } = runtime();
+  const calls = [];
+  let gate;
+  const api = load('api-cache/user-profile.js', {
+    ...globals, normalizeAppBackgroundMode: () => 'header',
+    callCloudAndUnwrap: async (name, data) => {
+      assert.equal(name, 'getUserProfile');
+      calls.push({ ...data });
+      if (gate) await gate.promise;
+      return { userInfo: { nickName: data.userId }, posts: [{ _id: 'p' + data.skip }] };
+    }
+  }, ['getUserProfileFirstPage', 'getUserPosts', 'invalidateUserInfo', 'invalidateUserPosts']);
+  const query = { userId: 'author', pageSize: 5 };
+  const open = () => api.getUserProfileFirstPage(query);
+  const [[info, posts]] = await Promise.all([open(), open()]);
+  assert.equal(info.appBackgroundMode, 'header');
+  assert.equal(info.nickName, 'author');
+  assert.equal(posts[0]._id, 'p0');
+  await open();
+  assert.deepEqual(calls, [{ userId: 'author', skip: 0, limit: 5 }]);
+  api.invalidateUserInfo('author');
+  await open();
+  assert.deepEqual(calls[1], { userId: 'author', onlyProfile: true });
+  api.invalidateUserPosts('author');
+  await open();
+  assert.deepEqual(calls[2], calls[0]);
+  await api.getUserPosts({ ...query, page: 1 });
+  assert.equal(calls[3].skip, 5);
+  clock.now += 301000;
+  await open();
+  await settle();
+  assert.equal(calls.length, 5, 'stale profile and expired posts share the refresh');
+  cacheManager.clearAll();
+  gate = deferred();
+  const pending = open();
+  await settle();
+  cacheManager.clearAll();
+  gate.resolve();
+  await pending;
+  await open();
+  assert.equal(calls.length, 7, 'clearing an in-flight page invalidates both cache entries');
+}
+
 async function testProfileOnly() {
   const { globals } = runtime();
   const api = load('api-cache/user-profile.js', {
@@ -251,7 +295,7 @@ async function testManySingleReads() {
 }
 
 (async () => {
-  for (const test of [testFollow, testAvatar, testFileUrls, testClearAll, testProfileOnly, testHomePreload, testManySingleReads]) {
+  for (const test of [testFollow, testAvatar, testFileUrls, testClearAll, testProfileOnly, testProfileFirstPage, testHomePreload, testManySingleReads]) {
     await test();
     console.log(`PASS ${test.name}`);
   }

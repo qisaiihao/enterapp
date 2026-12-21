@@ -8,6 +8,30 @@ cloud.init({
 const db = createPostsDatabase(cloud.database(), { publicOnly: true });
 const _ = db.command;
 
+async function readBlockedUsers(openid) {
+  try {
+    const getBlockedUserIds = require('./_lib/get-blocked-user-ids');
+    return await getBlockedUserIds(openid, db);
+  } catch (error) {
+    console.error('获取屏蔽列表失败:', error);
+    return [];
+  }
+}
+
+async function readPageVotes(openid, posts) {
+  if (!posts.length) return new Set();
+  try {
+    const result = await db.collection('votes_log')
+      .where({ _openid: openid, postId: _.in(posts.map(post => post._id)), type: 'post' })
+      .field({ postId: true })
+      .get();
+    return new Set(result.data.map(vote => vote.postId));
+  } catch (error) {
+    console.error('获取点赞状态失败:', error);
+    return new Set();
+  }
+}
+
 exports.main = async (event, context) => {
   const wxContext = cloud.getWXContext();
   // 与 getPostList/vote 保持一致：优先使用前端注入的 event.openid，
@@ -26,20 +50,13 @@ exports.main = async (event, context) => {
   const { skip = 0, limit = 10, isPoem, isOriginal, filterByUserId } = event;
 
   try {
-    // 1. 获取被屏蔽的用户ID列表（使用缓存）
-    let blockedUserIds = [];
-    try {
-      const getBlockedUserIds = require('./_lib/get-blocked-user-ids');
-      blockedUserIds = await getBlockedUserIds(openid, db);
-    } catch (blockError) {
-      console.error('获取屏蔽列表失败:', blockError);
-    }
-
-    // 2. 获取用户关注列表
-    const followsRes = await db.collection('follows')
-      .where({ followerId: openid })
-      .field({ followedId: true })
-      .get();
+    const [blockedUserIds, followsRes] = await Promise.all([
+      readBlockedUsers(openid),
+      db.collection('follows')
+        .where({ followerId: openid })
+        .field({ followedId: true })
+        .get()
+    ]);
 
     if (followsRes.data.length === 0) {
       return {
@@ -79,7 +96,7 @@ exports.main = async (event, context) => {
       console.log('🔍 [getFollowingPosts] 按用户ID筛选:', filterByUserId);
     }
 
-    // 3. 构建查询条件
+    // 构建查询条件
     const queryConditions = {
       _openid: _.in(followedIds),
       isAnonymous: _.nin([true, 'true']),
@@ -109,41 +126,28 @@ exports.main = async (event, context) => {
       console.log('🔍 [getFollowingPosts] 添加isOriginal筛选条件:', isOriginal);
     }
 
-    // 4. 获取关注用户的帖子
-    const postsRes = await db.collection('posts')
-      .where(queryConditions)
-      .orderBy('createTime', 'desc')
-      .skip(skip)
-      .limit(limit)
-      .get();
+    const [postsRes, totalRes] = await Promise.all([
+      db.collection('posts')
+        .where(queryConditions)
+        .orderBy('createTime', 'desc')
+        .skip(skip)
+        .limit(limit)
+        .get(),
+      db.collection('posts').where(queryConditions).count()
+    ]);
 
-    // 5. 获取帖子作者信息
-    const authorIds = [...new Set(postsRes.data.map(post => post._openid))];
-    
-    const authorsRes = await db.collection('users')
-      .where({ _openid: _.in(authorIds) })
-      .field({
-        _openid: true,
-        nickName: true,
-        avatarUrl: true,
-        signatureUrl: true
-      })
-      .get();
-
-    const authorMap = new Map();
-    authorsRes.data.forEach(author => {
-      authorMap.set(author._openid, author);
-    });
-
-    // 6. 过滤被屏蔽用户的匿名帖子（再次过滤，因为匿名帖子的realAuthorOpenid可能不在followedIds中）
-    const filteredPosts = postsRes.data.filter(post => {
-      if (blockedUserIds.length === 0) return true;
-      // 检查匿名帖子的 realAuthorOpenid
-      if (post.realAuthorOpenid && blockedUserIds.includes(post.realAuthorOpenid)) return false;
-      return true;
-    });
-    
-    // 7. 组装帖子数据
+    const filteredPosts = postsRes.data.filter(post =>
+      !post.realAuthorOpenid || !blockedUserIds.includes(post.realAuthorOpenid)
+    );
+    const authorIds = [...new Set(filteredPosts.map(post => post._openid))];
+    const [authorsRes, votedIds] = await Promise.all([
+      authorIds.length ? db.collection('users')
+        .where({ _openid: _.in(authorIds) })
+        .field({ _openid: true, nickName: true, avatarUrl: true, signatureUrl: true })
+        .get() : { data: [] },
+      readPageVotes(openid, filteredPosts)
+    ]);
+    const authorMap = new Map(authorsRes.data.map(author => [author._openid, author]));
     const posts = filteredPosts.map(post => {
       const author = authorMap.get(post._openid) || {};
       return {
@@ -151,43 +155,12 @@ exports.main = async (event, context) => {
         authorName: author.nickName || '微信用户',
         authorAvatar: author.avatarUrl || '',
         authorSignature: post.isAnonymous ? '' : (author.signatureUrl || ''),
-        isAnonymous: post.isAnonymous || false
+        isAnonymous: post.isAnonymous || false,
+        isVoted: votedIds.has(post._id)
       };
     });
 
-    // 8. 处理头像URL和签名URL
     if (event.rawImages !== true) await enrichCloudUrls(posts);
-
-    // 9. 查询当前用户对这些帖子的点赞状态
-    if (posts.length > 0) {
-      try {
-        const postIds = posts.map(post => post._id);
-        const votesResult = await db.collection('votes_log')
-          .where({
-            _openid: openid,
-            postId: _.in(postIds),
-            type: 'post'
-          })
-          .get();
-
-        const votedPostIds = new Set(votesResult.data.map(v => v.postId));
-        posts.forEach(post => {
-          post.isVoted = votedPostIds.has(post._id);
-        });
-      } catch (err) {
-        console.error('获取点赞状态失败:', err);
-        // 如果查询失败，默认所有帖子都未点赞
-        posts.forEach(post => {
-          post.isVoted = false;
-        });
-      }
-    }
-
-    // 10. 获取总数（用于判断是否还有更多）
-    const totalRes = await db.collection('posts')
-      .where(queryConditions)
-      .count();
-
     const hasMore = skip + posts.length < totalRes.total;
 
     return {

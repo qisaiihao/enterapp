@@ -109,21 +109,17 @@ exports.main = async (event, context) => {
       }
     }
     
-    // 查询消息列表
-    const messagesResult = await db.collection('messages')
-      .where(whereCondition)
-      .orderBy('createTime', 'desc')
-      .skip(skip)
-      .limit(limit)
-      .get();
-    
-    // 查询未读消息数量
-    const unreadCountResult = await db.collection('messages')
-      .where({
-        toUserId: openid,
-        isRead: false
-      })
-      .count();
+    const [messagesResult, unreadCountResult] = await Promise.all([
+      db.collection('messages')
+        .where(whereCondition)
+        .orderBy('createTime', 'desc')
+        .skip(skip)
+        .limit(limit)
+        .get(),
+      db.collection('messages')
+        .where({ toUserId: openid, isRead: false })
+        .count()
+    ]);
     
     // 获取发送者信息
     const fromUserIds = messagesResult.data.map(msg => msg.fromUserId);
