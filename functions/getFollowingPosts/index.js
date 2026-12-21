@@ -1,4 +1,5 @@
 const { createPostsDatabase, withPostResponse } = require('./_lib/posts');
+const watchRead = require('./_lib/posts/slow-read');
 const cloud = require('wx-server-sdk');
 
 cloud.init({
@@ -51,11 +52,11 @@ exports.main = async (event, context) => {
 
   try {
     const [blockedUserIds, followsRes] = await Promise.all([
-      readBlockedUsers(openid),
-      db.collection('follows')
+      watchRead('blocks.list', readBlockedUsers(openid)),
+      watchRead('follows.list', db.collection('follows')
         .where({ followerId: openid })
         .field({ followedId: true })
-        .get()
+        .get())
     ]);
 
     if (followsRes.data.length === 0) {
@@ -127,13 +128,13 @@ exports.main = async (event, context) => {
     }
 
     const [postsRes, totalRes] = await Promise.all([
-      db.collection('posts')
+      watchRead('posts.page', db.collection('posts')
         .where(queryConditions)
         .orderBy('createTime', 'desc')
         .skip(skip)
         .limit(limit)
-        .get(),
-      db.collection('posts').where(queryConditions).count()
+        .get()),
+      watchRead('posts.count', db.collection('posts').where(queryConditions).count())
     ]);
 
     const filteredPosts = postsRes.data.filter(post =>
@@ -141,11 +142,11 @@ exports.main = async (event, context) => {
     );
     const authorIds = [...new Set(filteredPosts.map(post => post._openid))];
     const [authorsRes, votedIds] = await Promise.all([
-      authorIds.length ? db.collection('users')
+      authorIds.length ? watchRead('users.authors', db.collection('users')
         .where({ _openid: _.in(authorIds) })
         .field({ _openid: true, nickName: true, avatarUrl: true, signatureUrl: true })
-        .get() : { data: [] },
-      readPageVotes(openid, filteredPosts)
+        .get()) : { data: [] },
+      watchRead('votes.page', readPageVotes(openid, filteredPosts))
     ]);
     const authorMap = new Map(authorsRes.data.map(author => [author._openid, author]));
     const posts = filteredPosts.map(post => {
@@ -160,7 +161,7 @@ exports.main = async (event, context) => {
       };
     });
 
-    if (event.rawImages !== true) await enrichCloudUrls(posts);
+    if (event.rawImages !== true) await watchRead('media.urls', enrichCloudUrls(posts));
     const hasMore = skip + posts.length < totalRes.total;
 
     return {

@@ -112,12 +112,21 @@ function memoryDb(initial, command, options = {}) {
         }
         else if(op==='sort')rows.sort((a,b)=>{for(const [key,direction]of Object.entries(value)){const left=a[key] instanceof Date?+a[key]:a[key],right=b[key] instanceof Date?+b[key]:b[key];if(left!==right)return (left>right?1:-1)*direction;}return 0;});
         else if(op==='addFields')rows=rows.map(row=>({...row,...Object.fromEntries(Object.entries(value).map(([k,v])=>[k,expr(v,row)]))}));
+        else if(op==='group' && value._id===null && value.ids?.$push) {
+          rows=rows.length ? [{_id:null,ids:rows.map(row=>expr(value.ids.$push,row))}] : [];
+        }
         else if(op==='project')rows=rows.map(row=>project(row,value));
         else if(op==='lookup')rows=rows.map(row=>{
           const vars=Object.fromEntries(Object.entries(value.let || {}).map(([key,item])=>[key,expr(item,row)]));
           let joined=clone(tables[value.from] || []);
           for(const stage of value.pipeline || []){
             if(stage.$match)joined=joined.filter(item=>matches(item,stage.$match,vars));
+            else if(stage.$sort)joined.sort((a,b)=>{for(const [key,direction] of Object.entries(stage.$sort)){
+              if(a[key] > b[key]) return direction;
+              if(a[key] < b[key]) return -direction;
+            }return 0;});
+            else if(stage.$limit!==undefined)joined=joined.slice(0,stage.$limit);
+            else if(stage.$project)joined=joined.map(item=>project(item,stage.$project));
             else throw Error('Unsupported lookup stage: '+JSON.stringify(stage));
           }
           return {...row,[value.as]:joined};
@@ -125,7 +134,7 @@ function memoryDb(initial, command, options = {}) {
         else if(op==='count')rows=[{[value]:rows.length}];
         else throw Error('Unsupported memory stage: '+op);
       }return {list:rows};}};
-      for(const key of ['match','sort','skip','limit','sample','project','addFields','lookup','count'])a[key]=value=>aggregate([...stages,[key,value]]);
+      for(const key of ['match','sort','skip','limit','sample','project','addFields','lookup','count','group'])a[key]=value=>aggregate([...stages,[key,value]]);
       return a;
     }
     return query();

@@ -66,6 +66,7 @@ function runtime(caller = 'viewer', blocked = false, showNonOriginalPoems, trace
     exports: {}, console: { log() {}, warn() {}, error() {} },
     require(name) {
       if (name === './_lib/posts') return require('../functions/_shared/posts');
+      if (name === './_lib/posts/slow-read') return require('../functions/getUserProfile/_lib/posts/slow-read');
       if (name === 'wx-server-sdk') return {
         init() {}, database: () => db, getWXContext: () => ({ OPENID: caller }),
         async getTempFileURL({ fileList }) {

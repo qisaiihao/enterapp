@@ -133,32 +133,21 @@ async function checkRateLimit(openid) {
 }
 
 async function getLikedPostIds(db, openid) {
-  const batchSize = 100;
-  const maxBatches = 10;
-  const likedIds = [];
-  const seen = new Set();
+  // 多取一条判断历史是否完整。仅在完整时用这份记录标记本页点赞。
+  const limit = 1000;
   try {
-    for (let batch = 0; batch < maxBatches; batch++) {
-      const res = await db.collection('votes_log')
-        .where({ _openid: openid, type: 'post' })
-        .orderBy('createTime', 'desc')
-        .skip(batch * batchSize)
-        .limit(batchSize)
-        .field({ postId: true })
-        .get();
-      const rows = res && Array.isArray(res.data) ? res.data : [];
-      for (const row of rows) {
-        if (row && typeof row.postId === 'string' && row.postId && row.postId.length <= 128 && !seen.has(row.postId)) {
-          seen.add(row.postId);
-          likedIds.push(row.postId);
-        }
-      }
-      if (rows.length < batchSize) break;
-    }
+    const result = await db.collection('votes_log').aggregate()
+      .match({ _openid: openid, type: 'post' })
+      .sort({ createTime: -1 })
+      .limit(limit + 1)
+      .group({ _id: null, ids: $.push($.ifNull(['$postId', null])) })
+      .end();
+    const ids = result.list.length ? result.list[0].ids : [];
+    return { ids: ids.slice(0, limit), complete: ids.length <= limit };
   } catch (error) {
-    console.warn('[getPostList] 查询用户已点赞帖子失败，降级不排除已点赞内容', error);
+    console.warn('[getPostList] 查询已赞历史失败，单独获取本页点赞', error);
+    return { ids: [], complete: false };
   }
-  return likedIds;
 }
 
 async function readMissingSignatures(posts) {
@@ -390,6 +379,7 @@ exports.main = async (event, context) => {
       && isDiscussion === undefined && !tag && !author && !includeActivity && !safeActivityId;
     
     let posts = [];
+    let knownVotes = null;
     let timeOrderedPosts = []; // 在外层声明，便于在日志输出时使用
     let randomPosts = []; // 在外层声明，便于在日志输出时使用
     
@@ -407,7 +397,11 @@ exports.main = async (event, context) => {
       const selectPosts = enableHomeMix ? selectHomePosts : selectPoems;
       posts = await selectPosts(db, feedConditions, {
         skip, limit, excludePostIds: excludePostIds || [], previousPostIds,
-        loadLikedPostIds: () => getLikedPostIds(db, openid)
+        async loadLikedPostIds() {
+          const history = await getLikedPostIds(db, openid);
+          if (history.complete) knownVotes = new Set(history.ids);
+          return history.ids;
+        }
       });
     } else if (enableHomeRanking) {
       posts = await rankedHomePosts(query, { skip, limit });
@@ -570,7 +564,7 @@ exports.main = async (event, context) => {
 
     const [authorSignatureMap, voterMap] = await Promise.all([
       readMissingSignatures(posts),
-      readPageVotes(openid, posts)
+      knownVotes || readPageVotes(openid, posts)
     ]);
 
     // 处理帖子数据，并再次过滤被屏蔽用户（双重保险）

@@ -72,22 +72,23 @@ async function mixedHomePosts(db, baseFilter, options) {
   const liked = validPostIds(likedIds);
   latest.forEach(post => used.add(post._id));
 
-  let hot = [];
-  let random = [];
-  try {
-    const result = await query(false, liked).match({ votes: db.command.gt(0) })
-      .sort({ votes: -1, createTime: -1, _id: -1 }).limit(groups).end();
-    hot = result.list || [];
-    hot.forEach(post => used.add(post._id));
-  } catch (error) {
-    console.warn('[getPostList] 广场高赞查询失败，使用其他帖子补齐', error);
-  }
-  try {
-    random = await sampleHomePosts(query(false, liked), { limit: groups * 3 });
-    random.forEach(post => used.add(post._id));
-  } catch (error) {
-    console.warn('[getPostList] 广场随机抽样失败，使用其他帖子补齐', error);
-  }
+  // 每组多抽一条，足以抵消和高赞位的重叠。高赞位优先，随机位保留抽样顺序。
+  const [hot, samples] = await Promise.all([
+    query(false, liked).match({ votes: db.command.gt(0) })
+      .sort({ votes: -1, createTime: -1, _id: -1 }).limit(groups).end()
+      .then(result => result.list || [])
+      .catch(error => {
+        console.warn('[getPostList] 广场高赞查询失败，使用其他帖子补齐', error);
+        return [];
+      }),
+    sampleHomePosts(query(false, liked), { limit: groups * 4 }).catch(error => {
+      console.warn('[getPostList] 广场随机抽样失败，使用其他帖子补齐', error);
+      return [];
+    })
+  ]);
+  hot.forEach(post => used.add(post._id));
+  const random = samples.filter(post => !used.has(post._id)).slice(0, groups * 3);
+  random.forEach(post => used.add(post._id));
 
   const missing = size - latest.length - hot.length - random.length;
   if (missing > 0) latest.push(...await rankedHomePosts(query(), { limit: missing }));

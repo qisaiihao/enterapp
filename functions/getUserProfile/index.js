@@ -1,4 +1,5 @@
 const { createPostsDatabase, withPostResponse, publicVisibilityWhere } = require('./_lib/posts');
+const watchRead = require('./_lib/posts/slow-read');
 // 云函数入口文件
 const cloud = require('wx-server-sdk');
 const { ensureUserDefaultAvatar } = require('./_lib/default-avatar');
@@ -108,10 +109,10 @@ exports.main = async (event, context) => {
     // 检查是否屏蔽了目标用户
     let isBlocked = false;
     try {
-      const blockRes = await db.collection('blocks').where({
+      const blockRes = await watchRead('blocks.target', db.collection('blocks').where({
         blockerId: currentOpenid,
         blockedId: userId
-      }).limit(1).get();
+      }).limit(1).get());
       isBlocked = blockRes.data.length > 0;
       
       // 如果当前用户屏蔽了目标用户，返回错误
@@ -131,7 +132,7 @@ exports.main = async (event, context) => {
     if (!onlyProfile && !isOwner) {
       try {
         const getBlockedUserIds = require('./_lib/get-blocked-user-ids');
-        blockedUserIds = await getBlockedUserIds(currentOpenid, db);
+        blockedUserIds = await watchRead('blocks.list', getBlockedUserIds(currentOpenid, db));
       } catch (blockError) {
         console.error('获取屏蔽列表失败:', blockError);
       }
@@ -141,7 +142,7 @@ exports.main = async (event, context) => {
     let profileData;
     if (onlyProfile) {
       // 轻量级模式：只获取用户信息，不查询帖子
-      profileData = await db.collection('users')
+      profileData = await watchRead('users.info', db.collection('users')
         .where({ _openid: userId })
         .field({
           _id: 1,
@@ -161,7 +162,7 @@ exports.main = async (event, context) => {
           growthCounts: 1
         })
         .limit(1)
-        .get();
+        .get());
       
       // 转换为与 aggregate 相同的格式
       profileData = { list: profileData.data };
@@ -195,7 +196,7 @@ exports.main = async (event, context) => {
         postMatch.isAnonymous = { $nin: [true, 'true'] };
         if (blockedUserIds.length > 0) postMatch._openid = { $nin: blockedUserIds };
       }
-      profileData = await db.collection('users').aggregate()
+      profileData = await watchRead('users.posts', db.collection('users').aggregate()
         .match({ _openid: userId })
         .limit(1)
         .lookup({
@@ -231,7 +232,7 @@ exports.main = async (event, context) => {
           // 不返回隐私信息（生日、年龄等）
           posts: 1
         })
-        .end();
+        .end());
     }
 
     if (!profileData.list || profileData.list.length === 0) {
@@ -241,7 +242,7 @@ exports.main = async (event, context) => {
     const userInfo = profileData.list[0];
     userInfo.showGrowthStats = userInfo.showGrowthStats === true;
     userInfo.showNonOriginalPoems = userInfo.showNonOriginalPoems === true;
-    userInfo.avatarUrl = await ensureUserDefaultAvatar({ db, openid: userId, user: userInfo });
+    userInfo.avatarUrl = await watchRead('users.avatar', ensureUserDefaultAvatar({ db, openid: userId, user: userInfo }));
     let posts = onlyProfile ? [] : (userInfo.posts || []);
     
     // 只有在非轻量级模式下才处理帖子
@@ -274,9 +275,9 @@ exports.main = async (event, context) => {
 
     const postIds = posts.map(post => post._id);
     const [commentCounts, votedIds] = await Promise.all([
-      readCommentCounts(postIds),
-      readPageVotes(currentOpenid, postIds),
-      resolveImages(userInfo, posts, onlyProfile)
+      watchRead('comments.count', readCommentCounts(postIds)),
+      watchRead('votes.page', readPageVotes(currentOpenid, postIds)),
+      watchRead('media.urls', resolveImages(userInfo, posts, onlyProfile))
     ]);
     posts.forEach(post => {
       post.commentCount = commentCounts.get(post._id) || 0;

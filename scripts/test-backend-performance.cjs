@@ -70,8 +70,9 @@ async function feed() {
   assert.equal(result.posts.length, 10);
   assert.equal(result.posts[0].authorSignature, '/signature.png');
   assert.equal(result.posts[0].isVoted, true);
-  home.together('posts.end', 'votes_log.get');
-  home.together('users.get', 'votes_log.get');
+  home.together('posts.end', 'votes_log.end');
+  home.together('posts.end', 'posts.end');
+  assert.deepEqual(home.calls.filter(c => c.name === 'votes_log').map(c => c.op), ['aggregate']);
   for (const rawImages of [true, false]) {
     const legacy = reads('getPostList', { ...tables, posts: [{ ...posts[0], imageUrl: [], originalImageUrls: [] }] });
     const response = await legacy.run({ ...args, rawImages });
@@ -82,10 +83,20 @@ async function feed() {
   const short = reads('getPostList', tables, 'users.get');
   const page = await short.run({ ...args, limit: 5 });
   assert.equal(page.posts[0].isVoted, true, '签名读取失败仍保留点赞状态');
+  short.together('users.get', 'votes_log.get');
   assert.equal(short.calls.filter(c => c.name === 'votes_log').length, 1, '小页只查本页点赞');
-  const noVotes = await reads('getPostList', tables, 'votes_log.get').run(args);
+  const historyFailure = reads('getPostList', tables, 'votes_log.end');
+  assert.equal((await historyFailure.run(args)).posts[0].isVoted, true, '历史读取失败后补查本页');
+  const noVotes = await reads('getPostList', tables, 'votes_log.get').run({ ...args, limit: 5 });
   assert.equal(noVotes.posts[0].authorSignature, '/signature.png');
   assert.equal(noVotes.posts[0].isVoted, false);
+  const many = Array.from({ length: 1000 }, (_, i) => ({
+    _openid: 'viewer', type: 'post', postId: 'old-' + i, createTime: new Date(2028, 1, 1)
+  }));
+  const heavy = reads('getPostList', { ...tables, votes_log: [...many, ...tables.votes_log] });
+  const older = await heavy.run(args);
+  assert.equal(older.posts[0].isVoted, true, '超过 1000 条仍要读本页的真实点赞状态');
+  assert.deepEqual(heavy.calls.filter(c => c.name === 'votes_log').map(c => c.op), ['aggregate', 'get']);
 }
 
 async function following() {
@@ -162,6 +173,29 @@ async function eventBatch() {
   assert.equal(retry.ok, 1, '较短的重复浏览已被原记录覆盖');
 }
 
+async function slowRead() {
+  const waiting = new Set(), warnings = [];
+  const scope = {
+    module: {}, console: { warn: (...args) => warnings.push(args) },
+    setTimeout(handler, ms) { assert.equal(ms, 1500); waiting.add(handler); return handler; },
+    clearTimeout(handler) { waiting.delete(handler); }
+  };
+  const file = path.resolve(__dirname, '../functions/_shared/posts/slow-read.js');
+  vm.runInNewContext(fs.readFileSync(file, 'utf8'), scope);
+  const watch = scope.module.exports;
+  let finish;
+  const pending = watch('blocks.target', new Promise(resolve => { finish = resolve; }));
+  assert.equal(await watch('follows.list', Promise.resolve(5)), 5);
+  await assert.rejects(watch('media.urls', Promise.reject(new Error('offline'))), /offline/);
+  assert.equal(waiting.size, 1);
+  assert.equal(warnings.length, 0);
+  waiting.forEach(handler => handler());
+  assert.deepEqual(warnings.map(row => row.slice(0, 2)), [['[slow-read]', 'blocks.target']]);
+  finish('done');
+  assert.equal(await pending, 'done');
+  assert.equal(waiting.size, 0);
+}
+
 async function indexes() {
   const writes = [];
   const existing = [{ Name: 'old_name', Keys: [{ Name: 'toUserId', Direction: 1 }, { Name: 'isRead', Direction: 1 }] }];
@@ -188,7 +222,7 @@ async function indexes() {
 }
 
 (async () => {
-  for (const test of [feed, following, messages, search, eventBatch, indexes]) {
+  for (const test of [feed, following, messages, search, eventBatch, slowRead, indexes]) {
     await test();
     console.log('PASS', test.name);
   }

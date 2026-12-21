@@ -6,46 +6,69 @@ const db = createPostsDatabase(cloud.database());
 const _ = db.command;
 const MAX_PREVIEW_POSTS = 3;
 const MAX_PREVIEW_COMMENTS = 3;
+const THREAD_LIMIT = 100; // 与原详情查询 get() 的默认上限一致
 const DEFAULT_AVATAR = '/static/images/avatar.png';
 
-async function loadPosts(ids) {
-  // 评论可见性与匿名判断只需要元数据，不读取正文、组诗和图片。
-  const { data } = await db.collection('posts').where({ _id: _.in(ids) }).field({
-    _id: true, _openid: true, realAuthorOpenid: true, isAnonymous: true, commentCount: true,
-    visibility: true, visibilitySocietyId: true, hideAt: true, isHidden: true, isDeleted: true, auditStatus: true
-  }).get();
-  return new Map(data.map(post => [post._id, post]));
-}
+const postFields = {
+  _id: true, _openid: true, realAuthorOpenid: true, isAnonymous: true, commentCount: true,
+  visibility: true, visibilitySocietyId: true, hideAt: true, isHidden: true, isDeleted: true, auditStatus: true
+};
 
-function isPublicPreview(post) {
-  // 即使当前用户有权阅读，也不预取仅自己可见、诗社或定时隐藏的内容。
-  return post && !post.isHidden && !post.isDeleted &&
-    (post.visibility === undefined || post.visibility === 'public') &&
-    (!post.auditStatus || post.auditStatus === 'approved');
-}
-
-async function loadComments(post, preview) {
-  const postId = post._id;
-  if (preview && post.commentCount === 0) return [];
-  const filter = preview
-    ? _.and([{ postId }, _.or([{ parentId: _.exists(false) }, { parentId: null }, { parentId: '' }])])
-    : { postId };
-  let query = db.collection('comments').where(filter).orderBy('createTime', 'asc');
+// 先过滤公开范围再关联。每个帖子的排序和条数限制都在自己的子查询内。
+async function loadPublicThreads(ids, preview) {
+  const scope = {
+    _id: _.in(ids), isHidden: _.neq(true), isDeleted: _.neq(true),
+    $or: [{ visibility: _.exists(false) }, { visibility: 'public' }]
+  };
+  const match = { $expr: { $eq: ['$postId', '$$threadId'] } };
   if (preview) {
-    query = query.limit(MAX_PREVIEW_COMMENTS).field({
-      _id: true, _openid: true, postId: true, content: true, createTime: true, likes: true,
-      isAnonymous: true, authorDeleted: true, imageUrls: true, originalImageUrls: true, hasImages: true
-    });
+    scope.$and = [{ $or: [
+      { auditStatus: _.exists(false) }, { auditStatus: null }, { auditStatus: '' }, { auditStatus: 'approved' }
+    ] }];
+    match.$or = [{ parentId: { $exists: false } }, { parentId: null }, { parentId: '' }];
   }
-  const { data } = await query.get();
-  for (const comment of data) {
+  const pipeline = [
+    { $match: match },
+    { $sort: { createTime: 1 } },
+    { $limit: preview ? MAX_PREVIEW_COMMENTS : THREAD_LIMIT }
+  ];
+  if (preview) pipeline.push({ $project: {
+    _id: 1, _openid: 1, postId: 1, content: 1, createTime: 1, likes: 1,
+    isAnonymous: 1, authorDeleted: 1, imageUrls: 1, originalImageUrls: 1, hasImages: 1
+  } });
+  const { list } = await db.collection('posts').aggregate()
+    .match(scope)
+    .lookup({
+      from: 'comments',
+      let: { threadId: preview ? { $cond: [{ $eq: ['$commentCount', 0] }, '', '$_id'] } : '$_id' },
+      pipeline,
+      as: 'comments'
+    })
+    .project({ ...postFields, comments: true })
+    .end();
+  const byId = new Map(list.map(post => [post._id, post]));
+  return ids.map(id => byId.get(id)).filter(Boolean);
+}
+
+async function loadRestrictedThread(postId, openid) {
+  const result = await db.collection('posts').where({ _id: postId }).field(postFields).get();
+  const post = result.data[0];
+  if (!post || post.isDeleted) return { success: false, code: 'POST_NOT_FOUND', message: '帖子不存在' };
+  if (!await canViewPost(db, post, openid, resolveOwner(post))) {
+    return { success: false, code: 'POST_HIDDEN', message: '该内容已隐藏' };
+  }
+  const { data } = await db.collection('comments').where({ postId }).orderBy('createTime', 'asc').get();
+  return { success: true, post: { ...post, comments: data } };
+}
+
+function maskComments(post) {
+  for (const comment of post.comments) {
     if (post.isAnonymous || comment.isAnonymous || comment._openid === '123456') {
       comment.isAnonymous = true;
       comment.anonymousAuthorName = '匿名用户';
       comment.replyToAuthorName = '匿名用户';
     }
   }
-  return data;
 }
 
 async function resolveMedia(comments) {
@@ -147,20 +170,14 @@ exports.main = withPostResponse(async (event = {}) => {
 
   try {
     const ids = [...new Set(requested)];
-    const posts = await loadPosts(ids);
-    const selected = ids.map(id => posts.get(id));
-    if (!preview) {
-      const post = selected[0];
-      if (!post || post.isDeleted) return { success: false, code: 'POST_NOT_FOUND', message: '帖子不存在' };
-      if (!await canViewPost(db, post, openid, resolveOwner(post))) {
-        return { success: false, code: 'POST_HIDDEN', message: '该内容已隐藏' };
-      }
+    const visible = await loadPublicThreads(ids, preview);
+    if (!preview && !visible.length) {
+      const result = await loadRestrictedThread(ids[0], openid);
+      if (!result.success) return result;
+      visible.push(result.post);
     }
-
-    // 每帖在数据库侧单独限制条数，防止热门帖挤掉同批其他帖的首评。
-    const visible = preview ? selected.filter(isPublicPreview) : selected;
-    const groups = await Promise.all(visible.map(post => loadComments(post, preview)));
-    const comments = [].concat(...groups);
+    visible.forEach(maskComments);
+    const comments = [].concat(...visible.map(post => post.comments));
     if (comments.length) {
       // 同批帖子共享一次作者、一次点赞查询，两者并行。
       await Promise.all([attachAuthors(comments), attachViewerState(comments, openid)]);
@@ -168,14 +185,14 @@ exports.main = withPostResponse(async (event = {}) => {
     if (!preview) {
       return {
         success: true, comments: threads(comments),
-        commentCount: comments.length ? totalComments(selected[0], comments) : 0
+        commentCount: comments.length ? totalComments(visible[0], comments) : 0
       };
     }
-    const previews = visible.map((post, index) => ({
+    const previews = visible.map(post => ({
       postId: post._id,
       isAnonymous: post.isAnonymous,
-      comments: threads(groups[index]),
-      commentCount: totalComments(post, groups[index])
+      comments: threads(post.comments),
+      commentCount: totalComments(post, post.comments)
     }));
     return { success: true, previews };
   } catch (error) {

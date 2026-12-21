@@ -4,6 +4,7 @@ const root = path.resolve(__dirname, '..');
 const shared = path.join(root, 'functions/_shared/posts');
 const consumers = require('../functions/_shared/posts/consumers.json');
 const files = ['index.js', 'schema.js', 'query.js', 'visibility.js'];
+const monitored = new Set(['functions/getUserProfile', 'functions/getFollowingPosts']);
 const check = process.argv.includes('--check');
 let failed = false;
 // Catch new direct readers/writers that otherwise escape the deployment inventory.
@@ -29,7 +30,7 @@ for (const consumer of consumers) {
   const target = path.resolve(root, consumer, '_lib/posts');
   if (!target.startsWith(root + path.sep)) throw new Error('Invalid posts consumer path');
   if (!check) fs.mkdirSync(target, { recursive: true });
-  for (const name of files) {
+  for (const name of monitored.has(consumer) ? [...files, 'slow-read.js'] : files) {
     const content = fs.readFileSync(path.join(shared, name));
     const destination = path.join(target, name);
     if (check) {
