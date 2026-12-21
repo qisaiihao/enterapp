@@ -115,6 +115,21 @@ function memoryDb(initial, command, options = {}) {
         else if(op==='group' && value._id===null && value.ids?.$push) {
           rows=rows.length ? [{_id:null,ids:rows.map(row=>expr(value.ids.$push,row))}] : [];
         }
+        else if(op==='group' && (value.count?.$sum===1 || value.lastPostTime?.$max)) {
+          const groups=new Map();
+          for(const row of rows) {
+            const key=expr(value._id,row);
+            const group=groups.get(key) || { _id:key };
+            if(value.count) group.count=(group.count || 0)+1;
+            else {
+              const time=expr(value.lastPostTime.$max,row);
+              if(!group.lastPostTime || time>group.lastPostTime) group.lastPostTime=time;
+            }
+            groups.set(key,group);
+          }
+          rows=[...groups.values()];
+          if(!stages.some(([op])=>op==='limit')) rows=rows.slice(0,20);
+        }
         else if(op==='project')rows=rows.map(row=>project(row,value));
         else if(op==='lookup')rows=rows.map(row=>{
           const vars=Object.fromEntries(Object.entries(value.let || {}).map(([key,item])=>[key,expr(item,row)]));

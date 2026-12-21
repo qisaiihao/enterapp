@@ -26,7 +26,6 @@ const WEEKLY_COLLECTION_TOPICS = 'weekly_topics'
 const WEEKLY_CONFIG_COLLECTION = 'weekly_configs'
 const WEEKLY_FEATURED_CONFIG_DOC_ID = 'featured_issues'
 const WEEKLY_RANKING_LIMIT = 10
-const WEEKLY_RANKING_CANDIDATE_LIMIT = 500
 const BATCH_REPLACE_SAMPLE_LIMIT = 10
 const BATCH_REPLACE_COLLECTIONS = [
   {
@@ -2155,19 +2154,21 @@ async function computeWeeklyRanking(periodStart, periodEnd, limit = 10) {
 async function listWeeklyRankingCandidatePosts(bounds = {}) {
   const posts = []
   const pageSize = 100
-  const maxCount = WEEKLY_RANKING_CANDIDATE_LIMIT
 
-  for (let skip = 0; posts.length < maxCount; skip += pageSize) {
+  for (let skip = 0; ; skip += pageSize) {
     const res = await db.collection('posts')
       .where({
         isPoem: true,
         isOriginal: true,
         isHidden: _.neq(true),
+        isDeleted: _.neq(true),
+        $and: [publicVisibilityWhere()],
         createTime: _.gte(bounds.start).and(_.lte(bounds.end))
       })
       .orderBy('createTime', 'desc')
+      .orderBy('_id', 'desc')
       .skip(skip)
-      .limit(Math.min(pageSize, maxCount - posts.length))
+      .limit(pageSize)
       .get()
 
     const batch = res.data || []
@@ -2179,7 +2180,7 @@ async function listWeeklyRankingCandidatePosts(bounds = {}) {
 }
 
 async function aggregateWeeklyPostCountMap(collectionName, postIds = [], extraMatch = {}) {
-  const ids = normalizeStringArray(postIds, 500)
+  const ids = normalizeStringArray(postIds, postIds.length)
   const countMap = new Map()
   if (!ids.length) return countMap
 
@@ -2194,6 +2195,7 @@ async function aggregateWeeklyPostCountMap(collectionName, postIds = [], extraMa
         _id: '$postId',
         count: $.sum(1)
       })
+      .limit(chunk.length)
       .end()
     ;(agg.list || []).forEach(item => {
       if (item && item._id) {
