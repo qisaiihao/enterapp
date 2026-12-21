@@ -168,8 +168,8 @@ function getPostStats(post = {}) {
   }
 }
 
-function normalizePostIds(postIds = [], max = 200) {
-  return Array.from(new Set((postIds || []).filter(Boolean))).slice(0, max)
+function normalizePostIds(postIds = []) {
+  return Array.from(new Set((postIds || []).filter(Boolean)))
 }
 
 async function getCachedPostStatsMap(postIds = []) {
@@ -222,6 +222,7 @@ async function aggregatePostCountMap(collectionName, postIds = [], extraMatch = 
         _id: '$postId',
         count: $.sum(1)
       })
+      .limit(chunk.length)
       .end()
     ;(res.list || []).forEach(item => {
       if (item && item._id) {
@@ -274,7 +275,7 @@ async function ensureCollection(collectionName) {
 }
 
 async function getIssueViewCountMap(issueIds = []) {
-  const ids = normalizePostIds(issueIds, 100)
+  const ids = normalizePostIds(issueIds)
   const countMap = new Map()
   if (!ids.length) return countMap
 
@@ -289,6 +290,7 @@ async function getIssueViewCountMap(issueIds = []) {
           _id: '$issueId',
           count: $.sum(1)
         })
+        .limit(chunk.length)
         .end()
       ;(res.list || []).forEach(item => {
         if (item && item._id) {
@@ -429,6 +431,7 @@ async function listWeeklyRankingCandidatePosts(bounds) {
       .where({
         isPoem: true,
         isHidden: _.neq(true),
+        isDeleted: _.neq(true),
         createTime: _.gte(bounds.start).and(_.lte(bounds.end))
       })
       .orderBy('createTime', 'desc')
@@ -452,7 +455,7 @@ async function computeRecentWeeklyRanking({ limit = WEEKLY_RANKING_LIMIT, now = 
   if (!posts.length) return []
 
   const ids = posts.map(post => post && post._id).filter(Boolean)
-  // 按批次统计全部候选，避免统计工具的单次 200 个 ID 上限漏算。
+  // 分批计算，控制每次发往数据库的候选数量。
   const statsMap = new Map()
   for (let index = 0; index < ids.length; index += 100) {
     const batchStats = await getPostStatsMap(ids.slice(index, index + 100))
