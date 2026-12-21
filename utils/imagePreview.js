@@ -1,6 +1,7 @@
 import fileUrlCache from '@/cache/core/file-url.js';
 import { resolvePreviewableStickerAvatarUrl } from '@/utils/defaultAvatar.js';
 import { saveImageToAlbum } from '@/utils/shareImage.js';
+import { previewSources } from '@/utils/mediaFallback.js';
 
 const isCloudUrl = url => typeof url === 'string' && url.startsWith('cloud://');
 const isRemoteHttpUrl = url => typeof url === 'string' && /^https?:\/\//i.test(url);
@@ -47,9 +48,15 @@ function previewImage(input, options = {}) {
         return previewOptions;
     };
 
+    const open = (selected, list) => {
+        const index = Math.max(0, list.indexOf(selected));
+        const show = sources => uni.previewImage(buildPreviewOptions(sources[index], sources));
+        const sources = previewSources(list);
+        return Array.isArray(sources) ? show(sources) : sources.then(show);
+    };
     const fileIDs = urls.filter(isCloudUrl);
     if (!fileIDs.length) {
-        return uni.previewImage(buildPreviewOptions(current, urls));
+        return open(current, urls);
     }
 
     // 旧个人主页快照可能保留云文件 ID，预览前通过统一缓存转换。
@@ -61,10 +68,10 @@ function previewImage(input, options = {}) {
         const resolve = url => (map && map[url]) || url;
         const resolvedCurrent = resolve(current);
         if (isCloudUrl(resolvedCurrent)) return fail();
-        return uni.previewImage(buildPreviewOptions(
+        return open(
             resolvedCurrent,
             urls.map(resolve).filter(url => !isCloudUrl(url))
-        ));
+        );
     }, fail);
 }
 

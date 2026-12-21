@@ -22,7 +22,7 @@
     </template>
     <template v-else>
       <view v-for="item in items" :key="item._id" class="society-work">
-        <view class="work-author" @tap="author(item)"><image :src="avatar(item)" mode="aspectFill" /><text>{{ item.authorName || '诗友' }}</text><text class="work-date">{{ date(item.societyPublishedAt || item.createTime) }}</text></view>
+        <view class="work-author" @tap="author(item)"><image :src="mediaSrc(avatar(item), 'avatar')" @load="mediaReady(avatar(item))" @error="mediaError(avatar(item))" mode="aspectFill" /><text>{{ item.authorName || '诗友' }}</text><text class="work-date">{{ date(item.societyPublishedAt || item.createTime) }}</text></view>
         <poem-card :post="item" show-signature @card-tap="detail(item)" @comment="detail(item)" @vote="detail(item)" />
       </view>
     </template>

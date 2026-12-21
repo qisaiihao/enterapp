@@ -11,7 +11,7 @@
                 <view class="poet-info" @tap="navigateToPoetProfile" :data-name="poet.name">
                     <image 
                         class="poet-avatar" 
-                        :src="poet.avatar || '/static/images/avatar.png'" 
+                        :src="mediaSrc(poet.avatar, 'avatar')" @load="mediaReady(poet.avatar)" @error="mediaError(poet.avatar)"
                         mode="aspectFill"
                     />
                     <view class="poet-details">

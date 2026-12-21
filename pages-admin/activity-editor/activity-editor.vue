@@ -37,7 +37,9 @@
           <image
             v-if="getCoverPreviewSrc()"
             class="cover-preview"
-            :src="getCoverPreviewSrc()"
+            :src="mediaSrc(getCoverPreviewSrc())"
+            @load="mediaReady(getCoverPreviewSrc())"
+            @error="mediaError(getCoverPreviewSrc())"
             mode="aspectFill"
           />
           <view v-else class="cover-placeholder">

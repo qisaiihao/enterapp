@@ -1376,7 +1376,7 @@ export default {
         },
 
         onImageError: function (e) {
-            console.error('图片加载失败', e.detail);
+            console.error('图片加载失败', e.event?.detail || e.detail || e);
         },
 
         onAvatarError: function (e) {

@@ -36,6 +36,15 @@
                 <text class="menu-arrow">→</text>
             </view>
 
+            <view class="menu-item" @tap="navigateTo" data-url="/pages-admin/board-reports/board-reports">
+                <view class="menu-icon">📌</view>
+                <view class="menu-info">
+                    <text class="menu-title">留言板管理</text>
+                    <text class="menu-desc">处理纸条举报，暂停或恢复贴纸条权限</text>
+                </view>
+                <text class="menu-arrow">→</text>
+            </view>
+
             <view class="menu-item" @tap="navigateTo" data-url="/pages-admin/posting-ban/posting-ban">
                 <view class="menu-icon">⛔</view>
                 <view class="menu-info">

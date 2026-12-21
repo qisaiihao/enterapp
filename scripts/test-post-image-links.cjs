@@ -123,7 +123,19 @@ function esModule(file, globals, names) {
   const previews = [], toasts = [];
   const avatarSource = read('utils/defaultAvatar.js').replace(/^import .*;\r?$/gm, '').split('export {')[0];
   const resolvePreviewableStickerAvatarUrl = vm.runInNewContext(avatarSource + '\nresolvePreviewableStickerAvatarUrl;');
-  const previewBox = { fileUrlCache: urls, resolvePreviewableStickerAvatarUrl, uni: {
+  const alternateCalls = [];
+  let changeNetwork;
+  const media = esModule('utils/mediaFallback.js', {
+    ...esModule('functions/imageFallback/paths.mjs', {}, ['isPublicImageKey']),
+    shallowReactive: require('vue').shallowReactive, setTimeout, clearTimeout, withTimeout,
+    uni: { onNetworkStatusChange(fn) { changeNetwork = fn; } },
+    async callCloudAndUnwrap(name, { keys }) {
+      assert.equal(name, 'imageFallback');
+      alternateCalls.push(Array.from(keys));
+      return { urls: Object.fromEntries(keys.map(key => [key, 'https://backup.example/' + key])) };
+    }
+  }, ['mediaSource', 'retryMedia', 'mediaLoaded', 'previewSources']);
+  const previewBox = { fileUrlCache: urls, resolvePreviewableStickerAvatarUrl, previewSources: media.previewSources, uni: {
     previewImage(options) { previews.push(options); return 'opened'; },
     showToast(options) { toasts.push(options.title); }
   } };
@@ -178,5 +190,26 @@ function esModule(file, globals, names) {
   ctx.item = { imageUrls: [publicUrls[0]], originalImageUrls: [] };
   componentBox.component.methods.onPreviewImage.call(ctx, {});
   assert.deepEqual(Array.from(emitted[1].payload.urls), [publicUrls[0]], 'empty originals fall back to display images');
+  const bucket = '636c-cloud1-5gb0pbyl400845f5-1378788263';
+  const cdn = 'https://' + bucket + '.tcb.qcloud.la/';
+  const avatar = cdn + 'user_avatars/example.jpg';
+  const cloudAvatar = 'cloud://cloud1-5gb0pbyl400845f5.' + bucket + '/user_avatars/example.jpg';
+  const thumb = cdn + 'post_images/photo_compressed.jpg';
+  assert.equal(media.mediaSource(cloudAvatar, 'avatar'), avatar);
+  assert.equal(media.mediaSource(thumb), thumb);
+  assert.equal(alternateCalls.length, 0);
+  const retry = Promise.all([media.retryMedia(avatar), media.retryMedia(cloudAvatar), media.retryMedia(thumb)]);
+  assert.equal(media.mediaSource(avatar, 'avatar'), '/static/images/avatar.png');
+  assert.equal(media.mediaSource(thumb), '/static/images/post-placeholder.svg');
+  await retry;
+  media.mediaLoaded(avatar);
+  media.mediaLoaded(thumb);
+  assert.deepEqual(alternateCalls, [['user_avatars/example.jpg', 'post_images/photo_compressed.jpg']]);
+  assert.equal(media.mediaSource(avatar, 'avatar'), 'https://backup.example/user_avatars/example.jpg');
+  const originalUrl = cdn + 'post_images/photo_original.jpg';
+  await preview({ current: originalUrl, urls: [publicUrls[0], originalUrl] });
+  assert.equal(previews.pop().current, 'https://backup.example/post_images/photo_original.jpg');
+  assert.equal(media.mediaSource('https://other.example/user_avatars/example.jpg'), 'https://other.example/user_avatars/example.jpg');
+  changeNetwork({ isConnected: false });
   console.log('[test-post-image-links] PASS: five real endpoints, 1.7.0 HTTPS compatibility, raw opt-in, shared batches, reuse, renewal, cached profile original previews, lookup retry and clicked-image selection');
 })().catch(error => { console.error(error); process.exitCode = 1; });

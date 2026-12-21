@@ -39,13 +39,14 @@
 
             <view v-if="canShowSignature" :class="['user-signature', { 'user-signature--vertical': post.poemVertical }]">
               <image
+                v-if="mediaSrc(post.authorSignature, 'optional')"
                 class="signature-image"
-                :src="post.authorSignature"
+                :src="mediaSrc(post.authorSignature, 'optional')"
+                @load="mediaReady(post.authorSignature)"
+                @error="mediaError(post.authorSignature)"
                 mode="aspectFit"
                 :webp="true"
                 :show-menu-by-longpress="false"
-                @error="emitSignatureError"
-                @load="emitSignatureLoad"
               ></image>
             </view>
           </view>
@@ -113,25 +114,27 @@
 
           <view v-if="post.isExpanded && canShowSignature" :class="['user-signature', { 'user-signature--vertical': post.poemVertical }]">
             <image
+              v-if="mediaSrc(post.authorSignature, 'optional')"
               class="signature-image"
-              :src="post.authorSignature"
+              :src="mediaSrc(post.authorSignature, 'optional')"
+              @load="mediaReady(post.authorSignature)"
+              @error="mediaError(post.authorSignature)"
               mode="aspectFit"
               :webp="true"
               :show-menu-by-longpress="false"
-              @error="emitSignatureError"
-              @load="emitSignatureLoad"
             ></image>
           </view>
 
           <view v-if="!post.isExpanded && canShowSignature" :class="['user-signature-small', { 'user-signature-small--vertical': post.poemVertical }]">
             <image
+              v-if="mediaSrc(post.authorSignature, 'optional')"
               class="signature-image-small"
-              :src="post.authorSignature"
+              :src="mediaSrc(post.authorSignature, 'optional')"
+              @load="mediaReady(post.authorSignature)"
+              @error="mediaError(post.authorSignature)"
               mode="aspectFit"
               :webp="true"
               :show-menu-by-longpress="false"
-              @error="emitSignatureError"
-              @load="emitSignatureLoad"
             ></image>
           </view>
         </view>
@@ -239,9 +242,7 @@ export default {
     'card-tap',
     'vote',
     'comment',
-    'longpress',
-    'signature-error',
-    'signature-load'
+    'longpress'
   ],
   props: {
     post: {
@@ -325,20 +326,6 @@ export default {
     },
     emitLongpress() {
       this.$emit('longpress', this.buildEventPayload());
-    },
-    emitSignatureError(nativeEvent) {
-      this.$emit('signature-error', {
-        ...this.buildEventPayload(),
-        signature: this.post.authorSignature || '',
-        nativeEvent
-      });
-    },
-    emitSignatureLoad(nativeEvent) {
-      this.$emit('signature-load', {
-        ...this.buildEventPayload(),
-        signature: this.post.authorSignature || '',
-        nativeEvent
-      });
     },
     getLikeIconVariantClass(iconSrc) {
       const src = String(iconSrc || '/static/images/seed.png').toLowerCase();

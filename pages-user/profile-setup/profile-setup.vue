@@ -6,7 +6,7 @@
 
       <view class="avatar-section" @tap="onChooseAvatar">
         <view class="avatar-ring">
-          <image class="avatar-image" :src="avatarPreviewSrc" mode="aspectFill"></image>
+          <image class="avatar-image" :src="mediaSrc(avatarPreviewSrc, 'avatar')" @load="mediaReady(avatarPreviewSrc)" @error="mediaError(avatarPreviewSrc)" mode="aspectFill"></image>
           <view v-if="isUploadingAvatar" class="avatar-uploading">
             <text class="avatar-uploading-text">上传中</text>
           </view>

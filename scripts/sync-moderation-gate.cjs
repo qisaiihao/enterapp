@@ -5,6 +5,7 @@ const source = fs.readFileSync(path.join(root, 'functions/_shared/moderation-gat
 const reviewSource = fs.readFileSync(path.join(root, 'functions/_shared/moderation-review.js'));
 const adminAuthSource = fs.readFileSync(path.join(root, 'functions/adminManager/_lib/admin-auth.js'));
 const consumers = [
+  'boardManager',
   'societyManager',
   'contentCheck',
   'addComment',
@@ -29,6 +30,7 @@ for (const name of consumers) {
   }
 }
 for (const name of [...consumers, 'adminManager']) {
+  if (name === 'boardManager') continue;
   const dir = path.join(root, 'functions', name, '_lib');
   const resources = [{ filename: 'moderation-review.js', source: reviewSource }];
   if (name !== 'adminManager') resources.push({ filename: 'admin-auth.js', source: adminAuthSource });

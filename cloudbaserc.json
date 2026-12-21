@@ -2,6 +2,24 @@
   "envId": "cloud1-5gb0pbyl400845f5",
   "functions": [
     {
+      "name": "imageFallback",
+      "timeout": 8,
+      "memory": 128,
+      "runtime": "Nodejs20.19",
+      "handler": "index.main",
+      "root": "./functions/imageFallback",
+      "installDependency": true
+    },
+    {
+      "name": "boardManager",
+      "timeout": 90,
+      "memory": 256,
+      "runtime": "Nodejs20.19",
+      "handler": "index.main",
+      "root": "./functions/boardManager",
+      "installDependency": true
+    },
+    {
       "name": "societyManager",
       "timeout": 300,
       "memory": 256,

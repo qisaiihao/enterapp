@@ -83,7 +83,7 @@ export default {
       hasMore: true,
       loading: false,
       loadingMore: false,
-      activeCategory: 'publish',
+      activeCategory: '',
       isPageActive: true,
       noticeItems: [],
       openingNotice: false,
@@ -118,7 +118,7 @@ export default {
         { value: 'weekly', label: '周刊', icon: '/static/images/activity/weekly.png' },
         { value: 'campus', label: '高校诗社', icon: '/static/images/activity/campus.png' },
         { value: 'market', label: '商城', icon: '/static/images/activity/market.png' },
-        { value: 'publish', label: '待开发', icon: '/static/images/activity/coming-soon.png' }
+        { value: 'board', label: '留言板', icon: '/static/images/activity/board.png' }
       ]
     };
   },
@@ -347,16 +347,8 @@ export default {
         uni.navigateTo({ url: MARKET_PAGE });
         return;
       }
-      if (value === 'publish') {
-        uni.showModal({
-          title: '待开发',
-          content: '更多功能正在陆续开发中，您有什么好建议吗？',
-          cancelText: '取消',
-          confirmText: '去建议',
-          success: ({ confirm }) => {
-            if (confirm) uni.navigateTo({ url: '/pages-tools/feedback/feedback' });
-          }
-        });
+      if (value === 'board') {
+        uni.navigateTo({ url: '/pages-content/board/board' });
         return;
       }
       this.activeCategory = value;

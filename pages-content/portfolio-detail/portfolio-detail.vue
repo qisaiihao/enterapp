@@ -49,11 +49,11 @@
                     </view>
 
                     <view v-if="entry.item.isExpanded && entry.item.authorSignature" class="user-signature">
-                      <image class="signature-image" :src="entry.item.authorSignature" mode="aspectFit" @error="onSignatureError" @load="onSignatureLoad"></image>
+                      <image v-if="mediaSrc(entry.item.authorSignature, 'optional')" class="signature-image" :src="mediaSrc(entry.item.authorSignature, 'optional')" @load="mediaReady(entry.item.authorSignature)" @error="mediaError(entry.item.authorSignature)" mode="aspectFit"></image>
                     </view>
 
                     <view v-if="!entry.item.isExpanded && entry.item.authorSignature" class="user-signature-small">
-                      <image class="signature-image-small" :src="entry.item.authorSignature" mode="aspectFit" @error="onSignatureError" @load="onSignatureLoad"></image>
+                      <image v-if="mediaSrc(entry.item.authorSignature, 'optional')" class="signature-image-small" :src="mediaSrc(entry.item.authorSignature, 'optional')" @load="mediaReady(entry.item.authorSignature)" @error="mediaError(entry.item.authorSignature)" mode="aspectFit"></image>
                     </view>
                   </view>
                 </view>
@@ -101,11 +101,11 @@
                     </view>
 
                     <view v-if="entry.item.isExpanded && entry.item.authorSignature" class="user-signature">
-                      <image class="signature-image" :src="entry.item.authorSignature" mode="aspectFit" @error="onSignatureError" @load="onSignatureLoad"></image>
+                      <image v-if="mediaSrc(entry.item.authorSignature, 'optional')" class="signature-image" :src="mediaSrc(entry.item.authorSignature, 'optional')" @load="mediaReady(entry.item.authorSignature)" @error="mediaError(entry.item.authorSignature)" mode="aspectFit"></image>
                     </view>
 
                     <view v-if="!entry.item.isExpanded && entry.item.authorSignature" class="user-signature-small">
-                      <image class="signature-image-small" :src="entry.item.authorSignature" mode="aspectFit" @error="onSignatureError" @load="onSignatureLoad"></image>
+                      <image v-if="mediaSrc(entry.item.authorSignature, 'optional')" class="signature-image-small" :src="mediaSrc(entry.item.authorSignature, 'optional')" @load="mediaReady(entry.item.authorSignature)" @error="mediaError(entry.item.authorSignature)" mode="aspectFit"></image>
                     </view>
                   </view>
                 </view>
@@ -151,12 +151,12 @@
 
                   <!-- 作者签名 - 展开时显示大签名 -->
                   <view v-if="item.isExpanded && item.authorSignature" class="user-signature">
-                    <image class="signature-image" :src="item.authorSignature" mode="aspectFit" @error="onSignatureError" @load="onSignatureLoad"></image>
+                    <image v-if="mediaSrc(item.authorSignature, 'optional')" class="signature-image" :src="mediaSrc(item.authorSignature, 'optional')" @load="mediaReady(item.authorSignature)" @error="mediaError(item.authorSignature)" mode="aspectFit"></image>
                   </view>
 
                   <!-- 作者签名 - 折叠时显示小签名 -->
                   <view v-if="!item.isExpanded && item.authorSignature" class="user-signature-small">
-                    <image class="signature-image-small" :src="item.authorSignature" mode="aspectFit" @error="onSignatureError" @load="onSignatureLoad"></image>
+                    <image v-if="mediaSrc(item.authorSignature, 'optional')" class="signature-image-small" :src="mediaSrc(item.authorSignature, 'optional')" @load="mediaReady(item.authorSignature)" @error="mediaError(item.authorSignature)" mode="aspectFit"></image>
                   </view>
                 </view>
               </view>
@@ -560,17 +560,6 @@ export default {
     },
     onLikeIconError() {},
 
-    // authorSignature已从云函数返回，不再需要fetchAuthorSignature函数
-
-    // 签名图片加载成功
-    onSignatureLoad(e) {
-      console.log('【portfolio-detail】签名图片加载成功:', e);
-    },
-
-    // 签名图片加载失败
-    onSignatureError(e) {
-      console.error('【portfolio-detail】签名图片加载失败:', e);
-    },
     async onVote(e) {
       const postId = e.currentTarget.dataset.postid;
       const index = e.currentTarget.dataset.index;

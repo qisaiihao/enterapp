@@ -26,12 +26,11 @@
                     :class="{ 'original-post': post.isOriginal, 'poem-post': post.isPoem, 'poem-horizontal': post.isPoem && !post.poemVertical }" :style="poemFontVars">
                     <view class="author-info">
                         <view class="author-basic">
-                            <view v-if="isCloudImage(postAuthorAvatarSrc)" class="author-avatar"></view>
-                            <image v-else
+                            <image
                                 class="author-avatar"
-                                :src="postAuthorAvatarSrc"
+                                :src="mediaSrc(postAuthorAvatarSrc, 'avatar')" @load="mediaReady(postAuthorAvatarSrc)"
                                 mode="aspectFill"
-                                @error="onAvatarError"
+                                @error="mediaError(postAuthorAvatarSrc)"
                                 @click="navigateToUserProfile"
                                 :data-user-id="post._openid"
                                 :data-author-name="post.authorName"
@@ -92,9 +91,8 @@
                     <view v-if="post.imageUrl || (post.imageUrls && post.imageUrls.length > 0)" class="image-container" id="detail-image-container">
                         <block v-if="post.imageUrls && post.imageUrls.length === 1">
                             <image
-                                v-if="!isCloudImage(post.imageUrls[0])"
                                 :id="'single-image-' + (post && post._id ? post._id : '')"
-                                :src="post.imageUrls[0]"
+                                class="media-lazy" :data-media="post.imageUrls[0]" :src="lazyMediaSrc(post.imageUrls[0])"
                                 :mode="(post && post._id && imageClampHeights[post._id]) ? 'aspectFill' : 'widthFix'"
                                 :style="
                                     'width: 100%; height: ' +
@@ -103,10 +101,10 @@
                                     (post && post._id && imageClampHeights[post._id] ? 'cover' : 'contain') +
                                     '; background-color: #f0f0f0;'
                                 "
-                                @load="onImageLoad"
+                                @load="mediaReady(post.imageUrls[0], $event, onImageLoad)"
                                 :data-postid="post && post._id ? post._id : ''"
                                 data-type="single"
-                                @error="onImageError"
+                                @error="mediaError(post.imageUrls[0])"
                                 @tap.stop.prevent="handlePreview"
                                 :data-src="post.imageUrls[0]"
                                 :data-original-image-urls="post.originalImageUrls || post.imageUrls"
@@ -125,15 +123,14 @@
                                 <block v-for="(img, imgindex) in post.imageUrls" :key="imgindex">
                                     <swiper-item>
                                         <image
-                                            v-if="!isCloudImage(img)"
-                                            :src="img"
+                                            class="media-lazy" :data-media="img" :src="lazyMediaSrc(img)"
                                             mode="aspectFill"
-                                            @load="onImageLoad"
+                                            @load="mediaReady(img, $event, onImageLoad)"
                                             :data-postid="post && post._id ? post._id : ''"
                                             data-postindex="0"
                                             :data-imgindex="imgindex"
                                             data-type="multi"
-                                            @error="onImageError"
+                                            @error="mediaError(img)"
                                             @tap.stop.prevent="handlePreview"
                                             :data-src="img"
                                             :data-original-image-urls="post.originalImageUrls || post.imageUrls"
@@ -2121,10 +2118,6 @@ export default {
             return result;
         },
 
-
-        isCloudImage(url) {
-            return typeof url === 'string' && url.startsWith('cloud://');
-        },
 
         onAvatarError: function (e) {
             console.error('头像加载失败', e);

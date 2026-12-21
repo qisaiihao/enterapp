@@ -1,6 +1,6 @@
 <template>
   <community-shell title="" class="community-page">
-    <view class="mine-heading"><view><text class="title">{{ viewer.nickName || '我的诗社' }}</text><text v-if="viewer.school" class="muted">{{ viewer.school }}</text></view><image class="mine-avatar" :src="viewer.avatarUrl || '/static/images/avatar.png'" mode="aspectFill" /></view>
+    <view class="mine-heading"><view><text class="title">{{ viewer.nickName || '我的诗社' }}</text><text v-if="viewer.school" class="muted">{{ viewer.school }}</text></view><image class="mine-avatar" :src="mediaSrc(viewer.avatarUrl, 'avatar')" @load="mediaReady(viewer.avatarUrl)" @error="mediaError(viewer.avatarUrl)" mode="aspectFill" /></view>
     <community-tabs v-model="tab" :tabs="tabs" />
     <community-state v-if="loading || error" :loading="loading" :error="error" :action="authNeeded ? '去登录' : ''" @action="recover" />
     <template v-else>

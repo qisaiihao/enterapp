@@ -10,7 +10,7 @@
             <!-- 头像区域 -->
             <view class="avatar-section">
                 <view class="avatar-container" @tap="onChooseAvatar">
-                    <image class="main-avatar" :src="avatarPreviewSrc" mode="aspectFill"></image>
+                    <image class="main-avatar" :src="mediaSrc(avatarPreviewSrc, 'avatar')" @load="mediaReady(avatarPreviewSrc)" @error="mediaError(avatarPreviewSrc)" mode="aspectFill"></image>
                 </view>
             </view>
 
@@ -117,7 +117,7 @@
                         :disabled="isSaving || isProcessingSignature || !!signatureCandidate" @tap="onRemoveSignature">删除签名</button>
                 </view>
                 <view class="signature-container">
-                    <image v-if="signaturePreview" class="signature-preview" :src="signaturePreview" mode="aspectFit"></image>
+                    <image v-if="mediaSrc(signaturePreview, 'optional')" class="signature-preview" :src="mediaSrc(signaturePreview, 'optional')" @load="mediaReady(signaturePreview)" @error="mediaError(signaturePreview)" mode="aspectFit"></image>
                 </view>
                 <canvas
                     id="signatureCanvas"
@@ -262,7 +262,7 @@
                         :class="{ 'sticker-picker-item--selected': isDefaultAvatarSelected(avatar) }"
                         @tap="select(avatar)"
                     >
-                        <image class="sticker-picker-image" :src="getDefaultAvatarOptionSrc(avatar)" mode="aspectFill"></image>
+                        <image class="sticker-picker-image" :src="mediaSrc(getDefaultAvatarOptionSrc(avatar), 'avatar')" @load="mediaReady(getDefaultAvatarOptionSrc(avatar))" @error="mediaError(getDefaultAvatarOptionSrc(avatar))" mode="aspectFill"></image>
                     </view>
                 </view>
             </view>

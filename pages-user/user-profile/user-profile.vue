@@ -10,7 +10,14 @@
         :style="userProfileRootStyle"
         :data-layout-recovery-tick="layoutRecoveryTick"
     >
-        <view v-if="isFullBackground" class="user-profile-bg-image"></view>
+        <image
+            v-if="isFullBackground && backgroundImageSrc"
+            class="user-profile-bg-image"
+            :src="backgroundImageSrc"
+            mode="aspectFill"
+            @load="mediaReady(resolvedAppBackgroundUrl)"
+            @error="mediaError(resolvedAppBackgroundUrl)"
+        />
         <view v-if="isFullBackground" class="user-profile-bg-overlay"></view>
         <view class="container" :class="{ 'container--with-background': hasAppBackground }">
 
@@ -35,7 +42,14 @@
                 :class="{ 'profile-hero-section--with-background': isHeaderBackground }"
                 :style="profileHeroStyle"
             >
-                <view v-if="isHeaderBackground" class="profile-hero-bg-image"></view>
+                <image
+                    v-if="isHeaderBackground && backgroundImageSrc"
+                    class="profile-hero-bg-image"
+                    :src="backgroundImageSrc"
+                    mode="aspectFill"
+                    @load="mediaReady(resolvedAppBackgroundUrl)"
+                    @error="mediaError(resolvedAppBackgroundUrl)"
+                />
                 <view v-if="isHeaderBackground" class="profile-hero-bg-overlay"></view>
                 <view class="profile-back-btn" @tap="navigateBack">
                     <text class="profile-back-icon">‹</text>
@@ -61,11 +75,11 @@
 	            </view>
 	                <view class="profile-avatar-large">
                     <image
-                        :src="getProfileAvatar(userInfo)"
+                        :src="mediaSrc(getProfileAvatar(userInfo), 'avatar')" @load="mediaReady(getProfileAvatar(userInfo))"
                         mode="aspectFill"
                         :alt="(userInfo.nickName || '用户') + '头像'"
                         :title="(userInfo.nickName || '用户') + '头像'"
-                        @error="onAvatarError"
+                        @error="mediaError(getProfileAvatar(userInfo))"
                     ></image>
                 </view>
                 <view class="profile-info-center">
@@ -75,6 +89,7 @@
                     <view class="profile-bottom-row">
                         <text class="profile-followers">被关注数：{{ followerCount }}</text>
                         <view class="profile-buttons">
+                            <button class="block-btn board-link" @tap="openBoard">留言板</button>
                             <button
                                 v-if="showFollowButton"
                                 :class="['follow-btn', isMutualFollow ? 'mutual' : (isFollowing ? 'following' : '')]"
@@ -280,14 +295,14 @@
                                 <swiper-item>
                                     <image
                                         :id="'user-swiper-img-' + index + '-' + imgindex"
-                                                class="post-image"
-                                                :src="imageUrl"
+                                                class="post-image media-lazy"
+                                                :data-media="imageUrl" :src="lazyMediaSrc(imageUrl)"
                                                 mode="aspectFill"
                                                 @tap.stop.prevent="handlePreview"
                                                 :data-src="imageUrl"
                                                 :data-original-image-urls="item.originalImageUrls || item.imageUrls"
-                                                @error="onImageError"
-                                                @load="onImageLoad"
+                                                @error="mediaError(imageUrl)"
+                                                @load="mediaReady(imageUrl, $event, onImageLoad)"
                                                 :data-postindex="index"
                                                 :data-imgindex="imgindex"
                                                 data-type="multi"
@@ -305,14 +320,14 @@
                             <block v-else-if="item.imageUrls.length === 1">
                                 <image
                                     :id="'single-image-' + index"
-                                    class="post-image"
-                                    :src="item.imageUrls[0]"
+                                    class="post-image media-lazy"
+                                    :data-media="item.imageUrls[0]" :src="lazyMediaSrc(item.imageUrls[0])"
                                     :mode="imageClampHeights[index] ? 'aspectFill' : 'widthFix'"
                                     @tap.stop.prevent="handlePreview"
                                     :data-src="item.imageUrls[0]"
                                     :data-original-image-urls="item.originalImageUrls || item.imageUrls"
-                                    @error="onImageError"
-                                    @load="onImageLoad"
+                                    @error="mediaError(item.imageUrls[0])"
+                                    @load="mediaReady(item.imageUrls[0], $event, onImageLoad)"
                                     :data-postindex="index"
                                     data-imgindex="0"
                                     data-type="single"
@@ -448,10 +463,9 @@ const USER_PROFILE_BACKGROUND_THEME_VARS = Object.freeze({
     '--user-profile-accent-pill-border': '1rpx solid rgba(255, 255, 255, 0.3)'
 });
 
-function escapeCssUrl(url) {
-    return String(url || '').replace(/"/g, '\\"');
-}
 export default {
+    // userId 由 onLoad 读取，无需透传给主页和弹窗宿主。
+    inheritAttrs: false,
     components: {
         skeleton,
         TimelineView,
@@ -553,6 +567,9 @@ export default {
         resolvedAppBackgroundUrl() {
             return normalizeAppBackgroundUrl(this.userInfo && this.userInfo.appBackgroundUrl);
         },
+        backgroundImageSrc() {
+            return this.mediaSrc(this.resolvedAppBackgroundUrl, 'optional');
+        },
         backgroundMode() {
             return normalizeAppBackgroundMode(this.userInfo && this.userInfo.appBackgroundMode, this.resolvedAppBackgroundUrl);
         },
@@ -576,17 +593,11 @@ export default {
             }
             return {
                 ...baseStyle,
-                ...USER_PROFILE_FULL_BACKGROUND_THEME_VARS,
-                '--user-profile-background-image': `url("${escapeCssUrl(this.resolvedAppBackgroundUrl)}")`
+                ...USER_PROFILE_FULL_BACKGROUND_THEME_VARS
             };
         },
         profileHeroStyle() {
-            return this.isHeaderBackground
-                ? {
-                    ...USER_PROFILE_BACKGROUND_THEME_VARS,
-                    '--user-profile-background-image': `url("${escapeCssUrl(this.resolvedAppBackgroundUrl)}")`
-                }
-                : {};
+            return this.isHeaderBackground ? USER_PROFILE_BACKGROUND_THEME_VARS : {};
         }
     },
     onLoad: function (options) {
@@ -1150,6 +1161,9 @@ export default {
         },
 
         // 切换屏蔽状态
+        openBoard() {
+            uni.navigateTo({ url: '/pages-content/board/board?ownerId=' + encodeURIComponent(this.targetUserId) });
+        },
         onBlockTap: function () {
             if (this.blockPending) {
                 return;
@@ -1655,9 +1669,6 @@ uni-page:has(.user-profile-page-root) .uni-page-head {
 }
 
 .user-profile-bg-image {
-    background-image: var(--user-profile-background-image);
-    background-size: cover;
-    background-position: center top;
     z-index: 0;
 }
 
@@ -1766,11 +1777,17 @@ uni-page:has(.user-profile-page-root) .user-profile-page-root .container {
 }
 
 .user-profile-page-root .profile-hero-bg-image {
-    background-image: var(--user-profile-background-image);
-    background-size: cover;
-    background-position: center top;
+    width: 100%;
+    height: 100%;
     z-index: 0;
 }
+
+/* #ifdef H5 */
+.user-profile-bg-image > div,
+.user-profile-page-root .profile-hero-bg-image > div {
+    background-position: center top !important;
+}
+/* #endif */
 
 .user-profile-page-root .profile-hero-bg-overlay {
     background: linear-gradient(180deg, rgba(0, 0, 0, 0.18) 0%, rgba(0, 0, 0, 0.44) 100%);
@@ -1952,6 +1969,8 @@ uni-page:has(.user-profile-page-root) .user-profile-page-root .container {
 
 .user-profile-page-root .profile-bottom-row {
     display: flex;
+    flex-wrap: wrap;
+    gap: 10rpx;
     justify-content: space-between;
     align-items: center;
     width: 100%;
@@ -1960,6 +1979,7 @@ uni-page:has(.user-profile-page-root) .user-profile-page-root .container {
 
 .user-profile-page-root .profile-buttons {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 10rpx;
 }

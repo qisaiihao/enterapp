@@ -466,6 +466,16 @@ async function cancelAccount(openid, user, wxContext) {
   await runStep(failures, 'portfolio_folders', () => drain('portfolio_folders', ownRef, row => removeWithFiles('portfolio_folders', row, ['coverUrl', 'coverImage'])));
   await runStep(failures, 'follows', () => removeWhere('follows', _.or([{ _openid: openid }, { followerId: openid }, { followedId: openid }])));
   await runStep(failures, 'blocks', () => removeWhere('blocks', _.or([{ _openid: openid }, { blockerId: openid }, { blockedId: openid }])));
+  await runStep(failures, 'note_boards', async () => {
+    await removeWhere('note_boards', { ownerId: openid });
+    await updateWhere('note_boards', { authorIds: openid }, board => ({
+      authorIds: board.authorIds.filter(id => id !== openid),
+      notes: board.notes.filter(note => note.authorId !== openid)
+    }));
+  });
+  await runStep(failures, 'note_book', () => removeWhere('note_book', _.or([{ ownerId: openid }, { authorId: openid }])));
+  await runStep(failures, 'note_reports', () => removeWhere('note_reports', _.or([{ ownerId: openid }, { authorId: openid }, { reporterId: openid }])));
+  await runStep(failures, 'note_bans', () => removeWhere('note_bans', { _id: openid }));
   await runStep(failures, 'messages', () => removeWhere('messages', _.or([{ _openid: openid }, { fromUserId: openid }, { toUserId: openid }, ...userRefs.map(userId => ({ userId }))])));
   await runStep(failures, 'votes_log', () => drain('votes_log', { _openid: openid }, removeVote));
   // Security/filing login logs are retained after cancellation; never delete or rewrite login_logs here.

@@ -4,7 +4,9 @@
       <image
         v-if="hasCover"
         class="poster-cover"
-        :src="item.coverImage"
+        :src="mediaSrc(item.coverImage)"
+        @load="mediaReady(item.coverImage)"
+        @error="mediaError(item.coverImage)"
         mode="aspectFill"
       />
       <view v-else class="poster-cover poster-placeholder">

@@ -17,7 +17,7 @@
                     <view class="app-masonry-column">
                         <view class="post-item" @tap="navigateToPost" :data-id="entry.item._id" v-for="entry in leftColumnLikes" :key="entry.item._id || entry.index">
                             <view class="author-info">
-                                <image class="author-avatar" :src="resolvePostAvatar(entry.item)" mode="aspectFill" @error="onAvatarError"></image>
+                                <image class="author-avatar" :src="mediaSrc(resolvePostAvatar(entry.item), 'avatar')" @load="mediaReady(resolvePostAvatar(entry.item))" mode="aspectFill" @error="mediaError(resolvePostAvatar(entry.item))"></image>
                                 <text class="author-name">{{ entry.item.authorName }}</text>
                             </view>
 
@@ -29,7 +29,7 @@
                                 <block v-if="entry.item.imageUrls && entry.item.imageUrls.length === 1">
                                     <image
                                         :id="'single-image-' + entry.item._id"
-                                        :src="entry.item.imageUrls[0]"
+                                        class="media-lazy" :data-media="entry.item.imageUrls[0]" :src="lazyMediaSrc(entry.item.imageUrls[0])"
                                         :mode="imageClampHeights[entry.item._id] ? 'aspectFill' : 'widthFix'"
                                         :style="
                                             'width: 100%; height: ' +
@@ -38,10 +38,10 @@
                                             (imageClampHeights[entry.item._id] ? 'cover' : 'contain') +
                                             '; background-color: var(--app-subtle-surface-bg, #f0f0f0);'
                                         "
-                                        @load="onImageLoad"
+                                        @load="mediaReady(entry.item.imageUrls[0], $event, onImageLoad)"
                                         :data-postid="entry.item._id"
                                         data-type="single"
-                                        @error="onImageError"
+                                        @error="mediaError(entry.item.imageUrls[0])"
                                         @tap.stop.prevent="handlePreview"
                                         :data-src="entry.item.imageUrls[0]"
                                         :data-original-image-urls="entry.item.originalImageUrls || entry.item.imageUrls"
@@ -59,15 +59,15 @@
                                         <block v-for="(img, imgindex) in entry.item.imageUrls" :key="imgindex">
                                             <swiper-item>
                                                 <image
-                                                    :src="img"
+                                                    class="media-lazy" :data-media="img" :src="lazyMediaSrc(img)"
                                                     mode="aspectFill"
-                                                    @load="onImageLoad"
+                                                    @load="mediaReady(img, $event, onImageLoad)"
                                                     :data-postid="entry.item._id"
                                                     :data-postindex="entry.index"
                                                     :data-swiper-selector="'#swiper-' + entry.item._id"
                                                     :data-imgindex="imgindex"
                                                     data-type="multi"
-                                                    @error="onImageError"
+                                                    @error="mediaError(img)"
                                                     @tap.stop.prevent="handlePreview"
                                                     :data-src="img"
                                                     :data-original-image-urls="entry.item.originalImageUrls || entry.item.imageUrls"
@@ -89,7 +89,7 @@
                     <view class="app-masonry-column">
                         <view class="post-item" @tap="navigateToPost" :data-id="entry.item._id" v-for="entry in rightColumnLikes" :key="entry.item._id || entry.index">
                             <view class="author-info">
-                                <image class="author-avatar" :src="resolvePostAvatar(entry.item)" mode="aspectFill" @error="onAvatarError"></image>
+                                <image class="author-avatar" :src="mediaSrc(resolvePostAvatar(entry.item), 'avatar')" @load="mediaReady(resolvePostAvatar(entry.item))" mode="aspectFill" @error="mediaError(resolvePostAvatar(entry.item))"></image>
                                 <text class="author-name">{{ entry.item.authorName }}</text>
                             </view>
 
@@ -101,7 +101,7 @@
                                 <block v-if="entry.item.imageUrls && entry.item.imageUrls.length === 1">
                                     <image
                                         :id="'single-image-' + entry.item._id"
-                                        :src="entry.item.imageUrls[0]"
+                                        class="media-lazy" :data-media="entry.item.imageUrls[0]" :src="lazyMediaSrc(entry.item.imageUrls[0])"
                                         :mode="imageClampHeights[entry.item._id] ? 'aspectFill' : 'widthFix'"
                                         :style="
                                             'width: 100%; height: ' +
@@ -110,10 +110,10 @@
                                             (imageClampHeights[entry.item._id] ? 'cover' : 'contain') +
                                             '; background-color: var(--app-subtle-surface-bg, #f0f0f0);'
                                         "
-                                        @load="onImageLoad"
+                                        @load="mediaReady(entry.item.imageUrls[0], $event, onImageLoad)"
                                         :data-postid="entry.item._id"
                                         data-type="single"
-                                        @error="onImageError"
+                                        @error="mediaError(entry.item.imageUrls[0])"
                                         @tap.stop.prevent="handlePreview"
                                         :data-src="entry.item.imageUrls[0]"
                                         :data-original-image-urls="entry.item.originalImageUrls || entry.item.imageUrls"
@@ -131,15 +131,15 @@
                                         <block v-for="(img, imgindex) in entry.item.imageUrls" :key="imgindex">
                                             <swiper-item>
                                                 <image
-                                                    :src="img"
+                                                    class="media-lazy" :data-media="img" :src="lazyMediaSrc(img)"
                                                     mode="aspectFill"
-                                                    @load="onImageLoad"
+                                                    @load="mediaReady(img, $event, onImageLoad)"
                                                     :data-postid="entry.item._id"
                                                     :data-postindex="entry.index"
                                                     :data-swiper-selector="'#swiper-' + entry.item._id"
                                                     :data-imgindex="imgindex"
                                                     data-type="multi"
-                                                    @error="onImageError"
+                                                    @error="mediaError(img)"
                                                     @tap.stop.prevent="handlePreview"
                                                     :data-src="img"
                                                     :data-original-image-urls="entry.item.originalImageUrls || entry.item.imageUrls"
@@ -164,7 +164,7 @@
                         <!-- Author Info -->
 
                         <view class="author-info">
-                            <image class="author-avatar" :src="resolvePostAvatar(item)" mode="aspectFill" @error="onAvatarError"></image>
+                            <image class="author-avatar" :src="mediaSrc(resolvePostAvatar(item), 'avatar')" @load="mediaReady(resolvePostAvatar(item))" mode="aspectFill" @error="mediaError(resolvePostAvatar(item))"></image>
                             <text class="author-name">{{ item.authorName }}</text>
                         </view>
 
@@ -179,7 +179,7 @@
                             <block v-if="item.imageUrls && item.imageUrls.length === 1">
                                 <image
                                     :id="'single-image-' + item._id"
-                                    :src="item.imageUrls[0]"
+                                    class="media-lazy" :data-media="item.imageUrls[0]" :src="lazyMediaSrc(item.imageUrls[0])"
                                     :mode="imageClampHeights[item._id] ? 'aspectFill' : 'widthFix'"
                                     :style="
                                         'width: 100%; height: ' +
@@ -188,10 +188,10 @@
                                         (imageClampHeights[item._id] ? 'cover' : 'contain') +
                                         '; background-color: var(--app-subtle-surface-bg, #f0f0f0);'
                                     "
-                                    @load="onImageLoad"
+                                    @load="mediaReady(item.imageUrls[0], $event, onImageLoad)"
                                     :data-postid="item._id"
                                     data-type="single"
-                                    @error="onImageError"
+                                    @error="mediaError(item.imageUrls[0])"
                                     @tap.stop.prevent="handlePreview"
                                     :data-src="item.imageUrls[0]"
                                     :data-original-image-urls="item.originalImageUrls || item.imageUrls"
@@ -210,15 +210,15 @@
                                     <block v-for="(img, imgindex) in item.imageUrls" :key="imgindex">
                                         <swiper-item>
                                             <image
-                                                :src="img"
+                                                class="media-lazy" :data-media="img" :src="lazyMediaSrc(img)"
                                                 mode="aspectFill"
-                                                @load="onImageLoad"
+                                                @load="mediaReady(img, $event, onImageLoad)"
                                                 :data-postid="item._id"
                                                 :data-postindex="index"
                                                 :data-swiper-selector="'#swiper-' + item._id"
                                                 :data-imgindex="imgindex"
                                                 data-type="multi"
-                                                @error="onImageError"
+                                                @error="mediaError(img)"
                                                 @tap.stop.prevent="handlePreview"
                                                 :data-src="img"
                                                 :data-original-image-urls="item.originalImageUrls || item.imageUrls"

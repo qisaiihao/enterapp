@@ -25,7 +25,7 @@
       <view class="author-left">
         <image
           class="author-avatar avatar-image"
-          :src="currentAuthorAvatar"
+          :src="mediaSrc(currentAuthorAvatar, 'avatar')" @load="mediaReady(currentAuthorAvatar)" @error="mediaError(currentAuthorAvatar)"
           mode="aspectFill"
           @tap.stop="openAuthorProfile"
         ></image>
@@ -47,21 +47,21 @@
           <image
             v-if="index % 2 !== 0"
             class="comment-avatar"
-            :src="resolveCommentAvatar(comment)"
+            :src="mediaSrc(resolveCommentAvatar(comment), 'avatar')" @load="mediaReady(resolveCommentAvatar(comment))" @error="mediaError(resolveCommentAvatar(comment))"
             mode="aspectFill"
             @tap.stop="openUserProfile(comment)"
           ></image>
           <view class="comment-bubble">
             <text v-if="comment.content" class="comment-text">{{ comment.content }}</text>
             <view v-if="comment.imageUrls && comment.imageUrls.length" class="comment-thumbnails">
-              <image v-for="(url, i) in comment.imageUrls" :key="i" class="comment-thumbnail" :src="url" mode="aspectFill" />
+              <image v-for="(url, i) in comment.imageUrls" :key="i" class="comment-thumbnail" :src="mediaSrc(url)" @load="mediaReady(url)" @error="mediaError(url)" mode="aspectFill" />
             </view>
             <text v-if="comment.sending" class="comment-status">发送中</text>
           </view>
           <image
             v-if="index % 2 === 0"
             class="comment-avatar"
-            :src="resolveCommentAvatar(comment)"
+            :src="mediaSrc(resolveCommentAvatar(comment), 'avatar')" @load="mediaReady(resolveCommentAvatar(comment))" @error="mediaError(resolveCommentAvatar(comment))"
             mode="aspectFill"
             @tap.stop="openUserProfile(comment)"
           ></image>

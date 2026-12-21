@@ -60,7 +60,7 @@
                 <view v-else class="enter farewell">
                     <text v-if="!report.total">{{ year }}年，{{ '\n' }}</text>
                     很幸运{{ '\n' }}我们能一起走过这一年，{{ '\n' }}我们的朋友
-                    <image class="end-sign" v-if="signature" :src="signature" mode="aspectFit" />
+                    <image class="end-sign" v-if="mediaSrc(signature, 'optional')" :src="mediaSrc(signature, 'optional')" @load="mediaReady(signature)" @error="mediaError(signature)" mode="aspectFit" />
                     <text v-else>{{ '\n\n' }}{{ report.nickname }}</text>
                     <text v-if="report.bio" class="last-bio">{{ report.bio }}</text>
                 </view>
@@ -75,7 +75,7 @@
                     <scroll-view scroll-y class="inside" :show-scrollbar="false">
                         <view class="poem-title">{{ reading.title }}</view>
                         <text class="body">{{ reading.body }}</text>
-                        <image v-if="signature" class="end-sign" :src="signature" mode="aspectFit" />
+                        <image v-if="mediaSrc(signature, 'optional')" class="end-sign" :src="mediaSrc(signature, 'optional')" @load="mediaReady(signature)" @error="mediaError(signature)" mode="aspectFit" />
                         <text v-else class="end-name">{{ report.nickname }}</text>
                     </scroll-view>
                 </view>

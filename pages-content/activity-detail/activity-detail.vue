@@ -4,7 +4,9 @@
       <image
         v-if="activityCover"
         class="header-cover"
-        :src="activityCover"
+        :src="mediaSrc(activityCover)"
+        @load="mediaReady(activityCover)"
+        @error="mediaError(activityCover)"
         mode="aspectFill"
       />
       <view v-else class="header-cover placeholder">
@@ -67,7 +69,6 @@
           @vote="handleVote"
           @comment="handleCommentClick"
           @longpress="handleCardLongPress"
-          @signature-error="handleSignatureError"
         />
         <post-item
           v-else
@@ -539,12 +540,6 @@ export default {
       const next = this.postList.slice();
       next[index] = { ...current, ...patch };
       this.postList = next;
-    },
-
-    handleSignatureError(data = {}) {
-      this.postList = this.postList.map(item => item && item._id === data.postId
-        ? { ...item, authorSignature: '' }
-        : item);
     },
 
     handlePreviewImage(data) {

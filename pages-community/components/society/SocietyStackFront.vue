@@ -2,16 +2,18 @@
   <view class="stack-work" :style="{ color: textColor, position: 'relative', width: '100%', height: '100%', boxSizing: 'border-box', padding: '58rpx 90rpx 52rpx 54rpx', display: 'flex', alignItems: 'center' }">
     <image
       class="stack-avatar"
-      :src="avatar"
+      :src="mediaSrc(avatar, 'avatar')" @load="mediaReady(avatar)" @error="mediaError(avatar)"
       mode="aspectFill"
       :style="{ position: 'absolute', top: '30rpx', right: '26rpx', width: '50rpx', height: '50rpx', boxSizing: 'border-box', zIndex: 1 }"
       @tap.stop="$emit('author', card)"
     />
     <text class="stack-copy">{{ copy }}</text>
     <image
-      v-if="card.authorSignature && !card.isAnonymous"
+      v-if="card.authorSignature && !card.isAnonymous && mediaSrc(card.authorSignature, 'optional')"
       class="stack-signature"
-      :src="card.authorSignature"
+      :src="mediaSrc(card.authorSignature, 'optional')"
+      @load="mediaReady(card.authorSignature)"
+      @error="mediaError(card.authorSignature)"
       mode="aspectFit"
       :style="{ position: 'absolute', right: '22rpx', bottom: '16rpx', width: '126rpx', height: '70rpx' }"
     />

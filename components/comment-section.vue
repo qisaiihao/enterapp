@@ -8,7 +8,7 @@
     <view v-else class="comment-list">
       <block v-if="comments.length > 0">
         <view class="comment-item" v-for="(item, idx) in comments" :key="item._id || idx">
-          <image class="comment-avatar" :src="resolveAvatar(item)" mode="aspectFill"/>
+          <image class="comment-avatar" :src="mediaSrc(resolveAvatar(item), 'avatar')" @load="mediaReady(resolveAvatar(item))" @error="mediaError(resolveAvatar(item))" mode="aspectFill"/>
           <view class="comment-main">
             <view class="cmt-header">
               <text class="comment-author">{{ item.isAnonymous ? '匿名用户' : item.authorName }}</text>

@@ -129,8 +129,6 @@
                 @vote="onVote"
                 @comment="openPoemDetail"
                 @longpress="openPoemDetail"
-                @signature-error="onSignatureError"
-                @signature-load="onSignatureLoad"
               />
             </block>
           </view>
@@ -149,8 +147,6 @@
                 @vote="onVote"
                 @comment="openPoemDetail"
                 @longpress="openPoemDetail"
-                @signature-error="onSignatureError"
-                @signature-load="onSignatureLoad"
               />
             </block>
           </view>
@@ -169,8 +165,6 @@
             @vote="onVote"
             @comment="openPoemDetail"
             @longpress="openPoemDetail"
-            @signature-error="onSignatureError"
-            @signature-load="onSignatureLoad"
           />
         </block>
       </view>
@@ -1056,7 +1050,7 @@ export default {
       post.backgroundColor = post.backgroundColor || this.generateRandomBackgroundColor();
       post.textColor = post.textColor || '#222';
       post.isExpanded = false;
-      post.authorSignature = this.isBrokenSignatureUrl(post.authorSignature) ? '' : (post.authorSignature || '');
+      post.authorSignature = post.authorSignature || '';
       post.likeIcon = likeIcon && likeIcon.getLikeIcon ? likeIcon.getLikeIcon(post.votes || 0, !!post.isVoted) : '';
 
       const normalized = attachPoemDisplayFields(post);
@@ -1346,92 +1340,6 @@ export default {
       navigateToPostDetail(postId);
     },
 
-    // authorSignature已从云函数返回，不再需要fetchAuthorSignature函数
-
-    isBrokenSignatureUrl(url) {
-      return !!(url && this._brokenSignatureUrls && this._brokenSignatureUrls.has(url));
-    },
-
-    rememberBrokenSignatureUrl(url) {
-      if (!url) return;
-      if (!this._brokenSignatureUrls) {
-        this._brokenSignatureUrls = new Set();
-      }
-      this._brokenSignatureUrls.add(url);
-    },
-
-    getSignatureErrorUrl(payload = {}) {
-      if (payload.signature) {
-        return String(payload.signature);
-      }
-      const e = payload.nativeEvent || payload;
-      const dataset = (e.currentTarget && e.currentTarget.dataset) || (e.target && e.target.dataset) || {};
-      if (dataset.signature) {
-        return String(dataset.signature);
-      }
-
-      const detailMsg = e.detail && e.detail.errMsg ? String(e.detail.errMsg) : '';
-      const targetMsg = e.target && e.target.errMsg ? String(e.target.errMsg) : '';
-      const message = detailMsg || targetMsg;
-      const match = message.match(/GET\s+(\S+)\s+(?:404|\(Not Found\))/i);
-      return match ? match[1] : '';
-    },
-
-    hideBrokenSignature(payload = {}) {
-      const nativeEvent = payload.nativeEvent || payload;
-      const nativeDataset = (nativeEvent.currentTarget && nativeEvent.currentTarget.dataset) || (nativeEvent.target && nativeEvent.target.dataset) || {};
-      const dataset = {
-        ...nativeDataset,
-        signature: payload.signature || nativeDataset.signature,
-        postid: payload.postId || nativeDataset.postid,
-        index: payload.index !== undefined ? payload.index : nativeDataset.index
-      };
-      const failedUrl = this.getSignatureErrorUrl(payload);
-      const postId = dataset.postid ? String(dataset.postid) : '';
-      const rawIndex = dataset.index;
-      const index = rawIndex !== undefined && rawIndex !== null ? Number(rawIndex) : -1;
-
-      this.rememberBrokenSignatureUrl(failedUrl);
-
-      const currentList = Array.isArray(this.postList) ? this.postList : [];
-      let changed = false;
-      const nextList = currentList.map((post, currentIndex) => {
-        if (!post || !post.authorSignature) return post;
-
-        const matchesIndex = Number.isInteger(index) && index >= 0 && currentIndex === index;
-        const matchesPostId = postId && String(post._id || post.id || '') === postId;
-        const matchesUrl = failedUrl && post.authorSignature === failedUrl;
-
-        if (!matchesIndex && !matchesPostId && !matchesUrl) return post;
-        if (failedUrl && post.authorSignature !== failedUrl) return post;
-
-        changed = true;
-        return {
-          ...post,
-          authorSignature: ''
-        };
-      });
-
-      if (changed) {
-        this.applyLocalState({
-          postList: nextList
-        });
-      }
-
-      return { postId, failedUrl, changed };
-    },
-
-    // 签名图片加载成功
-    onSignatureLoad(payload) {
-      console.log('【poem-square】签名图片加载成功:', payload);
-    },
-
-    // 签名图片加载失败
-    onSignatureError(payload) {
-      const result = this.hideBrokenSignature(payload);
-      console.warn('[poem-square] hidden broken signature image', result);
-    },
-    
     // 诗卡只显示签名。读诗模式连签名也不展示，头像和配图留给详情页。
     async convertCloudUrls(posts) {
       if (this.isReadingMode || !posts?.length) return;
@@ -1449,7 +1357,7 @@ export default {
       for (const post of current || []) {
         const source = sources.get(post._id);
         if (source && !post.isAnonymous && post.authorSignature === source && urls[source]) {
-          post.authorSignature = this.isBrokenSignatureUrl(urls[source]) ? '' : urls[source];
+          post.authorSignature = urls[source];
         }
       }
     },

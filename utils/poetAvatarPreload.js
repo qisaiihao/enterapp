@@ -1,5 +1,6 @@
 import fileUrlCache from '@/cache/core/file-url.js';
 import { withTimeout } from '@/utils/asyncTimeout.js';
+import { shouldSkipMediaPreload } from '@/utils/mediaFallback.js';
 
 // 临时图片路径只在本次运行内复用，不写入持久化诗人列表。
 const warmed = new Map();
@@ -19,7 +20,7 @@ export function forgetPoetAvatar(source) {
 }
 
 export async function warmPoetAvatars(poets, isCurrent = () => true) {
-  if (typeof uni === 'undefined' || typeof uni.getImageInfo !== 'function') return;
+  if (typeof uni === 'undefined' || typeof uni.getImageInfo !== 'function' || shouldSkipMediaPreload()) return;
   const sources = [...new Set(poets.filter(Boolean).map(poet => poet.avatar)
     .filter(source => typeof source === 'string' && /^(https?:\/\/|cloud:\/\/)/.test(source)))].slice(0, MAX_AVATARS);
   const cloudIds = sources.filter(source => source.startsWith('cloud://'));
@@ -29,7 +30,7 @@ export async function warmPoetAvatars(poets, isCurrent = () => true) {
   }
   let next = 0;
   async function worker() {
-    while (isCurrent() && next < sources.length) {
+    while (isCurrent() && next < sources.length && !shouldSkipMediaPreload()) {
       const source = sources[next++];
       if (warmed.has(source)) continue;
       const url = urls[source] || source;
@@ -42,9 +43,9 @@ export async function warmPoetAvatars(poets, isCurrent = () => true) {
           warmed.set(source, result.path);
           if (warmed.size > MAX_AVATARS) warmed.delete(warmed.keys().next().value);
         }
-      } catch (error) {
-        // 超时的底层图片任务可能仍在运行，停止此 worker，避免继续增加并发。
-        if (error && error.code === 'TIMEOUT') return;
+      } catch (_) {
+        // 预热失败后把下载留给可见头像，避免继续请求同一条故障线路。
+        return;
       }
     }
   }

@@ -3,7 +3,7 @@
     <view class="container">
       <view class="avatar-top">
         <view class="avatar-preview" @tap="onChooseAvatar">
-          <image :src="defaultRegisterAvatar" mode="aspectFill"></image>
+          <image :src="mediaSrc(defaultRegisterAvatar, 'avatar')" @load="mediaReady(defaultRegisterAvatar)" @error="mediaError(defaultRegisterAvatar)" mode="aspectFill"></image>
         </view>
         <text class="avatar-cta">点击更换头像</text>
       </view>

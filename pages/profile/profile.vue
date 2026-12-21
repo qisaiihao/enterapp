@@ -14,11 +14,14 @@
         :style="profilePageStyle"
     >
         <!-- 主页背景图层 - 全屏模式 -->
-        <view
-            v-if="profileFullBackground"
+        <image
+            v-if="profileFullBackground && appBackgroundImageSrc"
             class="profile-bg-image"
-            :style="appBackgroundPageStyle"
-        ></view>
+            :src="appBackgroundImageSrc"
+            mode="aspectFill"
+            @load="mediaReady(appBackgroundResolvedUrl)"
+            @error="mediaError(appBackgroundResolvedUrl)"
+        />
         <view v-if="profileFullBackground" class="profile-bg-overlay"></view>
 
         <!-- pages/profile/profile.wxml -->
@@ -50,7 +53,14 @@
                         >
                             <image v-if="backgroundPreview && backgroundPreview.url" class="profile-hero-bg-image profile-hero-bg-preview"
                                 :src="backgroundPreview.url" mode="aspectFill" />
-                            <view v-else-if="profileHeaderBackground" class="profile-hero-bg-image"></view>
+                            <image
+                                v-else-if="profileHeaderBackground && appBackgroundImageSrc"
+                                class="profile-hero-bg-image"
+                                :src="appBackgroundImageSrc"
+                                mode="aspectFill"
+                                @load="mediaReady(appBackgroundResolvedUrl)"
+                                @error="mediaError(appBackgroundResolvedUrl)"
+                            />
                             <view v-if="profileHeaderBackground" class="profile-hero-bg-overlay"></view>
                             <view class="profile-tap-area" @tap="handleManageBackground">
                             <ProfileCard
@@ -844,7 +854,7 @@ export default {
             return this.isDarkTheme ? PROFILE_BACKGROUND_DARK_THEME_VARS : PROFILE_BACKGROUND_THEME_VARS;
         },
         profileHeroStyle() {
-            return this.profileHeaderBackground ? { ...PROFILE_HEADER_THEME_VARS, ...this.appBackgroundPageStyle } : {};
+            return this.profileHeaderBackground ? PROFILE_HEADER_THEME_VARS : {};
         },
         timelineShareImageUrls() {
             return (this.timelineShareImagePages || [])
@@ -3321,9 +3331,6 @@ export default {
     left: 0;
     width: 100%;
     height: 100%;
-    background-image: var(--app-background-image);
-    background-size: cover;
-    background-position: center top;
     z-index: 0;
     pointer-events: none;
 }
@@ -3450,17 +3457,17 @@ export default {
 }
 
 .profile-hero-bg-image {
-    background-image: var(--app-background-image);
-    background-size: cover;
-    background-position: center top;
+    width: 100%;
+    height: 100%;
     z-index: 0;
 }
 
-.profile-hero-bg-preview {
-    width: 100%;
-    height: 100%;
-    background-image: none;
+/* #ifdef H5 */
+.profile-bg-image > div,
+.profile-page-root .profile-hero-bg-image > div {
+    background-position: center top !important;
 }
+/* #endif */
 
 .profile-hero-bg-overlay {
     background: linear-gradient(180deg, rgba(0, 0, 0, 0.16) 0%, rgba(0, 0, 0, 0.42) 100%);

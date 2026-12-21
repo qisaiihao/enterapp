@@ -42,7 +42,7 @@
     <AppMotion v-else ref="motion" :visible="isVisible" placement="drawer" mask-class="app-sidebar-mask" close-on-mask @dismiss="$emit('close')">
         <view class="sidebar app-motion-panel" @tap.stop @touchmove.stop>
             <view class="sidebar-header">
-                <image class="sidebar-avatar" :src="avatarSrc" mode="aspectFill" @error="onAvatarError"></image>
+                <image class="sidebar-avatar" :src="mediaSrc(avatarSrc, 'avatar')" @load="mediaReady(avatarSrc)" mode="aspectFill" @error="mediaError(avatarSrc)"></image>
                 <text class="sidebar-nickname">{{ userInfo.nickName || '微信用户' }}</text>
             </view>
             <view class="sidebar-menu">
