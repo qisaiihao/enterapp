@@ -1,6 +1,7 @@
 import cacheManager from '@/cache/core/manager.js';
 import { callCloudAndUnwrap } from './_shared/cloud-wrapper.js';
 import { hydrateTempUrls } from '@/cache/core/hydrate.js';
+import { getOpenid } from '@/utils/app-state.js';
 import { withTimeout } from '@/utils/asyncTimeout.js';
 
 const TTL_MS = 60 * 1000;
@@ -107,7 +108,11 @@ async function getWeeklyContent({
   recordView = false
 } = {}) {
   const safeMode = String(mode || 'home');
-  const key = `${safeMode}:id:${id || ''}:skip:${skip}:limit:${limit}:view:${recordView ? 1 : 0}`;
+  // 详情和完整热榜含个人点赞。公共封面和列表仍共用缓存。
+  const personal = ['home', 'ranking', 'issueDetail', 'topicDetail'].includes(safeMode);
+  const viewer = personal ? getOpenid() : null;
+  const current = () => !personal || viewer === getOpenid();
+  const key = `${safeMode}:user:${viewer || ''}:id:${id || ''}:skip:${skip}:limit:${limit}:view:${recordView ? 1 : 0}`;
   if (forceRefresh) {
     weeklyNs.delete(key);
   }
@@ -115,10 +120,15 @@ async function getWeeklyContent({
   try {
     const data = await weeklyNs.getOrFetch(
       key,
-      () => fetchWeeklyContent({ mode: safeMode, id, skip, limit, recordView }, { context }),
-      { ttlMs: TTL_MS, swrMs: SWR_MS, onBackgroundUpdate }
+      () => fetchWeeklyContent({ mode: safeMode, id, skip, limit, recordView, ...(viewer ? { openid: viewer } : {}) }, { context }),
+      {
+        ttlMs: TTL_MS, swrMs: SWR_MS,
+        onBackgroundUpdate: value => {
+          if (current() && onBackgroundUpdate) onBackgroundUpdate(value);
+        }
+      }
     );
-    return data || {};
+    return current() ? data || {} : {};
   } catch (error) {
     return {};
   }

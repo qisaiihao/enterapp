@@ -132,10 +132,10 @@ export async function getMyFollowerCount(context, { forceRefresh = false } = {})
   const revision = followerRevision;
   return nsFollowerCount.getOrFetch(key, async () => {
     const result = await callCloudAndUnwrap('follow', {
-      action: 'getFollowerList', skip: 0, limit: 1, openid: userId
+      action: 'getFollowCounts', openid: userId
     }, { pageTag: 'profile:follower-count', context, requireAuth: true }, '获取粉丝数量失败');
     if (userId !== getOpenid()) throw new Error('粉丝数量账号已切换');
-    const total = typeof result.total === 'number' ? result.total : 0;
+    const total = typeof result.followerCount === 'number' ? result.followerCount : 0;
     if (revision === followerRevision) rememberProfileDisplay('followers', userId, total);
     return total;
   }, { ttlMs: FOLLOWER_TTL_MS });

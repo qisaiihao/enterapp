@@ -99,6 +99,28 @@ async function feed() {
   assert.deepEqual(heavy.calls.filter(c => c.name === 'votes_log').map(c => c.op), ['aggregate', 'get']);
 }
 
+async function followingBar() {
+  for (const n of [0, 21, 73, 101, 200]) {
+    const users = Array.from({ length: n }, (_, i) => ({ _openid: 'u' + i }));
+    const follows = users.map(({ _openid }, i) => ({ _id: 'f' + i, followerId: 'viewer', followedId: _openid, createTime: n - i }));
+    const posts = users.slice(1).map(({ _openid }, i) => ({ _openid, createTime: i + 1, auditStatus: 'approved' }));
+    for (const fields of [{ isAnonymous: true }, { isAnonymous: 'true' }, { isHidden: true }, { isDeleted: true },
+      { visibility: 'society' }, { visibility: 'self' }, { visibility: 'scheduled', hideAt: Date.now() - 60000 }, { auditStatus: 'pending' }]) {
+      posts.push({ _openid: 'u0', createTime: 1000, auditStatus: 'approved', ...fields });
+    }
+    if (n) posts.push({ _openid: 'u1', createTime: n - 1, auditStatus: 'approved' });
+    const blocks = [{ blockerId: 'viewer', blockedId: 'u5' }];
+    const probe = reads('getFollowingUsersWithUpdate', { users, follows, posts, blocks });
+    const result = await probe.run({ limit: 50 });
+    assert.equal(result.success, true, result.error);
+    const expected = users.map(u => u._openid).filter(id => id !== 'u5' && id !== 'u1').reverse();
+    if (n) expected.unshift('u1');
+    assert.deepEqual(Array.from(result.users, u => u._openid), expected.slice(0, 50));
+    if (n) probe.together('users.get', 'posts.end');
+    if (n === 21) assert.equal(result.users.at(-1).lastPostTime, null);
+  }
+}
+
 async function following() {
   const feed = reads('getFollowingPosts', tables);
   const result = await feed.run({ limit: 5, rawImages: true });
@@ -222,7 +244,7 @@ async function indexes() {
 }
 
 (async () => {
-  for (const test of [feed, following, messages, search, eventBatch, slowRead, indexes]) {
+  for (const test of [feed, following, followingBar, messages, search, eventBatch, slowRead, indexes]) {
     await test();
     console.log('PASS', test.name);
   }
