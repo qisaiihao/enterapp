@@ -62,7 +62,10 @@ async function main() {
           notices: [{ value: 'n', title: '公告', image: base + 'activity-notices/notice.jpg' }]
         } }
         if (name === 'getPoetList') return { result: {
-          success: true, poets: [{ _id: 'p', name: '安妮·卡森', avatar: base + encodeURI('poets/安妮·卡森/poet.jpg') }]
+          success: true, poets: [
+            { _id: 'p', name: '安妮·卡森', avatar: base + encodeURI('poets/安妮·卡森/poet.jpg') },
+            { _id: 'raw', name: '李白', avatar: 'cloud://cloud1-5gb0pbyl400845f5.636c-cloud1-5gb0pbyl400845f5-1378788263/poets/李白/raw.jpg' }
+          ]
         } }
         if (name === 'getUserProfile') window.profileReads.push(data)
         if (name === 'getUserProfile') return { result: {
@@ -142,6 +145,7 @@ async function main() {
     assert.ok(await page.evaluate(() => getCurrentPages().at(-1).$vm.postList[0].authorSignature.includes('tcb.qcloud.la')))
     await page.evaluate(() => getCurrentPages().at(-1).$vm.setPoemMode('reading'))
     await loaded('.poet-avatar-bar-wrapper .avatar-image', 'backup.example/' + encodeURI('poets/安妮·卡森/poet.jpg'))
+    await loaded('.avatar-bar-container .avatar-item:nth-child(3) .avatar-image', 'backup.example/poets/' + encodeURIComponent('李白') + '/raw.jpg')
     assert.ok(!loads.some(x => x.includes('tcb.qcloud.la/user_signatures/') || x.includes('tcb.qcloud.la/poets/')))
     const online = page.waitForResponse(response => response.url().includes('winggrab_raven.png?probe='))
     await page.evaluate(() => navigator.connection.dispatchEvent(new Event('change')))

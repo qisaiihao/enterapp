@@ -5,6 +5,7 @@ import { shouldSkipMediaPreload } from '@/utils/mediaFallback.js';
 // 临时图片路径只在本次运行内复用，不写入持久化诗人列表。
 const warmed = new Map();
 const MAX_AVATARS = 50;
+const PRELOAD_COUNT = 8;
 const IMAGE_TIMEOUT_MS = 5000;
 
 export function preparePoetAvatars(poets = []) {
@@ -21,8 +22,8 @@ export function forgetPoetAvatar(source) {
 
 export async function warmPoetAvatars(poets, isCurrent = () => true) {
   if (typeof uni === 'undefined' || typeof uni.getImageInfo !== 'function' || shouldSkipMediaPreload()) return;
-  const sources = [...new Set(poets.filter(Boolean).map(poet => poet.avatar)
-    .filter(source => typeof source === 'string' && /^(https?:\/\/|cloud:\/\/)/.test(source)))].slice(0, MAX_AVATARS);
+  const sources = [...new Set(poets.slice(0, PRELOAD_COUNT).filter(Boolean).map(poet => poet.avatar)
+    .filter(source => typeof source === 'string' && /^(https?:\/\/|cloud:\/\/)/.test(source)))];
   const cloudIds = sources.filter(source => source.startsWith('cloud://'));
   let urls = {};
   if (cloudIds.length) {
