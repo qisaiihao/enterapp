@@ -8,6 +8,9 @@ const { createManager } = require('./init-societies-db.cjs');
 const { envId } = require('../cloudbaserc.json');
 
 const indexes = {
+  background_jobs: {
+    profile_due: { nextAt: 1 }
+  },
   messages: {
     recipient_unread: { toUserId: 1, isRead: 1 },
     recipient_recent: { toUserId: 1, createTime: -1 }

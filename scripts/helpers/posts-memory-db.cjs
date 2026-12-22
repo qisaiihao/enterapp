@@ -95,7 +95,7 @@ function memoryDb(initial, command, options = {}) {
         limit(limit){return query({...state,limit});}, skip(skip){return query({...state,skip});}, field(fields){return query({...state,fields});},
         async get(){calls.push({name,op:'get'});const rows=selected().map(row=>state.fields?project(row,state.fields):clone(row));return {data:state.id?(rows[0]||null):rows};},
         async count(){calls.push({name,op:'count'});return {total:selected().length};},
-        async add({data}){options.beforeWrite?.({name,op:'add',data});calls.push({name,op:'add'});const _id='new-'+(++sequence);tables[name].push({...clone(data),_id});return {_id};},
+        async add({data}){options.beforeWrite?.({name,op:'add',data});calls.push({name,op:'add'});const _id=data._id||'new-'+(++sequence);if(tables[name].some(row=>row._id===_id))throw Error('duplicate key');tables[name].push({...clone(data),_id});return {_id};},
         async set({data}){options.beforeWrite?.({name,op:'set',data});calls.push({name,op:'set'});if(!state.id)throw Error('set requires document id');const index=tables[name].findIndex(row=>row._id===state.id);const row={...clone(data),_id:state.id};if(index<0)tables[name].push(row);else tables[name][index]=row;return {_id:state.id};},
         async update({data}){options.beforeWrite?.({name,op:'update',data});calls.push({name,op:'update'});const rows=selected();for(const row of rows)for(const [key,value]of Object.entries(data)){
           if(value && value.operator==='remove')delete row[key];else if(value && value.operator==='inc')row[key]=(row[key]||0)+value.operands[0];else row[key]=clone(value);
@@ -160,15 +160,18 @@ function memoryDb(initial, command, options = {}) {
     return query();
   }};
   // Serialize commits like conflicting production transactions. A failed callback
-  // restores every table, so tests can prove no content or counters leak on failure.
+  // restores only participating collections. Concurrent notification writes use the outer database.
   let transactionTail = Promise.resolve();
   db.runTransaction = callback => {
     const result = transactionTail.then(async () => {
-      const saved = clone(tables), savedSequence = sequence;
-      try { return await callback(db); }
+      const saved = new Map();
+      const tx = { ...db, collection(name) {
+        if (!saved.has(name)) saved.set(name, clone(tables[name] || []));
+        return db.collection(name);
+      } };
+      try { return await callback(tx); }
       catch (error) {
-        for (const key of Object.keys(tables)) delete tables[key];
-        Object.assign(tables, saved); sequence = savedSequence;
+        for (const [name, rows] of saved) tables[name] = rows;
         throw error;
       }
     });

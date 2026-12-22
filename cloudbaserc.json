@@ -332,8 +332,9 @@
     },
     {
       "name": "syncUserPostsMetadata",
-      "timeout": 10,
-      "memory": 128,
+      "timeout": 60,
+      "memory": 256,
+      "triggers": [{ "name": "profile-sync-recovery", "type": "timer", "config": "0 */15 * * * * *" }],
       "runtime": "Nodejs16.13",
       "handler": "index.main",
       "root": "./functions/syncUserPostsMetadata",
@@ -913,8 +914,9 @@
             {
               "name": "syncUserPostsMetadata",
               "root": "./functions/syncUserPostsMetadata",
-              "timeout": 10,
-              "memory": 128,
+              "timeout": 60,
+              "memory": 256,
+              "triggers": [{ "name": "profile-sync-recovery", "type": "timer", "config": "0 */15 * * * * *" }],
               "runtime": "Nodejs16.13",
               "installDependency": true
             },
