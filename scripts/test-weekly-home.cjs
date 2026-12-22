@@ -20,8 +20,8 @@ Object.assign(context, {
   getConfiguredFeaturedIssueIds: async () => ['deleted'],
   fetchPublishedIssuesByIds: async () => [],
   getIssueViewCountMap: async () => new Map(),
-  applyFreshIssueStats: async issue => issue,
-  computeRecentWeeklyRanking: async () => [],
+  getPostStatsMap: async () => new Map(),
+  recentRankingPosts: async () => [],
   getCallerOpenid: () => '',
   attachLikedStateToDetail: async () => {},
   attachLikedToSnapshotList: async items => items
@@ -37,6 +37,33 @@ Object.assign(context, {
   result = await context.exports.main({ mode: 'home' });
   assert.equal(result.issues[0].id, 'older', '有效精选配置继续生效');
   assert.equal(result.currentIssue.id, 'latest', '当前周刊不能被精选列表中的旧期替代');
+  assert.equal(result.issues.length, 1, '当前刊不能追加到配置好的精选列表中');
+
+  const batches = [], likes = [];
+  latest.featuredSnapshots = [{ postId: 'shared' }, { postId: 'latest-only' }];
+  older.featuredPostIds = ['shared'];
+  context.recentRankingPosts = async () => [{ _id: 'shared' }, { _id: 'rank-only' }];
+  context.listPublishedTopics = async () => [{ _id: 'theme', selectedPostIds: ['shared', 'topic-only'] }];
+  context.getPostStatsMap = async ids => {
+    batches.push([...ids]);
+    return new Map(ids.map(id => [id, { votes: 2, comments: 3, views: 4 }]));
+  };
+  context.getCallerOpenid = () => 'reader';
+  context.getLikedPostIdsMap = async (ids, viewer) => {
+    likes.push([viewer, [...ids].sort()]);
+    return new Map([['shared', true]]);
+  };
+  result = await context.exports.main({ mode: 'home' });
+  assert.deepEqual(batches, [['shared', 'rank-only', 'latest-only', 'topic-only']]);
+  assert.deepEqual(likes, [['reader', ['latest-only', 'rank-only', 'shared']]]);
+  assert.equal(result.issues[0].likes, 2);
+  assert.equal(result.topics[0].comments, 6);
+  assert.equal(result.currentIssue.featuredSnapshots[0].isVoted, true);
+  assert.equal(result.rankingItems.find(row => row.postId === 'shared').isVoted, true);
+  assert.equal(result.rankingItems.length, 2);
+  context.listPublishedTopics = async () => [];
+  context.recentRankingPosts = async () => [];
+  context.getLikedPostIdsMap = async () => new Map();
 
   context.listPublishedIssues = async () => [];
   context.fetchPublishedIssuesByIds = async () => [];
@@ -53,7 +80,7 @@ Object.assign(context, {
     },
     fetchPublishedIssuesByIds: async () => [older],
     getIssueViewCountMap: unexpected, applyFreshIssueStats: unexpected, applyFreshTopicStats: unexpected,
-    computeRecentWeeklyRanking: unexpected, attachLikedStateToDetail: unexpected, attachLikedToSnapshotList: unexpected,
+    recentRankingPosts: unexpected, computeRecentWeeklyRanking: unexpected, attachLikedStateToDetail: unexpected, attachLikedToSnapshotList: unexpected,
     listPublishedTopics: async ({ limit }) => {
       assert.equal(limit, 5);
       return [{ _id: 'spring', title: '春', dateRange: '本月', selectedSnapshots: [{ content: '正文' }] }];

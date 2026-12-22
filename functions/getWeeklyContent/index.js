@@ -405,9 +405,9 @@ function summarizePostIds(postIds = [], statsMap = new Map()) {
   }, { views: 0, likes: 0, comments: 0 })
 }
 
-async function applyFreshIssueStats(issue = {}, { issueViewCountMap = new Map() } = {}) {
+async function applyFreshIssueStats(issue = {}, { issueViewCountMap = new Map(), sharedStats } = {}) {
   const postIds = getIssuePostIds(issue)
-  const statsMap = await getPostStatsMap(postIds)
+  const statsMap = sharedStats || await getPostStatsMap(postIds)
   const stats = summarizePostIds(postIds, statsMap)
   const issueId = issue._id || issue.id || ''
   const issueViews = issueViewCountMap.has(issueId)
@@ -448,19 +448,27 @@ async function listWeeklyRankingCandidatePosts(bounds) {
   return posts
 }
 
-async function computeRecentWeeklyRanking({ limit = WEEKLY_RANKING_LIMIT, now = new Date() } = {}) {
+function recentRankingPosts(now = new Date()) {
   const end = new Date(now)
-  const bounds = { start: new Date(end.getTime() - WEEKLY_RANKING_WINDOW_MS), end }
-  const posts = await listWeeklyRankingCandidatePosts(bounds)
-  if (!posts.length) return []
+  return listWeeklyRankingCandidatePosts({ start: new Date(end.getTime() - WEEKLY_RANKING_WINDOW_MS), end })
+}
 
-  const ids = posts.map(post => post && post._id).filter(Boolean)
-  // 分批计算，控制每次发往数据库的候选数量。
+async function readPostStatsInBatches(ids) {
   const statsMap = new Map()
   for (let index = 0; index < ids.length; index += 100) {
     const batchStats = await getPostStatsMap(ids.slice(index, index + 100))
     batchStats.forEach((stats, id) => statsMap.set(id, stats))
   }
+  return statsMap
+}
+
+async function computeRecentWeeklyRanking({ limit = WEEKLY_RANKING_LIMIT, now = new Date() } = {}) {
+  const posts = await recentRankingPosts(now)
+  const statsMap = await readPostStatsInBatches(normalizePostIds(posts.map(post => post._id)))
+  return rankWeeklyPosts(posts, statsMap, limit)
+}
+
+function rankWeeklyPosts(posts, statsMap, limit) {
   const rankingLimit = Math.min(20, Math.max(1, Number(limit) || WEEKLY_RANKING_LIMIT))
 
   return posts
@@ -499,9 +507,9 @@ async function applyFreshIssuesStats(issues = []) {
   return Promise.all(list.map(issue => applyFreshIssueStats(issue, { issueViewCountMap })))
 }
 
-async function applyFreshTopicStats(topic = {}) {
+async function applyFreshTopicStats(topic = {}, sharedStats) {
   const postIds = getTopicPostIds(topic)
-  const statsMap = await getPostStatsMap(postIds)
+  const statsMap = sharedStats || await getPostStatsMap(postIds)
   const stats = summarizePostIds(postIds, statsMap)
   return {
     ...topic,
@@ -933,23 +941,22 @@ function attachLikedToSnapshots(snapshots = [], likedMap = new Map()) {
   })
 }
 
-// 给 detail 对象里的 posts/featuredSnapshots/selectedSnapshots/rankingSnapshot 统一补点赞状态
+function detailPostLists(detail) {
+  return detail ? [detail.posts, detail.featuredSnapshots, detail.selectedSnapshots, detail.rankingSnapshot].filter(Array.isArray) : []
+}
+
+function applyDetailLikes(detail, likedMap) {
+  if (!detail || !likedMap.size) return detail
+  for (const key of ['posts', 'featuredSnapshots', 'selectedSnapshots', 'rankingSnapshot']) {
+    if (Array.isArray(detail[key])) detail[key] = attachLikedToSnapshots(detail[key], likedMap)
+  }
+  return detail
+}
+
 async function attachLikedStateToDetail(detail = {}, openid = '') {
   if (!detail || !openid) return detail
-  const arrays = [
-    detail.posts,
-    detail.featuredSnapshots,
-    detail.selectedSnapshots,
-    detail.rankingSnapshot
-  ].filter(Array.isArray)
-  if (!arrays.length) return detail
-  const likedMap = await getLikedPostIdsMap(collectSnapshotPostIds(arrays), openid)
-  if (!likedMap.size) return detail
-  if (Array.isArray(detail.posts)) detail.posts = attachLikedToSnapshots(detail.posts, likedMap)
-  if (Array.isArray(detail.featuredSnapshots)) detail.featuredSnapshots = attachLikedToSnapshots(detail.featuredSnapshots, likedMap)
-  if (Array.isArray(detail.selectedSnapshots)) detail.selectedSnapshots = attachLikedToSnapshots(detail.selectedSnapshots, likedMap)
-  if (Array.isArray(detail.rankingSnapshot)) detail.rankingSnapshot = attachLikedToSnapshots(detail.rankingSnapshot, likedMap)
-  return detail
+  const likedMap = await getLikedPostIdsMap(collectSnapshotPostIds(detailPostLists(detail)), openid)
+  return applyDetailLikes(detail, likedMap)
 }
 
 // 给单独的榜单快照列表补点赞状态
@@ -1045,41 +1052,48 @@ exports.main = async (event = {}) => {
       }
     }
 
-    const [latestIssues, topics] = await Promise.all([
+    const started = Date.now()
+    const [latestIssues, featured, topics, candidates] = await Promise.all([
       listPublishedIssues({ skip: 0, limit: 6 }),
-      listPublishedTopics({ skip: 0, limit: 6 })
+      getConfiguredFeaturedIssueIds().then(ids => ids.length ? fetchPublishedIssuesByIds(ids) : []),
+      listPublishedTopics({ skip: 0, limit: 6 }),
+      recentRankingPosts()
     ])
-    const configuredIds = await getConfiguredFeaturedIssueIds()
-    let issues
-    if (configuredIds.length) {
-      issues = await fetchPublishedIssuesByIds(configuredIds)
-      if (!issues.length) issues = latestIssues
-    } else {
-      issues = latestIssues
-    }
+    const issues = featured.length ? featured : latestIssues
     const current = latestIssues[0] || null
-    const issueViewCountMap = await getIssueViewCountMap(Array.from(new Set([
-      ...issues.map(issue => issue && issue._id),
-      current && current._id
-    ].filter(Boolean))))
-    const [freshIssues, freshTopics, rankingItems] = await Promise.all([
-      Promise.all(issues.map(issue => applyFreshIssueStats(issue, { issueViewCountMap }))),
-      Promise.all(topics.map(topic => applyFreshTopicStats(topic))),
-      computeRecentWeeklyRanking({ limit: WEEKLY_RANKING_LIMIT })
+    const allIssues = issues.slice()
+    let currentIndex = current ? issues.findIndex(issue => issue._id === current._id) : -1
+    if (current && currentIndex < 0) currentIndex = allIssues.push(current) - 1
+
+    // 同一作品可以同时入选多期、专题和热榜。只在本次请求内共用累计互动数据。
+    const ids = normalizePostIds([
+      ...candidates.map(post => post._id),
+      ...allIssues.flatMap(getIssuePostIds),
+      ...topics.flatMap(getTopicPostIds)
     ])
-    const currentIndex = issues.findIndex(issue => issue && issue._id && current && issue._id === current._id)
-    const freshCurrent = currentIndex > -1
-      ? freshIssues[currentIndex]
-      : (current ? await applyFreshIssueStats(current, { issueViewCountMap }) : null)
-    const callerOpenid = getCallerOpenid(event)
-    const currentIssue = freshCurrent ? buildIssueView(freshCurrent, { includeDetail: true }) : null
-    await attachLikedStateToDetail(currentIssue, callerOpenid)
-    const rankingItemsLiked = await attachLikedToSnapshotList(rankingItems, callerOpenid)
+    const loaded = Date.now()
+    const [issueViewCountMap, sharedStats] = await Promise.all([
+      getIssueViewCountMap(allIssues.map(issue => issue._id)),
+      readPostStatsInBatches(ids)
+    ])
+    const freshIssues = await Promise.all(allIssues.map(issue => applyFreshIssueStats(issue, { issueViewCountMap, sharedStats })))
+    const freshTopics = await Promise.all(topics.map(topic => applyFreshTopicStats(topic, sharedStats)))
+    const rankingItems = rankWeeklyPosts(candidates, sharedStats, WEEKLY_RANKING_LIMIT)
+    const currentIssue = current ? buildIssueView(freshIssues[currentIndex], { includeDetail: true }) : null
+    const ranked = Date.now()
+    const likedIds = collectSnapshotPostIds([...detailPostLists(currentIssue), rankingItems])
+    const likedMap = await getLikedPostIdsMap(likedIds, getCallerOpenid(event))
+    applyDetailLikes(currentIssue, likedMap)
+    const rankingItemsLiked = attachLikedToSnapshots(rankingItems, likedMap)
+    console.log('[weekly-home]', {
+      candidates: candidates.length, posts: ids.length, batches: Math.ceil(ids.length / 100),
+      loadMs: loaded - started, statsMs: ranked - loaded, likesMs: Date.now() - ranked
+    })
     return {
       success: true,
       currentIssue,
       heroItems: current && Array.isArray(current.heroItems) ? current.heroItems : [],
-      issues: freshIssues.map(issue => buildIssueView(issue)),
+      issues: freshIssues.slice(0, issues.length).map(issue => buildIssueView(issue)),
       topics: freshTopics.map(topic => buildTopicView(topic)),
       rankingItems: rankingItemsLiked
     }

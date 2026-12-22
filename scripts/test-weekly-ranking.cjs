@@ -94,8 +94,8 @@ context.getPostStatsMap = async ids => {
   for (const id of ['expired', 'future', 'hidden', 'deleted', 'non-poem']) assert.ok(!queriedIds.includes(id), id);
   assert.equal(new Set(queriedIds).size, 1102, '全部候选都统计热度');
 
-  const computeRanking = context.computeRecentWeeklyRanking;
-  context.computeRecentWeeklyRanking = options => computeRanking({ ...options, now });
+  const recent = context.recentRankingPosts;
+  context.recentRankingPosts = () => recent(now);
   Object.assign(context, {
     listPublishedIssues: async () => [], listPublishedTopics: async () => [],
     getConfiguredFeaturedIssueIds: async () => [], getIssueViewCountMap: async () => new Map(),
