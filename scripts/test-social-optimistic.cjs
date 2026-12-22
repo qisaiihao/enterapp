@@ -77,7 +77,7 @@ async function follow() {
 
   const oldFeed = deferred();
   let reads = 0;
-  const poems = load('api-cache/poems.js', { cacheManager, setTimeout, clearTimeout, buildCacheKey: () => 'following-page',
+  const poems = load('api-cache/poems.js', { getOpenid, cacheManager, setTimeout, clearTimeout, buildCacheKey: () => 'following-page',
     cloudCall: () => ++reads === 1 ? oldFeed.promise : { result: { success: true, posts: [] } }
   });
   const staleFeed = poems.getFollowingPoems({ forceRefresh: true });
@@ -86,8 +86,8 @@ async function follow() {
   requests.at(-1).resolve({ result: { success: true, isFollowing: false } });
   await retry;
   oldFeed.resolve({ result: { success: true, posts: [{ _id: 'old', _openid: 'author' }] } });
-  await staleFeed;
-  assert.equal((await poems.getFollowingPoems()).length, 0, 'stale forced refresh cannot restore an unfollowed author');
+  assert.equal((await staleFeed).posts.length, 0);
+  assert.equal((await poems.getFollowingPoems()).posts.length, 0, 'stale forced refresh cannot restore an unfollowed author');
   assert.equal(reads, 2);
   assert.equal(fans.followings.length, 1);
   assert.equal(fans.followings[0]._openid, 'other');

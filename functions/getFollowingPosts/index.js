@@ -9,15 +9,7 @@ cloud.init({
 const db = createPostsDatabase(cloud.database(), { publicOnly: true });
 const _ = db.command;
 
-async function readBlockedUsers(openid) {
-  try {
-    const getBlockedUserIds = require('./_lib/get-blocked-user-ids');
-    return await getBlockedUserIds(openid, db);
-  } catch (error) {
-    console.error('获取屏蔽列表失败:', error);
-    return [];
-  }
-}
+const readBlockedUsers = require('./_lib/get-blocked-user-ids');
 
 async function readPageVotes(openid, posts) {
   if (!posts.length) return new Set();
@@ -31,6 +23,25 @@ async function readPageVotes(openid, posts) {
     console.error('获取点赞状态失败:', error);
     return new Set();
   }
+}
+
+const FOLLOW_BATCH = 100;
+let firstCall = true;
+
+async function readFollowing(openid, author, timing) {
+  const ids = new Set();
+  const match = { followerId: openid };
+  if (author) match.followedId = author;
+  for (let offset = 0; ; offset += FOLLOW_BATCH) {
+    const query = db.collection('follows').where(match);
+    const page = author ? query.limit(1) : query.orderBy('createTime', 'desc')
+      .orderBy('_id', 'desc').skip(offset).limit(FOLLOW_BATCH);
+    const { data } = await page.field({ followedId: true }).get();
+    timing.followReads++;
+    for (const row of data) if (row.followedId) ids.add(row.followedId);
+    if (author || data.length < FOLLOW_BATCH) break;
+  }
+  return Array.from(ids);
 }
 
 exports.main = async (event, context) => {
@@ -48,105 +59,66 @@ exports.main = async (event, context) => {
     };
   }
 
-  const { skip = 0, limit = 10, isPoem, isOriginal, filterByUserId } = event;
+  const { isPoem, isOriginal, filterByUserId } = event;
+  const skip = Math.max(0, Math.floor(Number(event.skip) || 0));
+  const limit = Math.max(1, Math.floor(Number(event.limit) || 10));
+  const includeTotal = event.includeTotal !== false;
+  const start = Date.now();
+  const timing = { first: firstCall, version: String(event.clientVersion || '').slice(0, 32),
+    mode: isPoem ? 'poems' : 'all', author: !!filterByUserId, page: skip ? 'more' : 'first',
+    includeTotal, followReads: 0, ok: false };
+  firstCall = false;
+  async function timed(operation, request) {
+    const begin = Date.now();
+    try {
+      return await watchRead(operation, request);
+    } finally {
+      timing[operation] = Date.now() - begin;
+    }
+  }
 
   try {
-    const [blockedUserIds, followsRes] = await Promise.all([
-      watchRead('blocks.list', readBlockedUsers(openid)),
-      watchRead('follows.list', db.collection('follows')
-        .where({ followerId: openid })
-        .field({ followedId: true })
-        .get())
+    const [blockedUserIds, follows] = await Promise.all([
+      timed('blocks.list', readBlockedUsers(openid, db)),
+      timed('follows.list', readFollowing(openid, filterByUserId, timing))
     ]);
-
-    if (followsRes.data.length === 0) {
-      return {
-        success: true,
-        posts: [],
-        hasMore: false,
-        total: 0
-      };
+    const blocked = new Set(blockedUserIds);
+    const ids = follows.filter(id => !blocked.has(id));
+    timing.authors = ids.length;
+    if (!ids.length) {
+      timing.ok = true;
+      return { success: true, posts: [], hasMore: false, ...(includeTotal ? { total: 0 } : {}) };
     }
 
-    let followedIds = followsRes.data
-      .map(item => item.followedId)
-      .filter(id => !blockedUserIds.includes(id)); // 过滤被屏蔽的用户
-
-    if (followedIds.length === 0) {
-      return {
-        success: true,
-        posts: [],
-        hasMore: false,
-        total: 0
-      };
+    // 将作者条件按组放在同一个查询中，所有作者共用排序和分页。
+    const groups = [];
+    for (let i = 0; i < ids.length; i += FOLLOW_BATCH) {
+      groups.push({ _openid: _.in(ids.slice(i, i + FOLLOW_BATCH)) });
     }
-
-    // 如果指定了用户ID筛选，且该用户在关注列表中
-    if (filterByUserId) {
-      if (!followedIds.includes(filterByUserId)) {
-        // 筛选的用户不在关注列表中
-        return {
-          success: true,
-          posts: [],
-          hasMore: false,
-          total: 0
-        };
-      }
-      // 只筛选该用户的帖子
-      followedIds = [filterByUserId];
-      console.log('🔍 [getFollowingPosts] 按用户ID筛选:', filterByUserId);
-    }
-
-    // 构建查询条件
-    const queryConditions = {
-      _openid: _.in(followedIds),
-      isAnonymous: _.nin([true, 'true']),
-      // 只获取已审核通过的帖子
-      auditStatus: 'approved',
-      // 不显示隐藏的帖子
-      isHidden: _.neq(true),
-      // 关注流默认排除活动帖子
-      isActivityPost: _.neq(true)
+    const conditions = {
+      ...(groups.length === 1 ? groups[0] : { $or: groups }),
+      isAnonymous: _.nin([true, 'true']), auditStatus: 'approved',
+      isHidden: _.neq(true), isDeleted: _.neq(true), isActivityPost: _.neq(true)
     };
+    if (blockedUserIds.length) conditions.realAuthorOpenid = _.nin(blockedUserIds);
+    if (isPoem !== undefined) conditions.isPoem = isPoem;
+    if (isOriginal !== undefined) conditions.isOriginal = isOriginal === true ? true : _.neq(true);
 
-    // 如果指定了isPoem参数，添加诗歌筛选条件
-    if (isPoem !== undefined) {
-      queryConditions.isPoem = isPoem;
-      console.log('🔍 [getFollowingPosts] 添加isPoem筛选条件:', isPoem);
-    }
-
-    // 如果指定了isOriginal参数，添加原创筛选条件
-    if (isOriginal !== undefined) {
-      if (isOriginal === true) {
-        // 只获取原创：isOriginal 必须为 true
-        queryConditions.isOriginal = true;
-      } else {
-        // 只获取非原创：isOriginal 为 false 或不存在
-        queryConditions.isOriginal = _.neq(true);
-      }
-      console.log('🔍 [getFollowingPosts] 添加isOriginal筛选条件:', isOriginal);
-    }
-
-    const [postsRes, totalRes] = await Promise.all([
-      watchRead('posts.page', db.collection('posts')
-        .where(queryConditions)
-        .orderBy('createTime', 'desc')
-        .skip(skip)
-        .limit(limit)
-        .get()),
-      watchRead('posts.count', db.collection('posts').where(queryConditions).count())
+    const query = () => db.collection('posts').where(conditions);
+    const [page, count] = await Promise.all([
+      timed('posts.page', query().orderBy('createTime', 'desc').orderBy('_id', 'desc')
+        .skip(skip).limit(includeTotal ? limit : limit + 1).get()),
+      includeTotal ? timed('posts.count', query().count()) : null
     ]);
-
-    const filteredPosts = postsRes.data.filter(post =>
-      !post.realAuthorOpenid || !blockedUserIds.includes(post.realAuthorOpenid)
-    );
+    const hasMore = includeTotal ? skip + page.data.length < count.total : page.data.length > limit;
+    const filteredPosts = page.data.slice(0, limit);
     const authorIds = [...new Set(filteredPosts.map(post => post._openid))];
     const [authorsRes, votedIds] = await Promise.all([
-      authorIds.length ? watchRead('users.authors', db.collection('users')
+      authorIds.length ? timed('users.authors', db.collection('users')
         .where({ _openid: _.in(authorIds) })
         .field({ _openid: true, nickName: true, avatarUrl: true, signatureUrl: true })
         .get()) : { data: [] },
-      watchRead('votes.page', readPageVotes(openid, filteredPosts))
+      timed('votes.page', readPageVotes(openid, filteredPosts))
     ]);
     const authorMap = new Map(authorsRes.data.map(author => [author._openid, author]));
     const posts = filteredPosts.map(post => {
@@ -161,23 +133,15 @@ exports.main = async (event, context) => {
       };
     });
 
-    if (event.rawImages !== true) await watchRead('media.urls', enrichCloudUrls(posts));
-    const hasMore = skip + posts.length < totalRes.total;
-
-    return {
-      success: true,
-      posts,
-      hasMore,
-      total: totalRes.total
-    };
-
+    if (event.rawImages !== true) await timed('media.urls', enrichCloudUrls(posts));
+    timing.ok = true;
+    timing.posts = posts.length;
+    return { success: true, posts, hasMore, ...(includeTotal ? { total: count.total } : {}) };
   } catch (error) {
-    console.error('获取关注的人帖子失败:', error);
-    return {
-      success: false,
-      message: '获取帖子失败',
-      error: error.message
-    };
+    timing.error = error.code || error.name;
+    return { success: false, message: '获取帖子失败', error: error.message };
+  } finally {
+    console.log('[getFollowingPosts]', JSON.stringify({ ...timing, ms: Date.now() - start }));
   }
 };
 

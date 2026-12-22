@@ -145,6 +145,8 @@ function memoryDb(initial, command, options = {}) {
               if(a[key] > b[key]) return direction;
               if(a[key] < b[key]) return -direction;
             }return 0;});
+            else if(stage.$skip!==undefined)joined=joined.slice(stage.$skip);
+            else if(stage.$addFields)joined=joined.map(row=>({...row,...Object.fromEntries(Object.entries(stage.$addFields).map(([k,v])=>[k,expr(v,row)]))}));
             else if(stage.$limit!==undefined)joined=joined.slice(0,stage.$limit);
             else if(stage.$project)joined=joined.map(item=>project(item,stage.$project));
             else throw Error('Unsupported lookup stage: '+JSON.stringify(stage));

@@ -132,6 +132,11 @@ export async function cloudCall(name, data = {}, options = {}) {
     const shouldInjectOpenId = typeof injectOpenId === 'boolean' ? injectOpenId : !['login', 'getOpenId', 'github-auth'].includes(name);
 
     const payload = ensureObject(data);
+    const monitorRead = ['getPostList', 'getMyProfileData', 'getFollowingPosts'].includes(name);
+    if (monitorRead && typeof uni !== 'undefined' && uni.getAppBaseInfo) {
+        const info = uni.getAppBaseInfo();
+        if (info?.appVersion) payload.clientVersion = info.appVersion;
+    }
     if (isLoginAuditRequest(name, payload)) {
         payload.clientInfo = collectLoginClientInfo();
     }
@@ -181,7 +186,7 @@ export async function cloudCall(name, data = {}, options = {}) {
 
     for (let attempt = 1; attempt <= totalAttempts; attempt += 1) {
         try {
-            const logPayload = Object.assign({}, payload);
+            const logPayload = monitorRead ? { page: payload.skip ? 'more' : 'first' } : Object.assign({}, payload);
             ['password', 'oldPassword', 'newPassword', 'confirmPassword', 'code', 'societyToken'].forEach(key => {
                 if (Object.prototype.hasOwnProperty.call(logPayload, key)) logPayload[key] = '***';
             });
@@ -193,10 +198,6 @@ export async function cloudCall(name, data = {}, options = {}) {
                 ['form', 'openid', 'note', 'reason', 'text'].forEach(key => {
                     if (Object.prototype.hasOwnProperty.call(logPayload, key)) logPayload[key] = '[redacted]';
                 });
-            }
-            if (name === 'getPostList' && payload.homeMix === true) {
-                delete logPayload.excludePostIds;
-                delete logPayload.previousPostIds;
             }
             console.log(`[cloudCall][${pageTag}] calling "${name}" (${attempt}/${totalAttempts})`, logPayload);
             const result = await invokeCloudFunction(method, {

@@ -5,8 +5,6 @@ const { createPostsDatabase, withPostResponse } = require('./_lib/posts');
 // 2. 修复了多余的大括号导致的语法错误
 // 3. 清理了未使用的 formatFavoritesForFolder 函数引用
 
-console.log('【profile云函数】=== 代码已更新修复版本 ===');
-
 // 云函数入口文件
 const cloud = require('wx-server-sdk');
 
@@ -39,31 +37,19 @@ function normalizeAppBackgroundMode(mode, backgroundUrl = '') {
 }
 
 // 云函数入口函数
+let firstCall = true;
 exports.main = async (event, context) => {
+  const start = Date.now();
+  const first = firstCall;
+  firstCall = false;
   const wxContext = cloud.getWXContext();
   const openid = resolveOpenId({ event, context, wxContext, preferEvent: true });
-
-  console.log('【profile云函数】openid获取:', {
-    eventOpenid: event.openid,
-    wxContextOpenid: wxContext.OPENID,
-    finalOpenid: openid
-  });
 
   if (!openid) {
     return buildNoOpenIdResponse('无法获取用户 openid，请重新登录');
   }
 
   const { skip = 0, limit = 20, action, originalOnly = false } = event;
-  console.log('【profile云函数】收到参数:', { skip, limit, action });
-  console.log('【profile云函数】将查询用户帖子，包括匿名帖子，用户openid:', openid);
-
-  if (action === 'createFavoriteFolder') {
-    console.log('【profile云函数】创建收藏夹参数:', {
-      folderName: event.folderName,
-      coverUrl: event.coverUrl,
-      openid
-    });
-  }
 
   const actionHandlers = {
     getFavoriteFolders: () => favoriteHandlers.getFavoriteFolders(openid),
@@ -78,10 +64,16 @@ exports.main = async (event, context) => {
     deleteDraft: () => draftHandlers.deleteDraft(openid, event.draftId)
   };
 
-  if (action && actionHandlers[action]) {
-    return await actionHandlers[action]();
+  if (action && Object.prototype.hasOwnProperty.call(actionHandlers, action)) {
+    try {
+      return await actionHandlers[action]();
+    } finally {
+      console.log('[profile]', { mode: action, first, ms: Date.now() - start });
+    }
   }
 
+  const timing = { mode: event.onlyProfile === true ? 'info' : 'posts', first,
+    page: skip ? 'more' : 'first', version: String(event.clientVersion || '').slice(0, 32), ok: false };
   try {
     let profileQuery = db.collection('users').aggregate()
       .match({ _openid: openid })
@@ -143,7 +135,6 @@ exports.main = async (event, context) => {
         appBackgroundUrl: 1,
         appBackgroundMode: 1,
         poemId: 1,
-        password: 1,
         phoneNumber: 1,
         showGrowthStats: 1,
         showNonOriginalPoems: 1,
@@ -152,6 +143,7 @@ exports.main = async (event, context) => {
       })
       .end();
 
+    timing.queryMs = Date.now() - start;
     if (profileData.list.length === 0) {
       return { success: false, message: 'User not found.' };
     }
@@ -169,7 +161,6 @@ exports.main = async (event, context) => {
       appBackgroundUrl: result.appBackgroundUrl,
       appBackgroundMode: normalizeAppBackgroundMode(result.appBackgroundMode, result.appBackgroundUrl),
       poemId: result.poemId,
-      password: result.password,
       phoneNumber: result.phoneNumber,
       showGrowthStats: result.showGrowthStats === true,
       showNonOriginalPoems: result.showNonOriginalPoems === true,
@@ -178,25 +169,6 @@ exports.main = async (event, context) => {
     userInfo.avatarUrl = await ensureUserDefaultAvatar({ db, openid, user: userInfo });
 
     let posts = result.posts || [];
-    console.log('【profile云函数】聚合后 posts 数量:', posts.length);
-
-    if (posts.length > 0) {
-      console.log('【profile云函数】第一个帖子关键字段:', {
-        _id: posts[0]._id,
-        _openid: posts[0]._openid,
-        title: posts[0].title,
-        isAnonymous: posts[0].isAnonymous
-      });
-    }
-
-    const directPosts = posts.filter(post => post._openid === openid);
-    const anonymousPosts = posts.filter(post => post.realAuthorOpenid === openid);
-    console.log('【profile云函数】帖子类型统计:', {
-      总数量: posts.length,
-      直接发布: directPosts.length,
-      匿名发布: anonymousPosts.length
-    });
-
     if (posts.length > 0) {
       posts = posts.map(post => ({
         ...post,
@@ -235,6 +207,7 @@ exports.main = async (event, context) => {
 
     const fileIDs = Array.from(fileIDSet);
 
+    const mediaStart = Date.now();
     if (fileIDs.length > 0) {
       try {
         const fileListResult = await cloud.getTempFileURL({ fileList: fileIDs });
@@ -265,7 +238,7 @@ exports.main = async (event, context) => {
           userInfo.appBackgroundUrl = urlMap.get(userInfo.appBackgroundUrl);
         }
       } catch (fileError) {
-        console.error('文件URL转换失败:', fileError);
+        timing.mediaFailed = true;
       }
     }
 
@@ -275,24 +248,26 @@ exports.main = async (event, context) => {
       authorAvatar: post.authorAvatar || post.authorAvatarSnapshot || userInfo.avatarUrl || ''
     }));
 
-    console.log('【profile云函数】最终返回 posts 数量:', posts.length);
 
     userInfo.appBackgroundMode = normalizeAppBackgroundMode(userInfo.appBackgroundMode, userInfo.appBackgroundUrl);
 
+    timing.mediaMs = Date.now() - mediaStart;
+    timing.posts = posts.length;
+    timing.ok = true;
     return {
       success: true,
       userInfo,
       posts
     };
   } catch (e) {
-    console.error(e);
+    timing.error = e.code || e.name;
     return {
       success: false,
       error: e
     };
+  } finally {
+    console.log('[profile]', { ...timing, ms: Date.now() - start });
   }
 };
-
-// 收藏功能相关函数
 
 exports.main = withPostResponse(exports.main);

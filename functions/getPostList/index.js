@@ -145,8 +145,7 @@ async function getLikedPostIds(db, openid) {
     const ids = result.list.length ? result.list[0].ids : [];
     return { ids: ids.slice(0, limit), complete: ids.length <= limit };
   } catch (error) {
-    console.warn('[getPostList] 查询已赞历史失败，单独获取本页点赞', error);
-    return { ids: [], complete: false };
+    return { ids: [], complete: false, failed: true };
   }
 }
 
@@ -176,17 +175,20 @@ async function readPageVotes(openid, posts) {
       .get();
     return new Set(res.data.map(item => item.postId));
   } catch (error) {
-    console.error('❌ [getPostList] 批量查询点赞记录失败:', error);
-    return new Set();
+    return null;
   }
 }
 
-// 云函数入口函数
+let firstCall = true;
 exports.main = async (event, context) => {
-  const { excludePostIds, previousPostIds, ...queryParams } = event;
-  console.log('🔍 [getPostList] ========== 云函数开始执行 ==========');
-  console.log('🔍 [getPostList] 接收到的参数:', JSON.stringify(queryParams, null, 2));
-  
+  const start = Date.now();
+  const { excludePostIds, previousPostIds } = event;
+  const timings = {
+    first: firstCall, version: String(event.clientVersion || '').slice(0, 32),
+    page: event.skip ? 'more' : previousPostIds && previousPostIds.length ? 'refresh' : 'first',
+    rawImages: event.rawImages === true, ok: false
+  };
+  firstCall = false;
   const wxContext = cloud.getWXContext();
   const wxCtxOpenid = wxContext.OPENID;
   const eventOpenid = event.openid;
@@ -195,23 +197,6 @@ exports.main = async (event, context) => {
   const { skip = 0, limit = 10, isPoem, isOriginal, isDiscussion, tag = '', author = '', excludeAnonymous = false, includeActivity = false, activityId = '', homeRanking = false } = event;
   const safeActivityId = typeof activityId === 'string' ? activityId.trim() : '';
   const isActivityQuery = includeActivity === true && !!safeActivityId;
-
-  console.log('🔍 [getPostList] 解析参数:', {
-    eventOpenid: eventOpenid ? 'provided' : 'missing',
-    wxCtxOpenid: wxCtxOpenid ? 'provided' : 'missing',
-    chosenOpenidSource: eventOpenid ? 'event.openid' : 'wxContext.OPENID',
-    chosenOpenidExists: !!openid,
-    skip,
-    limit,
-    isPoem,
-    isOriginal,
-    isDiscussion,
-    tag,
-    author,
-    excludeAnonymous,
-    includeActivity,
-    activityId: safeActivityId
-  });
 
   if (!openid) {
     console.error('❌ [getPostList] 无法获取用户 openid');
@@ -251,18 +236,23 @@ exports.main = async (event, context) => {
   */
 
   try {
-    console.log('🔍 [getPostList] 开始构建查询');
 
-    // 获取被屏蔽的用户ID列表（使用缓存）
+    const hasFilter = isPoem !== undefined || isOriginal !== undefined || isDiscussion !== undefined || tag || author || includeActivity === true || !!safeActivityId;
+    const enableHomeRanking = homeRanking === true && !hasFilter;
+    const enableHomeMix = event.homeMix === true && enableHomeRanking && !excludeAnonymous
+      && (skip === 0 || Array.isArray(excludePostIds));
+    const enableRandomMix = !hasFilter && !enableHomeRanking;
+    const isUnfilteredOriginalFeed = isPoem === true && isOriginal === true
+      && isDiscussion === undefined && !tag && !author && !includeActivity && !safeActivityId;
     let blockedUserIds = [];
-    try {
+    async function loadBlockedUsers() {
+      const before = Date.now();
       const getBlockedUserIds = require('./_lib/get-blocked-user-ids');
       blockedUserIds = await getBlockedUserIds(openid, db);
-      console.log('🔍 [getPostList] 被屏蔽的用户数量:', blockedUserIds.length);
-    } catch (blockError) {
-      console.error('❌ [getPostList] 获取屏蔽列表失败:', blockError);
+      timings.blocksMs = Date.now() - before;
+      return blockedUserIds;
     }
-
+    if (!enableHomeMix || event.homeRandom === true) await loadBlockedUsers();
     let query = db.collection('posts').aggregate();
 
     // 构建筛选条件
@@ -292,7 +282,6 @@ exports.main = async (event, context) => {
         // 只获取非诗歌：isPoem 为 false 或不存在（$ne: true 会匹配 false、null 和不存在的字段）
         matchConditions.isPoem = _.neq(true);
       }
-      console.log('🔍 [getPostList] 添加isPoem筛选条件:', isPoem);
     }
 
     // 如果指定了 isOriginal 参数，添加原创筛选条件
@@ -304,14 +293,12 @@ exports.main = async (event, context) => {
         // 只获取非原创：isOriginal 为 false 或不存在（$ne: true 会匹配 false、null 和不存在的字段）
         matchConditions.isOriginal = _.neq(true);
       }
-      console.log('🔍 [getPostList] 添加isOriginal筛选条件:', isOriginal);
     }
 
     // 如果指定了 tag 参数，添加标签筛选条件
     if (tag) {
       matchConditions.tags = tag;  // 匹配包含该标签的文档
       matchConditions['tags.0'] = { $exists: true };  // 确保 tags 数组至少有一个元素
-      console.log('🔍 [getPostList] 添加tag筛选条件:', tag);
     }
 
     // 如果指定了 isDiscussion 参数，添加讨论筛选条件
@@ -323,28 +310,23 @@ exports.main = async (event, context) => {
         // 只获取非讨论：isDiscussion 为 false 或不存在（$ne: true 会匹配 false、null 和不存在的字段）
         matchConditions.isDiscussion = _.neq(true);
       }
-      console.log('🔍 [getPostList] 添加isDiscussion筛选条件:', isDiscussion);
     }
 
     if (excludeAnonymous === true) {
       matchConditions.isAnonymous = _.neq(true);
-      console.log('🔍 [getPostList] 排除匿名帖子');
     }
     
     // 按诗人（作者）筛选
     if (author && author.trim()) {
       matchConditions.author = author.trim();
-      console.log('🔍 [getPostList] 添加author筛选条件:', author);
     }
     
     // 过滤被屏蔽用户的帖子（查询阶段先过滤 _openid，结果处理阶段再过滤 realAuthorOpenid）
     if (blockedUserIds.length > 0) {
       // 在查询阶段过滤普通帖子的 _openid
       matchConditions._openid = _.nin(blockedUserIds);
-      console.log('🔍 [getPostList] 添加屏蔽用户过滤条件（_openid），被屏蔽用户数:', blockedUserIds.length);
     }
 
-    console.log('🔍 [getPostList] 最终筛选条件:', JSON.stringify(matchConditions, null, 2));
 
     // 如果有筛选条件，应用 match
     if (Object.keys(matchConditions).length > 0) {
@@ -370,16 +352,14 @@ exports.main = async (event, context) => {
       });
     }
 
-    const hasFilter = isPoem !== undefined || isOriginal !== undefined || isDiscussion !== undefined || tag || author || includeActivity === true || !!safeActivityId;
-    const enableHomeRanking = homeRanking === true && !hasFilter;
-    const enableHomeMix = event.homeMix === true && enableHomeRanking && !excludeAnonymous
-      && (skip === 0 || Array.isArray(excludePostIds));
-    const enableRandomMix = !hasFilter && !enableHomeRanking;
-    const isUnfilteredOriginalFeed = isPoem === true && isOriginal === true
-      && isDiscussion === undefined && !tag && !author && !includeActivity && !safeActivityId;
-    
     let posts = [];
+    const queryStart = Date.now();
+    timings.mode = enableHomeMix ? (event.homeRandom === true ? 'random' : 'mix')
+      : isUnfilteredOriginalFeed ? (event.randomPoems === true ? 'randomPoems' : 'original')
+      : enableHomeRanking ? 'rank' : enableRandomMix ? 'legacy' : isActivityQuery ? 'activity' : 'filter';
     let knownVotes = null;
+    const checkedIds = new Set();
+    const confirmedVotes = new Set();
     let timeOrderedPosts = []; // 在外层声明，便于在日志输出时使用
     let randomPosts = []; // 在外层声明，便于在日志输出时使用
     
@@ -397,10 +377,28 @@ exports.main = async (event, context) => {
       const selectPosts = enableHomeMix ? selectHomePosts : selectPoems;
       posts = await selectPosts(db, feedConditions, {
         skip, limit, excludePostIds: excludePostIds || [], previousPostIds,
+        timings, loadBlockedUsers,
         async loadLikedPostIds() {
+          const historyStart = Date.now();
           const history = await getLikedPostIds(db, openid);
+          timings.historyMs = Date.now() - historyStart;
+          timings.history = history.failed ? 'failed' : history.complete ? 'complete' : 'partial';
           if (history.complete) knownVotes = new Set(history.ids);
-          return history.ids;
+          return history;
+        },
+        async verifyVotes(candidates) {
+          const ids = [...new Set(candidates.map(post => post._id))].filter(id => !checkedIds.has(id));
+          if (ids.length) {
+            const votes = await readPageVotes(openid, ids.map(_id => ({ _id })));
+            timings.checks = (timings.checks || 0) + 1;
+            if (!votes) {
+              timings.votesFailed = true;
+              return null;
+            }
+            ids.forEach(id => checkedIds.add(id));
+            votes.forEach(id => confirmedVotes.add(id));
+          }
+          return confirmedVotes;
         }
       });
     } else if (enableHomeRanking) {
@@ -562,10 +560,17 @@ exports.main = async (event, context) => {
     // 确保返回的帖子数量不超过 limit
     posts = posts.slice(0, limit);
 
-    const [authorSignatureMap, voterMap] = await Promise.all([
+    timings.selectMs = Date.now() - queryStart;
+    const enrichStart = Date.now();
+    const missingVotes = knownVotes ? [] : posts.filter(post => !checkedIds.has(post._id));
+    const [authorSignatureMap, pageVotes] = await Promise.all([
       readMissingSignatures(posts),
-      knownVotes || readPageVotes(openid, posts)
+      readPageVotes(openid, missingVotes)
     ]);
+    const voterMap = knownVotes || confirmedVotes;
+    if (pageVotes) pageVotes.forEach(id => voterMap.add(id));
+    else timings.votesFailed = true;
+    timings.enrichMs = Date.now() - enrichStart;
 
     // 处理帖子数据，并再次过滤被屏蔽用户（双重保险）
     let processedPosts = posts.map(post => {
@@ -640,6 +645,7 @@ exports.main = async (event, context) => {
       urlsToCheck.forEach(url => fileIDs.add(url));
     });
 
+    const mediaStart = Date.now();
     if (event.rawImages !== true && fileIDs.size > 0) {
       try {
         const fileListResult = await cloud.getTempFileURL({ fileList: Array.from(fileIDs) });
@@ -669,31 +675,20 @@ exports.main = async (event, context) => {
           }
         });
       } catch (fileError) {
-        console.error('❌ [getPostList] 图片URL转换失败:', fileError);
+        timings.mediaFailed = true;
       }
     }
 
-    console.log('✅ [getPostList] ========== 云函数执行完成 ==========');
-    console.log('✅ [getPostList] 返回帖子数量:', processedPosts.length);
-    if (processedPosts.length > 0) {
-      console.log('✅ [getPostList] 前3个帖子时间:', processedPosts.slice(0, 3).map(p => ({
-        id: p._id,
-        createTime: p.createTime
-      })));
-    }
-
+    timings.mediaMs = Date.now() - mediaStart;
+    timings.posts = processedPosts.length;
+    timings.ok = true;
     return {
       success: true,
       posts: processedPosts
     };
 
   } catch (e) {
-    console.error('❌ [getPostList] 云函数执行失败:', e);
-    console.error('❌ [getPostList] 错误详情:', {
-      message: e.message,
-      stack: e.stack,
-      name: e.name
-    });
+    timings.error = e.code || e.name;
     return {
       success: false,
       error: {
@@ -701,6 +696,8 @@ exports.main = async (event, context) => {
         stack: e.stack
       }
     };
+  } finally {
+    console.log('[getPostList]', JSON.stringify({ ...timings, ms: Date.now() - start }));
   }
 };
 

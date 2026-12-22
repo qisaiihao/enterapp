@@ -50,6 +50,10 @@ function applyUnreadCount(count) {
 function ensureEventBridge() {
   if (eventsBound || typeof uni === 'undefined' || !uni.$on) return;
   uni.$on(EVENTS.UNREAD_CHANGED, (payload = {}) => {
+    if (payload.refresh) {
+      refreshUnreadCount();
+      return;
+    }
     if (payload.cleared) {
       // 其他实例/分包完成“全部已读”后，本实例短期内不再回源，避免旧数据把红点重新点亮
       initialized = true;

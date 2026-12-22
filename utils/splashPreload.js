@@ -33,12 +33,16 @@ function clonePosts(posts) {
 }
 
 function hasPendingRefresh() {
-  return FEED_REFRESH_KEYS.some(key => uni.getStorageSync(key));
+  return !!uni.getStorageSync('shouldRefreshBlockedPoems') || FEED_REFRESH_KEYS.some(key => uni.getStorageSync(key));
 }
 
 /** 在请求之前消费刷新标记；请求期间新产生的标记留给下一轮处理。 */
 export function consumePoemSquareRefresh() {
   const flags = consumeFeedRefreshFlags();
+  if (uni.getStorageSync('shouldRefreshBlockedPoems')) {
+    uni.removeStorageSync('shouldRefreshBlockedPoems');
+    flags.shouldRefreshMountain = true;
+  }
   // 从旧入口直达读诗时也要检查账号，发布后的刷新仍属于当前账号。
   const account = getOpenid();
   const accountChanged = !!feedAccount && feedAccount !== account;

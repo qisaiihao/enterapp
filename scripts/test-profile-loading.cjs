@@ -93,10 +93,33 @@ function runtime() {
     await Promise.all(tasks);
     calls.length = 0;
   }
-  return { clock, storage, calls, app, api, page, pending, settleContent, seed, writes };
+  return { clock, storage, calls, app, api, cacheManager, page, pending, settleContent, seed, writes };
 }
 const makePosts = prefix => Array.from({ length: 5 }, (_, i) => ({ _id: `${prefix}-${i}`, _openid: 'me', title: prefix }));
 const ids = posts => Array.from(posts, post => post._id);
+
+async function testProfileRedaction() {
+  const { api, cacheManager, calls, pending } = runtime();
+  const fields = { nickName: '诗友', password: 'old-field' };
+  const info = cacheManager.namespace('me:info');
+  const display = cacheManager.namespace('me:display:v1');
+  info.set('user:me', { ...fields }, { ttlMs: 5000 });
+  display.set('header:user:me', { userId: 'me', value: { ...fields } }, { ttlMs: 5000 });
+  const check = user => {
+    assert.equal(user.nickName, fields.nickName);
+    assert.equal('password' in user, false);
+  };
+  check(api.getCachedMyProfile().userInfo);
+  check(await api.getMyInfo());
+  check(info.get('user:me'));
+  check(display.get('header:user:me').value);
+  assert.equal(calls.length, 0);
+  const result = api.getMyInfo(null, { forceRefresh: true });
+  await drain();
+  pending('header')[0].resolve({ userInfo: fields });
+  check(await result);
+  check(api.getCachedMyProfile().userInfo);
+}
 
 async function testCachedFirstAndIndependentFollowers() {
   const app = runtime();
@@ -320,7 +343,7 @@ async function testLogoutClearsVisibleData() {
 }
 
 (async () => {
-  for (const test of [testCachedFirstAndIndependentFollowers, testSessionAndFailure,
+  for (const test of [testProfileRedaction, testCachedFirstAndIndependentFollowers, testSessionAndFailure,
     testLatestResponseAndUnload, testAccountIsolationAndInvalidation, testLogoutClearsVisibleData, testFollowingAndWeeklyCache]) {
     await test(); console.log(`PASS ${test.name}`);
   }

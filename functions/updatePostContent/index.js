@@ -47,6 +47,7 @@ exports.main = async (event, context) => {
   const openid = event.openid || wxContext.OPENID;
   const postId = event.postId;
   const input = event.data || {};
+  const start = Date.now();
 
   if (!openid || !postId) {
     return {
@@ -252,6 +253,9 @@ exports.main = async (event, context) => {
 
     const submittedContentKeys = ['title', 'content', 'tags', 'author', 'creationLocation', 'anonymousAuthorName', 'highlightSentence', 'highlightLines', 'seriesCoverHighlight', 'sentenceGroups', 'discussionSentences', 'seriesBlocks', 'seriesCoverImage', 'fileIDs', 'originalFileIDs'];
     if (submittedContentKeys.some(key => input[key] !== undefined)) {
+      const auditStart = Date.now();
+      const images = Array.isArray(input.originalFileIDs) && input.originalFileIDs.length
+        ? input.originalFileIDs : updateData.imageUrls;
       const moderationFailure = await moderateBeforeWrite(cloud, {
         title: updateData.title,
         content: updateData.content,
@@ -266,8 +270,11 @@ exports.main = async (event, context) => {
         discussionSentences: updateData.discussionSentences,
         seriesBlocks: updateData.seriesBlocks,
         seriesCoverImage: updateData.seriesCoverImage,
-        images: Array.isArray(input.originalFileIDs) && input.originalFileIDs.length
-          ? input.originalFileIDs : updateData.imageUrls
+        images
+      });
+      console.log('[post-edit] audit', {
+        images: Array.isArray(images) ? images.length : 0, auditMs: Date.now() - auditStart,
+        result: moderationFailure ? moderationFailure.code : 'PASS'
       });
       if (moderationFailure) {
         if (!['CONTENT_BLOCKED', 'REVIEW_REQUIRED'].includes(moderationFailure.code)) return moderationFailure;
@@ -282,7 +289,9 @@ exports.main = async (event, context) => {
     }
 
     // 执行更新：只更新指定字段，保留 votes、commentCount 等其他字段
+    const writeStart = Date.now();
     await db.collection('posts').doc(postId).update({ data: updateData });
+    const writeMs = Date.now() - writeStart;
 
     const newActivityId = post.isActivityPost === true
       ? String(post.activityId || '')
@@ -323,6 +332,7 @@ exports.main = async (event, context) => {
       }
     }
     
+    console.log('[post-edit] saved', { writeMs, totalMs: Date.now() - start });
     return { success: true, postId, updateFields: Object.keys(updateData) };
   } catch (e) {
     console.error('【updatePostContent】更新失败:', e);

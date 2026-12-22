@@ -216,16 +216,17 @@ exports.main = async (event, context) => {
       ...saved.comment, parentId: saved.comment.parentId || null,
       replyToAuthorName: saved.comment.replyToAuthorName || null, liked: false, canDelete: true, replies: []
     };
-    let notifyMs;
+    let notifyMs, mediaMs;
     const [urlMap] = await Promise.all([
-      buildTempUrlMap([returnComment.authorAvatar, ...returnComment.imageUrls, ...returnComment.originalImageUrls]),
+      buildTempUrlMap([returnComment.authorAvatar, ...returnComment.imageUrls, ...returnComment.originalImageUrls])
+        .then(map => { mediaMs = Date.now() - savedAt; return map; }),
       notifyAuthor(saved).catch(error => console.error('[addComment] notify failed', error.code || error.name))
         .then(() => { notifyMs = Date.now() - savedAt; })
     ]);
     console.log('[addComment] saved', {
       reply: !!parentId, images: sanitizedImageUrls.length, replayed: saved.replayed,
       prepareMs: writeStart - started, auditMs, writeMs: savedAt - writeStart,
-      notifyMs, totalMs: Date.now() - started
+      notifyMs, mediaMs, notifyWaitMs: Math.max(0, notifyMs - mediaMs), totalMs: Date.now() - started
     });
 
     if (urlMap.size > 0) {

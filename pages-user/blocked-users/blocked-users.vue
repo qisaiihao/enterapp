@@ -36,8 +36,6 @@
 <script>
 import RelationUserList from '@/components/relation/user-list.vue';
 import { getBlockedList, toggleBlockRelation } from '../../api-cache/relation.js';
-import { invalidateHomePosts } from '../../api-cache/home-posts.js';
-import { clearDiscoverCache } from '../../api-cache/discover.js';
 
 export default {
     components: {
@@ -159,13 +157,6 @@ export default {
                                 // 如果列表为空且还有更多数据，尝试加载
                                 if (list.length === 0 && this.hasMore) {
                                     this.loadBlockedUsers();
-                                }
-                                // 清除相关缓存
-                                try {
-                                    invalidateHomePosts({});
-                                    clearDiscoverCache();
-                                } catch (cacheError) {
-                                    console.error('清除缓存失败:', cacheError);
                                 }
                             } else {
                                 uni.showToast({

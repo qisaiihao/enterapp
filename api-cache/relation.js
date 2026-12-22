@@ -1,3 +1,5 @@
+import cacheManager from '@/cache/core/manager.js';
+import { setRefreshFlag } from '@/utils/refresh-flags.js';
 import { createActionCaller } from './_shared/cloud-wrapper.js';
 
 const callFollowAction = createActionCaller({
@@ -140,6 +142,12 @@ async function toggleBlockRelation({ targetOpenid, context, pageTag } = {}) {
     fallbackMessage: '操作失败'
   });
 
+  // 屏蔽同时影响普通帖、诗歌、关注流和关注作者栏。
+  for (const name of ['posts:list', 'posts:discover', 'following:posts', 'poems:following', 'following:users']) {
+    cacheManager.namespace(name, { persistent: true }).clear();
+  }
+  setRefreshFlag('shouldRefreshBlockedFeeds');
+  setRefreshFlag('shouldRefreshBlockedPoems');
   return {
     isBlocked: !!result.isBlocked
   };

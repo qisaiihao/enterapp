@@ -33,6 +33,14 @@ async function main() {
         database: () => ({ collection: () => ({ where: () => ({ get: async () => ({ data: [user] }) }) }) }),
         async callFunction({ name, data = {} }) {
           if (name === 'login') return { result: { openid: user._openid } };
+          if (name === 'getFollowingPosts') {
+            state.calls.push('following');
+            state.includeTotal = data.includeTotal;
+            return { result: { success: true, hasMore: false, posts: Array.from({ length: 10 }, (_, i) => ({
+              _id: 'f' + i, _openid: 'poet', authorName: '诗友', content: '关注正文' + i,
+              authorAvatar: '/static/images/seed.png', votes: 0, createTime: Date.now()
+            })) } };
+          }
           if (name === 'getDiscussionPosts') {
             if (++state.discussions === 1) return { result: { success: false, message: 'offline' } };
             return { result: { success: true, posts: [{ _id: 'discussion', title: '重试后讨论', content: '已恢复', isDiscussion: true }] } };
@@ -79,6 +87,11 @@ async function main() {
     console.log({ poem, home });
     await page.waitForSelector('.post-item .post-image', { visible: true });
     await page.waitForFunction(() => document.querySelector('.post-image img')?.naturalWidth > 0);
+    await page.click('.page-tabs-wrapper .tab-item:nth-child(2)');
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('uni-swiper-item')).some(item =>
+      item.textContent.includes('关注正文9') && item.querySelector('.end-tip')));
+    assert.equal(await page.evaluate(() => feedTest.includeTotal), false);
+    assert.equal(await page.evaluate(() => feedTest.calls.filter(kind => kind === 'following').length), 1);
     await page.click('.page-tabs-wrapper .tab-item:nth-child(3)');
     await page.waitForSelector('.feed-retry', { visible: true });
     await page.waitForFunction(() => {

@@ -26,7 +26,12 @@ function displayKey(kind, userId, pageSize = 10, originalOnly = false) {
 export function getCachedMyProfile({ pageSize = 10, originalOnly = false } = {}) {
   const userId = getOpenid();
   if (!userId) return {};
-  const header = nsProfileDisplay.get(displayKey('header', userId));
+  const headerKey = displayKey('header', userId);
+  const header = nsProfileDisplay.get(headerKey);
+  if (header?.value && 'password' in header.value) {
+    delete header.value.password;
+    nsProfileDisplay.update(headerKey, () => header);
+  }
   const posts = nsProfileDisplay.get(displayKey('posts', userId, pageSize, originalOnly));
   const followers = nsProfileDisplay.get(displayKey('followers', userId));
   return {
@@ -66,6 +71,7 @@ export async function getMyInfo(context, { forceRefresh = false, firstPage } = {
       ));
       let user = { ...(result.userInfo || result.profile || result.data || {}), ...(userId ? { _openid: userId } : {}) };
 
+      delete user.password;
       try {
         const av = user && user.avatarUrl;
         if (typeof av === 'string' && av.startsWith('cloud://')) {
@@ -93,6 +99,10 @@ export async function getMyInfo(context, { forceRefresh = false, firstPage } = {
     { ttlMs: PROFILE_TTL_MS, swrMs: PROFILE_SWR_MS }
   );
   if (userId !== getOpenid()) throw new Error('个人资料账号已切换');
+  if (user && 'password' in user) {
+    delete user.password;
+    nsMyInfo.update(key, () => user);
+  }
   // 必须在读取缓存/网络之后合并：包含返回主页 onShow 强刷和保存前的迟到响应。
   // 云文件链接按文件 ID 复用，不为头像再次查询用户资料。
   while (userId && userId === getOpenid()) {

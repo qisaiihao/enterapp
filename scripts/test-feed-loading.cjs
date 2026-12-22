@@ -9,7 +9,7 @@ function fixture() {
     setStorageSync(key, value) { storage.set(key, value); },
     removeStorageSync(key) { storage.delete(key); }
   };
-  const base = { ...clock.globals, uni };
+  const base = { ...clock.globals, uni, getOpenid: () => 'viewer' };
   const cacheManager = load('cache/core/manager.js', base);
   const { buildCacheKey } = load('cache/core/key-builder.js', {}, ['buildCacheKey']);
   const fileUrlCache = load('cache/core/file-url.js', { ...base, cacheManager });
@@ -98,6 +98,51 @@ async function testLinkTimeout() {
   assert.equal(await fileUrlCache.getTempUrl('cloud://a'), 'https://new');
 }
 
+async function testBlockInvalidation() {
+  const { base } = fixture();
+  const keys = ['posts:list', 'posts:discover', 'following:posts', 'poems:following', 'following:users'];
+  const flags = new Set();
+  const { toggleBlockRelation } = load('api-cache/relation.js', {
+    ...base, createActionCaller: () => async () => ({ isBlocked: true }),
+    setRefreshFlag: name => flags.add(name)
+  }, ['toggleBlockRelation']);
+  for (const key of keys) base.cacheManager.namespace(key).set('old', [1]);
+  await toggleBlockRelation({ targetOpenid: 'poet' });
+  for (const key of keys) assert.equal(base.cacheManager.namespace(key).get('old'), undefined);
+  assert.ok(flags.has('shouldRefreshBlockedFeeds') && flags.has('shouldRefreshBlockedPoems'));
+}
+
+async function testFollowingPagination() {
+  for (const [file, name] of [['following', 'getFollowingPosts'], ['poems', 'getFollowingPoems']]) {
+    const { base } = fixture();
+    const calls = [];
+    let viewer = 'a';
+    const delayed = deferred();
+    const api = load('api-cache/' + file + '.js', {
+      ...base, getOpenid: () => viewer,
+      cloudCall: async (_, data) => {
+        calls.push(data);
+        assert.equal(data.includeTotal, false);
+        assert.equal(data.isPoem, file === 'poems' ? true : undefined);
+        if (data.filterByUserId === 'pending') return delayed.promise;
+        return { result: { success: true, hasMore: false,
+          posts: Array.from({ length: 10 }, (_, i) => ({ _id: viewer + i })) } };
+      }
+    }, [name]);
+    const a = await api[name]();
+    assert.equal(a.posts.length, 10);
+    assert.equal(a.hasMore, false, '完整末页不再额外请求空页');
+    assert.equal((await api[name]()).posts[0]._id, 'a0');
+    const waiting = api[name]({ filterByUserId: 'pending' });
+    await drain();
+    viewer = 'b';
+    assert.equal((await api[name]()).posts[0]._id, 'b0');
+    delayed.resolve({ result: { success: true, posts: [{ _id: 'a' }], hasMore: false } });
+    assert.equal((await waiting).posts.length, 0);
+    assert.equal(calls.length, 3);
+  }
+}
+
 async function testTimeoutAndRetry() {
   for (const [file, name] of [['home-posts', 'getHomePosts'], ['following', 'getFollowingPosts'],
     ['discussion', 'getDiscussionPosts'], ['poems', 'getFollowingPoems']]) {
@@ -114,16 +159,20 @@ async function testTimeoutAndRetry() {
     const api = load('api-cache/' + file + '.js', { ...base, cloudCall,
       callCloudAndUnwrap: async (...args) => (await cloudCall(...args)).result
     }, [name]);
+    async function readPosts() {
+      const result = await api[name]();
+      return file === 'following' || file === 'poems' ? result.posts : result;
+    }
     const first = api[name]().catch(error => error.code);
     const second = api[name]().catch(error => error.code);
     await clock.tick(8000);
     assert.equal(await first, 'TIMEOUT');
     assert.equal(await second, 'TIMEOUT');
     assert.equal(calls, 1);
-    assert.equal((await api[name]())[0]._id, 'new');
+    assert.equal((await readPosts())[0]._id, 'new');
     late.resolve({ result: { success: true, posts: [{ _id: 'old' }] } });
     await drain();
-    assert.equal((await api[name]())[0]._id, 'new');
+    assert.equal((await readPosts())[0]._id, 'new');
     assert.equal(calls, 2);
   }
 }
@@ -132,7 +181,7 @@ async function testTimeoutAndRetry() {
   // 假时钟下悬挂的 Promise 不会保持 Node 进程存活，需要显式检测。
   const watchdog = setTimeout(() => { throw Error('信息流任务没有结算'); }, 10000);
   try {
-    for (const test of [testSelectiveStorage, testLateMedia, testLinkTimeout, testTimeoutAndRetry]) {
+    for (const test of [testSelectiveStorage, testLateMedia, testLinkTimeout, testBlockInvalidation, testFollowingPagination, testTimeoutAndRetry]) {
       await test();
       console.log('PASS ' + test.name);
     }

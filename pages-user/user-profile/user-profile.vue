@@ -402,8 +402,6 @@ import favoriteRefresh from '@/mixins/favoriteRefresh.js';
 import { captureFavoriteRead } from '@/cache/favorites.js';
 import postGalleryMixin from '../../mixins/postGallery.js';
 import fileUrlCache from '../../_utils/file-url-cache.js';
-import { invalidateHomePosts } from '../../api-cache/home-posts.js';
-import { clearDiscoverCache } from '../../api-cache/discover.js';
 const PAGE_SIZE = 5;
 const USER_PROFILE_FULL_BACKGROUND_THEME_VARS = Object.freeze({
     '--app-post-wrapper-bg': 'linear-gradient(90deg, rgba(235, 200, 141, 0.05) 0%, rgba(255, 255, 255, 0) 100%)',
@@ -1212,30 +1210,10 @@ export default {
                                     isBlocked: !!result.isBlocked
                                 });
                                 uni.showToast({
-                                    title: result.isBlocked ? '屏蔽成功，请刷新广场页面' : '已取消屏蔽',
+                                    title: result.isBlocked ? '屏蔽成功' : '已取消屏蔽',
                                     icon: 'success',
                                     duration: 2000
                                 });
-
-                                // 屏蔽/取消屏蔽后，清除相关缓存
-                                try {
-                                    invalidateHomePosts({}); // 清除首页缓存
-                                    clearDiscoverCache(); // 清除发现页缓存
-
-                                    // 如果屏蔽成功，延迟提示用户刷新
-                                    if (result.isBlocked) {
-                                        setTimeout(() => {
-                                            uni.showModal({
-                                                title: '屏蔽成功',
-                                                content: '该用户的帖子和诗歌将不再显示。请下拉刷新广场页面查看效果。',
-                                                showCancel: false,
-                                                confirmText: '知道了'
-                                            });
-                                        }, 500);
-                                    }
-                                } catch (cacheError) {
-                                    console.error('清除缓存失败:', cacheError);
-                                }
 
                                 // 如果取消屏蔽，刷新页面数据
                                 if (!result.isBlocked) {

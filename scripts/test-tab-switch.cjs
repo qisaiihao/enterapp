@@ -515,11 +515,13 @@ async function testCachedFirstFrame() {
   const processing = deferred();
   const index = load('pages/index/index.vue', { ...base, ...home, cacheManager,
     processPostListSync: list => list.map(post => ({ ...post })), hydrateTempUrls: () => processing.promise });
-  const indexPage = { showNormalPostsOnly: true, setData(value) { Object.assign(this, value); } };
+  const indexPage = { showNormalPostsOnly: true, markHomeReadable: index.methods.markHomeReadable,
+    pageLoadStartTime: Date.now(), swiperCurrent: 0, $nextTick: fn => fn(), setData(value) { Object.assign(this, value); } };
   index.methods.getIndexData.call(indexPage);
   assert.equal(indexPage.isLoading, false, '首页首帧不等待异步图片地址转换');
   assert.equal(indexPage.homeHasEverLoaded, true);
   assert.equal(indexPage.postList[0]._id, 'one');
+  assert.equal(indexPage._homeReadable, true, '缓存首屏也记录正文可读时间');
   await drain();
   assert.equal(indexPage.postList.length, 1, '异步处理未完成时保留缓存内容');
   processing.resolve(posts); await drain();

@@ -60,35 +60,78 @@ async function randomHomePosts(db, baseFilter, options) {
 }
 
 async function mixedHomePosts(db, baseFilter, options) {
-  const { size, used, query, fillFromPrevious } = homePostCandidates(db, baseFilter, options);
+  const initial = homePostCandidates(db, baseFilter, options);
+  const { size } = initial;
   const groups = Math.floor(size / 10);
   const latestSize = size - groups * 4;
-  // 最新位不依赖点赞记录，只有高赞位和随机位需要排除已点赞帖子。
-  const [latest, likedIds] = await Promise.all([
-    rankedHomePosts(query(), { limit: latestSize }),
-    groups ? options.loadLikedPostIds() : []
+  const timings = options.timings;
+  const start = Date.now();
+  const [rankedPosts, history, blocked] = await Promise.all([
+    rankedHomePosts(initial.query(), { limit: latestSize }).then(rows => {
+      timings.rankMs = Date.now() - start;
+      return rows;
+    }),
+    groups ? options.loadLikedPostIds() : null,
+    options.loadBlockedUsers()
   ]);
+
+  // 时间位和屏蔽关系并行读取。筛掉作者后，后续所有推荐、补位和回填都使用相同范围。
+  const { used, query, fillFromPrevious } = blocked.length ? homePostCandidates(db, {
+    $and: [baseFilter, { _openid: db.command.nin(blocked), realAuthorOpenid: db.command.nin(blocked) }]
+  }, options) : initial;
+  let latest = rankedPosts;
+  if (blocked.length && latest.some(post => blocked.includes(post._openid) || blocked.includes(post.realAuthorOpenid))) {
+    timings.reranked = true;
+    latest = await rankedHomePosts(query(), { limit: latestSize });
+  }
   if (latest.length < latestSize || !groups) return fillFromPrevious(latest, rankedHomePosts);
-  const liked = validPostIds(likedIds);
+  const liked = validPostIds(history.ids);
   latest.forEach(post => used.add(post._id));
 
-  // 每组多抽一条，足以抵消和高赞位的重叠。高赞位优先，随机位保留抽样顺序。
-  const [hot, samples] = await Promise.all([
-    query(false, liked).match({ votes: db.command.gt(0) })
-      .sort({ votes: -1, createTime: -1, _id: -1 }).limit(groups).end()
-      .then(result => result.list || [])
-      .catch(error => {
-        console.warn('[getPostList] 广场高赞查询失败，使用其他帖子补齐', error);
-        return [];
-      }),
-    sampleHomePosts(query(false, liked), { limit: groups * 4 }).catch(error => {
-      console.warn('[getPostList] 广场随机抽样失败，使用其他帖子补齐', error);
-      return [];
-    })
-  ]);
-  hot.forEach(post => used.add(post._id));
-  const random = samples.filter(post => !used.has(post._id)).slice(0, groups * 3);
-  random.forEach(post => used.add(post._id));
+  const hot = [], samples = [];
+  const selectionStart = Date.now();
+  // 历史截断时先多取一批候选，与时间位一起核对点赞。只在未取足时再查一轮。
+  const verify = !history.complete;
+  for (let round = 0; round < (verify ? 2 : 1); round++) {
+    const hotSize = hot.length === groups ? 0 : verify ? groups * 4 : groups;
+    const sampleSize = verify ? groups * 8 : groups * 4;
+    const [ranked, drawn] = await Promise.all([
+      hotSize ? query(false, liked).match({ votes: db.command.gt(0) })
+        .sort({ votes: -1, createTime: -1, _id: -1 }).limit(hotSize).end()
+        .then(result => result.list || [])
+        .catch(() => { timings.hotFailed = true; return []; }) : [],
+      sampleHomePosts(query(false, liked), { limit: sampleSize })
+        .catch(() => { timings.sampleFailed = true; return []; })
+    ]);
+    timings.candidates = (timings.candidates || 0) + ranked.length + drawn.length;
+    let voted;
+    if (verify) {
+      voted = await options.verifyVotes([...(round ? [] : latest), ...ranked, ...drawn]);
+      if (!voted) break;
+      for (const id of voted) liked.push(id);
+    }
+    for (const post of ranked) {
+      if (hot.length === groups) break;
+      if (!voted || !voted.has(post._id)) {
+        hot.push(post);
+        used.add(post._id);
+      }
+    }
+    for (const post of drawn) {
+      if (!used.has(post._id) && (!voted || !voted.has(post._id))) samples.push(post);
+    }
+    if (hot.length === groups && samples.length >= groups * 3) break;
+  }
+  const random = [];
+  for (const post of samples) {
+    if (random.length === groups * 3) break;
+    if (!used.has(post._id)) {
+      random.push(post);
+      used.add(post._id);
+    }
+  }
+  timings.picksMs = Date.now() - selectionStart;
+  timings.recommended = hot.length + random.length;
 
   const missing = size - latest.length - hot.length - random.length;
   if (missing > 0) latest.push(...await rankedHomePosts(query(), { limit: missing }));

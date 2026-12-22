@@ -71,6 +71,7 @@ async function feed() {
   assert.equal(result.posts[0].authorSignature, '/signature.png');
   assert.equal(result.posts[0].isVoted, true);
   home.together('posts.end', 'votes_log.end');
+  home.together('posts.end', 'blocks');
   home.together('posts.end', 'posts.end');
   assert.deepEqual(home.calls.filter(c => c.name === 'votes_log').map(c => c.op), ['aggregate']);
   for (const rawImages of [true, false]) {
@@ -121,6 +122,43 @@ async function followingBar() {
   }
 }
 
+async function oldVotes() {
+  const pool = Array.from({ length: 28 }, (_, i) => ({
+    _id: 't' + i, _openid: 'author', votes: 100 - i, createTime: new Date(2026, 9, 28 - i)
+  }));
+  const args = { homeRanking: true, homeMix: true, rawImages: true };
+  for (const n of [0, 1000, 1001, 2367]) {
+    const votes_log = Array.from({ length: n }, (_, i) => ({
+      _openid: 'viewer', type: 'post', postId: i === 0 ? 't6' : i === 1 ? 't0' : 'past-' + i,
+      createTime: new Date(2025, 0, 1, 0, i)
+    }));
+    const scenario = { ...tables, posts: pool, votes_log };
+    for (const fail of [undefined, 'votes_log.end']) {
+      const result = await reads('getPostList', scenario, fail).run(args);
+      assert.equal(result.success, true);
+      assert.equal(new Set(result.posts.map(post => post._id)).size, 10);
+      assert.equal(result.posts[0].isVoted, n > 0);
+      assert.equal(result.posts[4]._id, n ? 't7' : 't6');
+      if (n) assert.ok(!result.posts.some(post => post._id === 't6'), '历史点赞不得入选高赞或随机位');
+    }
+  }
+  const failed = await reads('getPostList', { ...tables, posts: pool, votes_log: Array.from({ length: 1001 }, (_, i) =>
+    ({ _openid: 'viewer', type: 'post', postId: 'past-' + i })) }, 'votes_log.get').run(args);
+  assert.deepEqual(Array.from(failed.posts, post => post._id), pool.slice(0, 10).map(post => post._id));
+}
+
+async function profileFields() {
+  const sample = { _openid: 'viewer', nickName: '诗友', avatarUrl: '/a.png', password: 'old', passwordHash: 'hash', passwordSalt: 'salt' };
+  const { db, calls } = memoryDb({ users: [sample], posts: [] }, cloud.database().command);
+  for (const onlyProfile of [true, false]) {
+    const result = await load('getMyProfileData', db)({ onlyProfile });
+    assert.equal(result.success, true, JSON.stringify(result));
+    assert.equal(result.userInfo.nickName, sample.nickName);
+    for (const k of ['password', 'passwordHash', 'passwordSalt']) assert.ok(!(k in result.userInfo));
+    if (onlyProfile) assert.ok(!calls.some(c => c.stages?.some(([op]) => op === 'lookup')));
+  }
+}
+
 async function following() {
   const feed = reads('getFollowingPosts', tables);
   const result = await feed.run({ limit: 5, rawImages: true });
@@ -137,6 +175,57 @@ async function following() {
   assert.equal(empty.posts.length, 0);
   assert.equal(empty.hasMore, false);
   assert.ok(!end.calls.some(c => c.name === 'users' || c.name === 'votes_log'));
+}
+
+async function blockVisibility() {
+  const { db, tables: rows } = memoryDb({ ...tables, blocks: [] }, cloud.database().command);
+  const home = require('../functions/getPostList/_lib/get-blocked-user-ids');
+  const following = require('../functions/getFollowingPosts/_lib/get-blocked-user-ids');
+  const check = async expected => {
+    for (const reader of [home, following]) assert.deepEqual(await reader('viewer', db), expected);
+  };
+  await check([]);
+  rows.blocks.push({ blockerId: 'viewer', blockedId: 'poet' });
+  await check(['poet']);
+  const feeds = [load('getPostList', db, home), load('getFollowingPosts', db, following)];
+  rows.blocks.push({ blockerId: 'viewer', blockedId: 'author' });
+  const args = { homeRanking: true, homeMix: true, includeTotal: false, rawImages: true };
+  for (const run of feeds) assert.equal((await run(args)).posts.length, 0);
+  rows.blocks.length = 0;
+  await check([]);
+  for (const run of feeds) assert.equal((await run(args)).posts.length, 10);
+}
+
+async function followingPages() {
+  for (const n of [0, 10, 11, 73, 101, 201]) {
+    const follows = Array.from({ length: n }, (_, i) => ({ _id: 'f' + i, createTime: 1,
+      followerId: 'viewer', followedId: 'author' + i }));
+    const visible = follows.map((row, i) => ({ _id: 'p' + String(i).padStart(3, '0'), createTime: 1,
+      _openid: row.followedId, auditStatus: 'approved', isPoem: true, isOriginal: true }));
+    const excluded = [{ isHidden: true }, { isDeleted: true }, { isAnonymous: 'true' }, { isAnonymous: true },
+      { visibility: 'self' }, { visibility: 'society' }, { visibility: 'scheduled', hideAt: 1 },
+      { realAuthorOpenid: 'blocked' }, { auditStatus: 'pending' }, { isActivityPost: true }]
+      .map((props, i) => ({ ...visible[0], ...props, createTime: 5, _id: 'x' + i }));
+    const sample = { follows, posts: [...excluded, ...visible] };
+    const feed = reads('getFollowingPosts', sample);
+    const args = { limit: 10, includeTotal: false, rawImages: true };
+    const page = await feed.run(args);
+    assert.equal(page.success, true, JSON.stringify(page));
+    assert.equal('total' in page, false);
+    assert.equal(page.hasMore, n > 10);
+    const ids = visible.map(post => post._id).reverse();
+    assert.deepEqual(Array.from(page.posts, row => row._id), ids.slice(0, 10));
+    assert.equal(feed.calls.filter(c => c.name === 'follows' && c.op === 'get').length, Math.floor(n / 100) + 1);
+    const last = await feed.run({ ...args, skip: Math.max(0, n - 10), isPoem: true, isOriginal: true });
+    assert.equal(last.hasMore, false);
+    assert.deepEqual(Array.from(last.posts, row => row._id), ids.slice(-10));
+    assert.ok(!feed.calls.some(c => c.op === 'count'));
+    const one = await feed.run({ ...args, filterByUserId: 'author0' });
+    assert.equal(one.posts.length, n ? 1 : 0);
+    const legacy = await feed.run({});
+    assert.equal(legacy.total, n);
+    assert.equal(legacy.hasMore, n > 10);
+  }
 }
 
 async function messages() {
@@ -323,7 +412,7 @@ async function indexes() {
 }
 
 (async () => {
-  for (const test of [feed, following, followingBar, messages, timeline, pageStats, search, eventBatch, slowRead, indexes]) {
+  for (const test of [profileFields, feed, oldVotes, blockVisibility, following, followingPages, followingBar, messages, timeline, pageStats, search, eventBatch, slowRead, indexes]) {
     await test();
     console.log('PASS', test.name);
   }

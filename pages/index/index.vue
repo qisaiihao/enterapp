@@ -53,7 +53,7 @@
                             @navigate-to-user="handleNavigateToUser"
                             @preview-image="handlePreviewImage"
                             @image-error="onImageError"
-                            @image-load="onImageLoad"
+                            @image-load="onHomeImageLoad"
                             @tag-click="handleTagClick"
                             @vote="handleVote"
                             @comment-click="handleCommentClick"
@@ -495,6 +495,12 @@ export default {
 
         // 检查是否需要刷新（发布帖子后）
         try {
+            if (uni.getStorageSync('shouldRefreshBlockedFeeds')) {
+                uni.removeStorageSync('shouldRefreshBlockedFeeds');
+                this.resetFollowingFeed();
+                this.refreshIndexData();
+                return;
+            }
             const author = uni.getStorageSync('revealPoemOutbox');
             if (author && author === getOpenid()) {
                 uni.removeStorageSync('revealPoemOutbox');
@@ -585,6 +591,21 @@ export default {
     },
 
     methods: {
+        markHomeReadable(source) {
+            if (!this.pageLoadStartTime || this._homeReadable || !this.postList.length || this.swiperCurrent !== 0) return;
+            this._homeReadable = true;
+            this.$nextTick(() => {
+                console.log('[home] text-ready', { source, ms: Date.now() - this.pageLoadStartTime });
+            });
+        },
+        onHomeImageLoad(event) {
+            if (this.pageLoadStartTime && !this._homeImageReady && this.swiperCurrent === 0 &&
+                this.postList.slice(0, PAGE_SIZE).some(post => post._id === event.postId)) {
+                this._homeImageReady = true;
+                console.log('[home] image-loaded', { ms: Date.now() - this.pageLoadStartTime });
+            }
+            this.onImageLoad(event);
+        },
           ensureGlobalEventBindings: function () {
             if (this._globalEventsBound) {
                 return;
@@ -1155,6 +1176,7 @@ export default {
                 const posts = processPostListSync(cached, { useCachedLikeStatus: true });
                 this.setData({ postList: posts, page: 1, isLoading: false,
                     hasMore: posts.length === PAGE_SIZE, homeHasEverLoaded: true });
+                this.markHomeReadable('cache');
                 hydrateFeedImages(this);
             } else {
                 this.setData({ isLoading: true, postList: [], page: 0, hasMore: true, homeHasEverLoaded: false });
@@ -1188,6 +1210,7 @@ export default {
                         const posts = processPostListSync(list, { useCachedLikeStatus: true });
                         this.setData({ postList: posts, page: 1, isLoading: false,
                             hasMore: posts.length === PAGE_SIZE, homeHasEverLoaded: true });
+                        this.markHomeReadable('request');
                         hydrateFeedImages(this);
                     }
                     const posts = this.postList;
@@ -2289,6 +2312,9 @@ export default {
         // 加载关注页数据
         onFollowChanged(change) {
             if (change.phase !== 'confirmed' || change.userId !== getOpenid()) return;
+            this.resetFollowingFeed();
+        },
+        resetFollowingFeed() {
             this._followingRequestId = (this._followingRequestId || 0) + 1;
             this.setData({
                 followingPage: 0, followingHasMore: true, followingIsLoading: false, followingIsLoadingMore: false,
@@ -2320,37 +2346,21 @@ export default {
                 followingIsLoadingMore: !isInitialLoad
             });
 
+            const requestPage = this.followingPage;
             getFollowingPosts({
-                page: this.followingPage,
+                page: requestPage,
                 pageSize: PAGE_SIZE,
                 context: this,
                 forceRefresh: forceRefresh,
                 filterByUserId: this.followingSelectedUserId || undefined,
-                // SWR后台更新回调：关注页后台更新完成时调用
-                onBackgroundUpdate: async (newPosts) => {
-                    console.log('🔄 [SWR-Following] 后台更新完成', newPosts?.length);
-                    if (Array.isArray(newPosts) && newPosts.length > 0 && this.currentPage === 'following' && this.swiperCurrent === 1) {
-                        try {
-                            // 使用统一处理函数，启用缓存点赞状态
-                            const processedPosts = processPostListSync(newPosts, { useCachedLikeStatus: true });
-                            if (requestId !== this._followingRequestId) return;
-                            // 只在数据有变化时更新
-                            const currentPostIds = this.followingPostList.slice(0, PAGE_SIZE).map(p => p._id).join(',');
-                            const newPostIds = processedPosts.map(p => p._id).join(',');
-                            if (currentPostIds !== newPostIds) {
-                                const existingLaterPosts = this.followingPostList.slice(PAGE_SIZE);
-                                this.setData({
-                                    followingPostList: [...processedPosts, ...existingLaterPosts]
-                                });
-                                hydrateFeedImages(this, 'followingPostList', 0, processedPosts.length);
-                                console.log('✨ [SWR-Following] 页面数据已后台更新');
-                            }
-                        } catch (error) {
-                            console.error('❌ [SWR-Following] 处理后台更新数据失败:', error);
-                        }
-                    }
+                onBackgroundUpdate: ({ posts, hasMore }) => {
+                    if (requestId !== this._followingRequestId || requestPage !== 0 || this.followingPage !== 1) return;
+                    if (this.currentPage !== 'following' || this.swiperCurrent !== 1) return;
+                    const firstPage = processPostListSync(posts, { useCachedLikeStatus: true });
+                    this.setData({ followingPostList: firstPage, followingHasMore: hasMore });
+                    hydrateFeedImages(this, 'followingPostList', 0, firstPage.length);
                 }
-            }).then(async (posts) => {
+            }).then(async ({ posts, hasMore }) => {
                 if (requestId !== this._followingRequestId) return;
                 if (posts && posts.length > 0) {
                     // 使用统一处理函数，优先使用本地缓存中的点赞状态
@@ -2365,7 +2375,7 @@ export default {
                     this.setData({
                         followingPostList: newList,
                         followingPage: this.followingPage + 1,
-                        followingHasMore: processedPosts.length === PAGE_SIZE,
+                        followingHasMore: hasMore,
                         followingIsLoading: false,
                         followingIsLoadingMore: false,
                         followingHasEverLoaded: true
@@ -2410,7 +2420,9 @@ export default {
                     this.setData({
                         followingIsLoading: false,
                         followingIsLoadingMore: false,
-                        followingHasMore: false,
+                        ...(this.followingPage === 0 ? { followingPostList: [] } : {}),
+                        followingHasMore: hasMore,
+                        followingPage: this.followingPage + 1,
                         followingHasEverLoaded: true
                     });
                     if (isInitialLoad) {

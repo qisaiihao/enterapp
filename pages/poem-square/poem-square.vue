@@ -1118,20 +1118,21 @@ export default {
         
         // 只看关注模式使用 getFollowingPoems（带缓存）
         if (isFollowingMode) {
-          console.log('【poem-square】准备调用关注诗歌API', this.followingSelectedUserId ? `(筛选用户: ${this.followingSelectedUserId})` : '');
-          const list = await getFollowingPoems({
+          const { posts, hasMore } = await getFollowingPoems({
             page: requestPage,
             pageSize: PAGE_SIZE,
             context: this,
             forceRefresh,
             filterByUserId: this.followingSelectedUserId || undefined,
-            // SWR后台更新回调：关注诗歌后台更新完成时调用
-            onBackgroundUpdate: (newPosts) => {
-              if (requestId !== this._postListRequestId || requestPage !== 0) return;
-              if (this.showFollowingOnly) this.updateFeedFirstPage(newPosts, requestId);
+            onBackgroundUpdate: next => {
+              if (requestId !== this._postListRequestId || requestPage !== 0 || this.page !== 1 || !this.showFollowingOnly) return;
+              const postList = this.preparePoemCards(next.posts);
+              this.applyLocalState({ postList, hasMore: next.hasMore });
+              this.convertCloudUrls(postList).catch(() => {});
+              this.syncLikeStatusFromCache();
             }
           });
-          this.processPostList(list, cb, requestId, requestPage);
+          this.processPostList(posts, cb, requestId, requestPage, hasMore);
           return;
         }
 
@@ -1176,7 +1177,7 @@ export default {
       this.convertCloudUrls(visibleList).catch(() => {});
       this.syncLikeStatusFromCache();
     },
-    processPostList(list, cb, requestId = this._postListRequestId, requestPage = this.page) {
+    processPostList(list, cb, requestId = this._postListRequestId, requestPage = this.page, hasMore = list.length === PAGE_SIZE) {
       if (requestId !== this._postListRequestId) return;
       const visibleList = this.preparePoemCards(list);
       
@@ -1200,7 +1201,7 @@ export default {
         isLoading: false,
         isLoadingMore: false,
         hasEverLoaded: true,
-        hasMore: list.length === PAGE_SIZE
+        hasMore
       });
       // 先提交文字和分页，签名链接不占用加载锁。
       this.convertCloudUrls(visibleList).catch(() => {});

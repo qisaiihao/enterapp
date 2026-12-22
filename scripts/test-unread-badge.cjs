@@ -94,8 +94,11 @@ async function testStore() {
   assert.deepEqual(remounted, [0], '新顶部栏不会恢复旧的未读数');
 
   state.count = 4;
+  const beforeInvalidation = state.calls;
+  api.invalidateUnread();
   api.invalidateUnread();
   await flush();
+  assert.equal(state.calls, beforeInvalidation + 1, '消息页和反馈同时刷新共用一次云调用');
   assert.equal(store.getUnreadCount(), 4, '原有缓存失效刷新仍能驱动红点');
   const beforeRefresh = state.calls;
   state.count = 5;

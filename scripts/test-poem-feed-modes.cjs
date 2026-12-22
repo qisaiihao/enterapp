@@ -28,7 +28,7 @@ function runtime() {
     cacheManager: { namespace: () => ({ get: () => undefined }) },
     peekMountainPoems: () => undefined,
     getOriginalPoems: options => fetch(options.randomPoems ? 'random' : 'original')(options),
-    getMountainPoems: fetch('reading'), getFollowingPoems: fetch('following'),
+    getMountainPoems: fetch('reading'), getFollowingPoems: async options => ({ posts: await fetch('following')(options), hasMore: true }),
     invalidatePostList: options => invalidations.push(options), invalidateFollowingPoems() {},
     getLatestLikeStatus: () => null,
     isUserLoggedIn: () => true,
@@ -67,6 +67,7 @@ async function testModesAndFilters() {
   const requestCount = app.requests.length;
   page.togglePoemMode(); await drain();
   assert.equal(page.postList[0]._id, 'following');
+  assert.equal(page.hasMore, true, '关注诗歌沿用服务端分页判断');
   assert.equal(page.followingSelectedUserId, 'poet-user');
   assert.equal(app.scrolls.at(-1), 480);
   page.togglePoemMode(); await drain();

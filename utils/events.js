@@ -70,13 +70,14 @@ export function emitCommentCountChanged({ postId, commentCount }) {
 }
 
 // 未读消息数变化：允许直接传绝对值或增量
-export function emitUnreadChanged({ count, delta } = {}) {
+export function emitUnreadChanged({ count, delta, refresh } = {}) {
   try {
     if (typeof uni !== 'undefined' && uni.$emit) {
       const payload = {};
       if (typeof count === 'number') payload.count = count;
       if (typeof delta === 'number') payload.delta = delta;
-      if ('count' in payload || 'delta' in payload) {
+      if (refresh) payload.refresh = true;
+      if (refresh || 'count' in payload || 'delta' in payload) {
         uni.$emit(EVENTS.UNREAD_CHANGED, payload);
       }
     }

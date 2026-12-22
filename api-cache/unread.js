@@ -23,21 +23,8 @@ export async function getUnreadCount(context) {
 
 export function invalidateUnread({ refresh = true } = {}) {
   ns.delete(KEY);
-  if (!refresh) return;
-  try {
-    callCloudAndUnwrap(
-      'getUnreadMessageCount',
-      {},
-      { pageTag: 'unread:refresh', injectOpenId: true, silent: true },
-      '获取未读数失败'
-    ).then((result) => {
-      const n = result.count || 0;
-      updateUnreadCache(n);
-      try {
-        emitUnreadChanged({ count: n });
-      } catch (_) {}
-    }).catch(() => {});
-  } catch (_) {}
+  // 消息页和反馈页共享角标的账号校验与在途任务。
+  if (refresh) emitUnreadChanged({ refresh: true });
 }
 
 export function updateUnreadCache(next) {

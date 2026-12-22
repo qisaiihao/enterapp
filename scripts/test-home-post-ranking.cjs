@@ -81,7 +81,11 @@ async function testMixedRankingAndRefresh() {
   assert.equal(first[4], 'older-0', '高赞位使用剩余候选中点赞数最高的帖子');
   assert.deepEqual([2, 6, 8].map(index => first[index]), ['older-1', 'older-2', 'older-3']);
   assert.equal(new Set(first).size, 10);
-  assert.equal(mem.calls.filter(call => call.name === 'posts' && call.op === 'aggregate').length, 3);
+  const ordinary = createHomeFeed([...latest, ...older], { random: () => 0.999 });
+  assert.deepEqual(await ordinary.run(mix), first, '屏蔽真实作者和普通作者后，排序与不含这些帖子的列表完全相同');
+  assert.equal(ordinary.mem.calls.filter(call => call.name === 'posts' && call.op === 'aggregate').length, 3);
+  assert.equal(mem.calls.filter(call => call.name === 'posts' && call.op === 'aggregate').length, 4,
+    '时间位命中屏蔽作者时只增加一次重新排序');
 
   const refreshed = await run({ ...mix, previousPostIds: first });
   assert.deepEqual([0, 1, 3, 5, 7, 9].map(index => refreshed[index]), older.slice(4, 10).map(post => post._id));

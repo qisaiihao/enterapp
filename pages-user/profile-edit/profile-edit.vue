@@ -457,14 +457,10 @@ export default {
         fetchUserProfile: function () {
             const userId = getOpenid();
             this._profileOwnerId = userId;
-            return this.callCloudFunction('getMyProfileData', {}).then((res) => {
+            return this.callCloudFunction('getMyProfileData', { onlyProfile: true }).then((res) => {
                     if (this._profileDisposed || userId !== getOpenid()) return;
-                    console.log('【profile-edit】📝 获取用户资料响应:', res);
                     if (res.result && res.result.success && res.result.userInfo) {
                         const user = res.result.userInfo;
-                        console.log('【profile-edit】👤 用户数据:', user);
-                        console.log('【profile-edit】💼 职业:', user.occupation);
-                        console.log('【profile-edit】📍 地区:', user.region);
                         const profileOpenid = (app && app.globalData && app.globalData.openid) || user._openid || user.openid || '';
                         const showGrowthStats = resolveGrowthStatsVisibility(user, profileOpenid, { allowLocalFallback: true });
                         const original = {
@@ -492,12 +488,8 @@ export default {
                             ...patch, originalData: original, phoneNumber: user.phoneNumber || '',
                             currentUserSeed: profileOpenid || user.poemId || user.nickName || ''
                         });
-                        console.log('【profile-edit】✅ 设置后的数据:', {
-                            occupation: this.occupation,
-                            region: this.region
-                        });
                     } else {
-                        console.error('【profile-edit】❌ 获取用户资料失败:', res);
+                        console.error('【profile-edit】❌ 获取用户资料失败:', res.result?.code);
                         uni.showToast({
                             title: '加载失败',
                             icon: 'none'
@@ -1048,7 +1040,6 @@ export default {
                     }
                 });
 
-                console.log('📱 [profile-edit] 发送短信结果:', result);
 
                 if (result.result && result.result.success === true) {
                     uni.showToast({
@@ -1130,7 +1121,6 @@ export default {
                     }
                 });
 
-                console.log('📱 [profile-edit] 验证短信结果:', verifyRes);
 
                 if (verifyRes.result && verifyRes.result.success === true) {
                     // 2. 验证成功，更新用户手机号
@@ -1229,16 +1219,6 @@ export default {
                 mask: true
             });
 
-            console.log('【profile-edit】💾 开始保存资料，当前数据:', {
-                nickName: this.nickName,
-                birthday: this.birthday,
-                bio: this.bio,
-                occupation: this.occupation,
-                region: this.region,
-                school: this.school,
-                poemId: this.poemId
-            });
-
             const normalizedAvatarUrl = normalizeStickerAvatarPath(avatarUrl);
             const normalizedOriginalAvatarUrl = normalizeStickerAvatarPath(this.originalData.avatarUrl);
             const shouldUpdateSignature = this.signatureTempPath !== null || this.signatureUrl !== this.originalData.signatureUrl;
@@ -1266,7 +1246,6 @@ export default {
                     if (shouldUpdateSignature) {
                         updateData.signatureUrl = this.signatureTempPath ? signatureFileID : (this.signatureUrl || '');
                     }
-                    console.log('【profile-edit】📤 发送到云函数的数据:', updateData);
                     return this.callCloudFunction('updateUserProfile', updateData);
                 })
                 .then((res) => {
@@ -1375,7 +1354,6 @@ export default {
                 });
 
                 uni.hideLoading();
-                console.log('🔍 [ProfileEdit] 审核结果:', result);
                 return result;
 
             } catch (error) {
