@@ -112,6 +112,26 @@ context.getPostStatsMap = async ids => {
   assert.deepEqual(Array.from(preview.rankingItems, item => ({ ...item })),
     Array.from(home.rankingItems, ({ postId, rank, title }) => ({ postId, rank, title })));
   context.attachLikedToSnapshotList = async items => items;
+  // 头像、点赞等个人状态在共享缓存之外。即便先去掉隐藏帖，旧分数仍会漏掉刚入榜的诗。
+  posts = Array.from({ length: 12 }, (_, i) => ({
+    _id: 'entry-' + i, isPoem: true, createTime: new Date(+now - i * 1000)
+  }));
+  const interactions = new Map(posts.map((p, i) => [p._id, { views: 12 - i }]));
+  const topIds = () => Array.from(context.rankWeeklyPosts(posts.filter(p => !p.isHidden), interactions, 10), p => p.postId);
+  const cached = topIds();
+  assert.ok(!cached.includes('entry-11'));
+  interactions.get('entry-11').votes = 1;
+  posts[0].isHidden = true;
+  const fresh = topIds();
+  assert.ok(!fresh.includes('entry-0'));
+  assert.ok(fresh.includes('entry-11'));
+  assert.notDeepEqual(fresh, cached.filter(id => id !== 'entry-0'));
+  const { replay } = require('./replay-backend-cache.cjs');
+  const calls = [0, 40, 1000, 59000, 60000].map(time => ({ time, instance: 1, ms: 60 }));
+  calls.push({ time: 60001, instance: 2, ms: 60 });
+  assert.deepEqual(replay(calls, 60000), { total: 6, computations: 3, concurrent: 1, reused: 2, p95AgeMs: 59000 });
+  assert.equal(replay(calls, 0).computations, 5);
+
   posts = ['z', 'a'].map(_id => ({ _id, isPoem: true, createTime: now }));
   const tied = await context.exports.main({ mode: 'ranking' });
   assert.deepEqual(Array.from(tied.rankingItems, item => item.postId), ['a', 'z']);
