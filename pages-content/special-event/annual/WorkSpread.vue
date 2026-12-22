@@ -13,7 +13,7 @@
                     :style="colored ? item.grid : item.track">
                     <view class="tile" :style="item.tile" @tap.stop="open(i)">
                         <view class="excerpt">{{ item.excerpt }}</view>
-                        <image v-if="signature" class="sign" :src="signature" mode="aspectFit" />
+                        <image v-if="mediaSrc(signature, 'optional')" class="sign" :src="mediaSrc(signature, 'optional')" @load="mediaReady(signature)" @error="mediaError(signature)" mode="aspectFit" />
                         <text v-else class="sign name">{{ nickname }}</text>
                     </view>
                     <text class="day">{{ item.day }}</text>

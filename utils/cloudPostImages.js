@@ -1,7 +1,7 @@
 import { hydrateTempUrls } from '@/cache/core/hydrate.js';
 
 const RAW_IMAGE_FUNCTIONS = new Set([
-  'getPostList', 'getHotFeed', 'getFollowingPosts', 'getDiscussionPosts', 'getRecommendationFeed'
+  'getPostList', 'getHotFeed', 'getFollowingPosts', 'getDiscussionPosts', 'getRecommendationFeed', 'searchPosts'
 ]);
 
 export function prepareCloudPostImages(name, payload) {

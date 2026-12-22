@@ -61,7 +61,7 @@
 
               <view v-if="(post.isExpanded || currentPreviewSeriesPoem) && post.authorSignature && !post.isAnonymous" :class="['user-signature', { 'user-signature--vertical': post.poemVertical }]">
 
-                <image class="signature-image" :src="post.authorSignature" mode="aspectFit" @error="onSignatureError" @load="onSignatureLoad"></image>
+                <image v-if="mediaSrc(post.authorSignature, 'optional')" class="signature-image" :src="mediaSrc(post.authorSignature, 'optional')" @load="mediaReady(post.authorSignature)" @error="mediaError(post.authorSignature)" mode="aspectFit"></image>
 
               </view>
 
@@ -155,7 +155,7 @@
 
                   class="post-image"
 
-                  :src="post.imageUrls[0]"
+                  :src="mediaSrc(post.imageUrls[0])" @load="mediaReady(post.imageUrls[0])" @error="mediaError(post.imageUrls[0])"
 
                   mode="aspectFill"
 
@@ -175,7 +175,7 @@
 
                         class="post-image"
 
-                        :src="img"
+                        :src="mediaSrc(img)" @load="mediaReady(img)" @error="mediaError(img)"
 
                         mode="aspectFill"
 

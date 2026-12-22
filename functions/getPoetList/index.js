@@ -6,11 +6,11 @@ cloud.init({
 });
 
 const db = cloud.database();
-const _ = db.command;
 
 // 云函数入口函数
 exports.main = async (event, context) => {
   const { limit = 50, offset = 0 } = event;
+  const avatarBar = event.avatarBar === true;
 
   try {
     // 获取诗人列表，按更新时间倒序
@@ -18,9 +18,14 @@ exports.main = async (event, context) => {
       .orderBy('updateTime', 'desc')
       .skip(offset)
       .limit(limit)
+      .field(avatarBar ? { _id: true, name: true, avatar: true } : { _id: true, name: true, avatar: true, bio: true })
       .get();
 
-    let poets = poetResult.data || [];
+    const poets = poetResult.data || [];
+    if (avatarBar) {
+      // 头像栏和预加载器共享文件 ID，进入可视区域时再决定图片线路。
+      return { success: true, poets, total: poets.length };
+    }
 
     // 收集需要转换的云存储URL
     const fileIDs = [];

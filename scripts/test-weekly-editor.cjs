@@ -5,6 +5,16 @@ async function test() {
   const { run, tables } = weeklyAdmin();
   const today = tables.posts[0].createTime;
   const dates = { periodStart: new Date(+today - 86400000), periodEnd: today };
+  const large = weeklyAdmin(501);
+  const last = large.tables.posts[500];
+  large.tables.votes_log = large.tables.posts.map(p => ({ type: 'post', postId: p._id }));
+  for (let i = 0; i < 10; i++) large.tables.votes_log.push({ type: 'post', postId: last._id });
+  const rank = () => large.run({ action: 'generateWeeklyRanking', ...dates });
+  const snapshot = await rank();
+  assert.equal(snapshot.ranking[0].postId, last._id);
+  assert.equal(snapshot.ranking[0].votes, 11);
+  last.visibility = 'self';
+  assert.ok(!(await rank()).ranking.some(p => p.postId === last._id));
   const page = (skip, limit) => run({ action: 'listWeeklyCandidatePosts', skip, limit, ...dates });
   const first = await page(0, 100);
   const second = await page(100, 100);

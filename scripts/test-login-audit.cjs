@@ -24,7 +24,7 @@ const clientInfo = {
 function runtime(seed = [user], wxContext = { OPENID: user._openid }) {
   let tables = {
     users: Object.fromEntries(seed.map(item => [item._id, structuredClone(item)])),
-    login_logs: {}, sms_codes: {},
+    login_logs: {}, sms_codes: {}, background_jobs: {},
     wechat_binding_grants: {}, wechat_bindings: {}, portfolio_folders: {}
   };
   let nextId = 0;

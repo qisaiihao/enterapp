@@ -53,6 +53,7 @@ function loadBackend({ rows = posts, fileRequests = [], showNonOriginalPoems } =
         },
         project() { return query; },
         async end() {
+          if (!pipeline) return { list: [{ nickName: '我', avatarUrl: '/static/avatar.png', showNonOriginalPoems }] };
           let list = structuredClone([...rows, foreignPost]);
           for (const stage of pipeline) {
             if (stage.$match) list = list.filter(row => Object.entries(stage.$match).every(([key, value]) =>
@@ -220,6 +221,9 @@ async function main() {
   await testUserPostsCache();
   const unsetResult = await loadBackend()({ limit: 50 });
   const read = loadBackend({ showNonOriginalPoems: true });
+  const profile = await read({ onlyProfile: true });
+  assert.equal(profile.userInfo.nickName, '我');
+  assert.equal(profile.posts.length, 0, 'profile-only request skips the posts lookup');
   const getPosts = loadApi(read);
   assert.deepEqual(ids(await getPosts({ pageSize: 50 })), ids(posts), 'enabled switch includes originals, reposts and legacy posts');
   const hiddenRead = loadBackend({ showNonOriginalPoems: false });

@@ -28,11 +28,11 @@
                 >
                     <view class="avatar-wrapper">
                         <image 
-                            class="avatar-image" 
-                            :src="resolveAvatar(user)"
+                            class="avatar-image media-lazy"
+                            :data-media="resolveAvatar(user)" :src="lazyMediaSrc(resolveAvatar(user), 'avatar')" @load="mediaReady(resolveAvatar(user))"
                             mode="aspectFill"
                             lazy-load
-                            @error="onAvatarError(user)"
+                            @error="mediaError(resolveAvatar(user))"
                         />
                     </view>
                     <text 

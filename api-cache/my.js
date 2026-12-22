@@ -46,7 +46,7 @@ function rememberProfileDisplay(kind, userId, value, pageSize, originalOnly) {
   }, { ttlMs: DISPLAY_TTL_MS });
 }
 
-export async function getMyInfo(context, { forceRefresh = false } = {}) {
+export async function getMyInfo(context, { forceRefresh = false, firstPage } = {}) {
   const userId = getOpenid();
   const key = `user:${userId}`;
   if (forceRefresh) {
@@ -58,12 +58,12 @@ export async function getMyInfo(context, { forceRefresh = false } = {}) {
   const user = await nsMyInfo.getOrFetch(
     key,
     async () => {
-      const result = await callCloudAndUnwrap(
+      const result = await (firstPage?.request || callCloudAndUnwrap(
         'getMyProfileData',
-        userId ? { openid: userId } : {},
+        { onlyProfile: true, ...(userId ? { openid: userId } : {}) },
         { pageTag: 'me:info', context, injectOpenId: true },
         '获取个人资料失败'
-      );
+      ));
       let user = { ...(result.userInfo || result.profile || result.data || {}), ...(userId ? { _openid: userId } : {}) };
 
       try {
@@ -132,10 +132,10 @@ export async function getMyFollowerCount(context, { forceRefresh = false } = {})
   const revision = followerRevision;
   return nsFollowerCount.getOrFetch(key, async () => {
     const result = await callCloudAndUnwrap('follow', {
-      action: 'getFollowerList', skip: 0, limit: 1, openid: userId
+      action: 'getFollowCounts', openid: userId
     }, { pageTag: 'profile:follower-count', context, requireAuth: true }, '获取粉丝数量失败');
     if (userId !== getOpenid()) throw new Error('粉丝数量账号已切换');
-    const total = typeof result.total === 'number' ? result.total : 0;
+    const total = typeof result.followerCount === 'number' ? result.followerCount : 0;
     if (revision === followerRevision) rememberProfileDisplay('followers', userId, total);
     return total;
   }, { ttlMs: FOLLOWER_TTL_MS });
@@ -146,17 +146,19 @@ function nsMyPosts() {
   return cacheManager.namespace('me:posts', { persistent: true, maxItems: 200 });
 }
 
-export async function getMyPosts({ page = 0, pageSize = 10, originalOnly = false, context, forceRefresh = false }) {
+export async function getMyPosts({ page = 0, pageSize = 10, originalOnly = false, context, forceRefresh = false, firstPage }) {
   const openid = getOpenid();
   if (forceRefresh) postsRevision += 1;
   const revision = postsRevision;
   const fetchPosts = async () => {
-    const result = await callCloudAndUnwrap(
+    const request = callCloudAndUnwrap(
       'getMyProfileData',
       { skip: page * pageSize, limit: pageSize, originalOnly, ...(openid ? { openid } : {}) },
       { pageTag: 'me:posts', context, injectOpenId: true },
       '获取我的帖子失败'
     );
+    if (firstPage) firstPage.request = request;
+    const result = await request;
     if (openid !== getOpenid()) throw new Error('帖子账号已切换');
     const posts = result.posts || [];
     if (page === 0 && revision === postsRevision) rememberProfileDisplay('posts', openid, posts, pageSize, originalOnly);

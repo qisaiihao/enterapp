@@ -2,9 +2,15 @@
     <view
         class="app-background-page-root"
         :class="{ 'has-app-background-page': hasAppBackground }"
-        :style="appBackgroundPageStyle"
     >
-        <view v-if="hasAppBackground" class="app-background-image"></view>
+        <image
+            v-if="hasAppBackground && appBackgroundImageSrc"
+            class="app-background-image"
+            :src="appBackgroundImageSrc"
+            mode="aspectFill"
+            @load="mediaReady(appBackgroundResolvedUrl)"
+            @error="mediaError(appBackgroundResolvedUrl)"
+        />
         <view v-if="hasAppBackground" class="app-background-overlay"></view>
         <slot />
     </view>
@@ -45,12 +51,15 @@ export default {
     left: 0;
     width: 100%;
     height: 100%;
-    background-image: var(--app-background-image);
-    background-size: cover;
-    background-position: center top;
     z-index: 0;
     pointer-events: none;
 }
+
+/* #ifdef H5 */
+.app-background-image > div {
+    background-position: center top !important;
+}
+/* #endif */
 
 .app-background-overlay {
     position: fixed;

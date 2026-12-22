@@ -51,27 +51,30 @@ exports.main = async (event, context) => {
       duration: Number(e.duration || 0) || 0
     }
     // 幂等：存在则更新最大时长
-    tasks.push((async () => {
+    tasks.push(async () => {
       try {
-        await db.collection('view_events').doc(id).set({ data: doc })
+        await db.collection('view_events').add({ data: doc })
         ok += 1
       } catch (err) {
         try {
-          await db.collection('view_events').doc(id).update({ data: { duration: _.max(doc.duration) } })
+          const ref = db.collection('view_events').doc(id)
+          const result = await ref.update({ data: { duration: _.max(doc.duration) } })
+          // 相同或更短的重复上报可能更新 0 行，此时确认原记录确实存在。
+          if (result.stats.updated === 0 && !(await ref.get()).data) throw err
           ok += 1
         } catch (e2) {
           failed += 1
           console.error('[recordEventBatch] write failed', { id, err: String(err), err2: String(e2) })
         }
       }
-    })())
+    })
   }
 
   // 分批并发，避免超并发
   const concurrency = 20
   while (tasks.length) {
     const chunk = tasks.splice(0, concurrency)
-    await Promise.all(chunk)
+    await Promise.all(chunk.map(write => write()))
   }
 
   const result = { success: failed === 0 && ok > 0, accepted, ok, failed, totalInput: events.length, env: envId, ids }

@@ -40,7 +40,7 @@
           <view class="post-content">{{ group.comment || '无讨论文字' }}</view>
         </view>
         <view v-if="record.displayPostImages.length" class="image-list">
-          <image v-for="(url, index) in record.displayPostImages" :key="index" :src="url" mode="aspectFill" @tap="preview(record.displayPostImages, index)" />
+          <image v-for="(url, index) in record.displayPostImages" :key="index" :src="mediaSrc(url)" @load="mediaReady(url)" @error="mediaError(url)" mode="aspectFill" @tap="preview(record.displayPostImages, index)" />
         </view>
         <view v-if="record.postId" class="open-post" @tap="openPost(record.postId)">{{ source === 'reviews' && record.status === 'approved' ? '打开已通过的帖子' : '打开原帖' }} →</view>
 
@@ -52,7 +52,7 @@
           <view v-if="record.displayEvidence.length">
             <view class="detail-title">图片证据</view>
             <view class="image-list">
-              <image v-for="(url, index) in record.displayEvidence" :key="index" :src="url" mode="aspectFill" @tap="preview(record.displayEvidence, index)" />
+              <image v-for="(url, index) in record.displayEvidence" :key="index" :src="mediaSrc(url)" @load="mediaReady(url)" @error="mediaError(url)" mode="aspectFill" @tap="preview(record.displayEvidence, index)" />
             </view>
           </view>
         </template>

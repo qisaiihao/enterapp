@@ -2,7 +2,7 @@
   <community-shell title="" class="community-page">
     <community-state v-if="loading || error" :loading="loading" :error="error" @action="load" />
     <template v-else-if="profile">
-      <view class="row profile-heading"><view class="grow"><text class="title">{{ profile.nickName }}</text><text class="profile-role">{{ society.name }} · {{ roles[profile.role] || '作者' }}</text><text v-if="profile.bio" class="muted">{{ profile.bio }}</text></view><image class="profile-avatar" :src="profile.avatarUrl || '/static/images/avatar.png'" mode="aspectFill" /></view>
+      <view class="row profile-heading"><view class="grow"><text class="title">{{ profile.nickName }}</text><text class="profile-role">{{ society.name }} · {{ roles[profile.role] || '作者' }}</text><text v-if="profile.bio" class="muted">{{ profile.bio }}</text></view><image class="profile-avatar" :src="mediaSrc(profile.avatarUrl, 'avatar')" @load="mediaReady(profile.avatarUrl)" @error="mediaError(profile.avatarUrl)" mode="aspectFill" /></view>
       <view class="section-heading section"><text class="section-title">诗社作品</text><text class="muted">{{ works.length }} 首{{ hasMore ? '+' : '' }}</text></view>
       <society-works :items="works" :society-id="id" feed />
       <community-state v-if="!works.length" />

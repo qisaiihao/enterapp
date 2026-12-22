@@ -101,7 +101,10 @@ async function checkPreviews() {
     assert.equal(item.liked, false);
   }
   assert.ok(!JSON.stringify(result).includes('secret'));
-  assert.deepEqual(calls.map(row => row.name).sort(), ['comments', 'comments', 'posts', 'users', 'votes_log']);
+  assert.deepEqual(calls.map(row => row.name).sort(), ['posts', 'users', 'votes_log']);
+  const lookup = calls.find(row => row.name === 'posts').stages.find(([op]) => op === 'lookup')[1];
+  assert.equal(lookup.from, 'comments');
+  assert.equal(lookup.pipeline.find(stage => stage.$limit).$limit, 3, '每篇独立取前三条顶层评论');
 }
 
 async function checkAccess() {
@@ -120,6 +123,8 @@ async function checkAccess() {
   assert.equal((await main({ postId: 'missing' })).code, 'POST_NOT_FOUND');
   assert.equal((await main({ postId: 'removed' })).code, 'POST_NOT_FOUND');
   assert.equal((await main({ postId: 'private' })).success, true);
+  const privateRead = await main({ postId: 'hidden', openid: 'author' });
+  assert.equal(privateRead.code, 'POST_HIDDEN', '请求参数不能覆盖当前查看者身份');
   sdk.viewer = '';
   assert.equal((await main({ previewPostIds: ['p'] })).code, 'NO_OPENID');
   assert.equal((await main({ postId: 'hidden', openid: 'author' })).comments[0].canDelete, true);
@@ -147,9 +152,59 @@ async function checkFullComments() {
   assert.equal((await main({ postId: 'p' })).comments[0].content, 'first');
 }
 
+async function checkWeekly() {
+  const { main, tables, files } = fixture();
+  const preview = ids => main({ previewPostIds: ids, previewMode: 'weekly' });
+  tables.posts[0].commentCount = 0;
+  tables.comments.find(c => c._id === 'c3').content = 'third';
+  tables.comments.find(c => c._id === 'a1').content = 'anonymous';
+  tables.comments.push(
+    { _id: 'photo', postId: 'p', _openid: 'author', createTime: 6, imageUrls: ['cloud://photo'] },
+    { _id: 'blank', postId: 'p', _openid: 'author', createTime: 7, content: '   ' },
+    { _id: 'reply', postId: 'p', _openid: 'viewer', createTime: 8, content: 'reply', parentId: 'c1' }
+  );
+  const result = await preview(['p', 'anon', 'empty']);
+  assert.equal(result.previewMode, 'weekly');
+  const [post, anon, empty] = result.previews;
+  assert.equal(post.commentCount, 8);
+  assert.deepEqual(post.comments.map(c => c._id), ['photo', 'c4', 'c3']);
+  assert.deepEqual(files, [['cloud://photo']]);
+  assert.equal(anon.isAnonymous, true);
+  assert.ok(!JSON.stringify(result).includes('secret'));
+  assert.deepEqual(empty.comments, []);
+  assert.deepEqual((await preview(['hidden', 'society', 'private'])).previews, []);
+  for (let i = 0; i < 110; i++) {
+    tables.comments.push({ _id: 'm' + i, postId: 'p', _openid: 'viewer', createTime: 10 + i, content: 'post' });
+  }
+  tables.posts[0].commentCount = 118;
+  const full = await main({ postId: 'p' });
+  const [busy] = (await preview(['p'])).previews;
+  assert.equal(busy.commentCount, full.commentCount);
+  assert.deepEqual(busy.comments.map(c => c._id), full.comments.slice(-3).reverse().map(c => c._id));
+  assert.equal(busy.comments[0].canDelete, true);
+}
+
+async function checkBusyThreads() {
+  const { main, tables, calls } = fixture();
+  for (let i = 0; i < 110; i++) {
+    tables.comments.push({ _id: 'busy-' + i, postId: 'p', _openid: 'author', createTime: i + 10 });
+  }
+  const response = await main({ previewPostIds: ['p', 'anon'] });
+  assert.deepEqual(response.previews.map(row => row.comments.length), [3, 1]);
+  assert.equal(calls.filter(row => row.name === 'posts').length, 1);
+  assert.equal(calls.filter(row => row.name === 'comments').length, 0);
+  tables.posts.find(post => post._id === 'p').commentCount = 115;
+  const full = await main({ postId: 'p' });
+  assert.equal(full.comments.length, 99);
+  assert.equal(full.comments[0].replies.length, 1);
+  assert.equal(full.commentCount, 115);
+}
+
 (async () => {
   await checkPreviews();
   await checkAccess();
   await checkFullComments();
+  await checkWeekly();
+  await checkBusyThreads();
   console.log('PASS getComments batch previews, public access, anonymity, viewer state, media and full threads');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -44,15 +44,6 @@ function getUserId(wxContext, event, context) {
   // 优先级：event.openid > context.OPENID > wxContext.OPENID > wxContext.claims.openid
   let openid = event.openid || context.OPENID || wxContext.OPENID || (wxContext.claims && wxContext.claims.openid);
 
-  console.log('🔍 [updateUserProfile] 用户ID获取详情:', {
-    eventOpenid: event.openid,
-    contextOpenid: context.OPENID,
-    wxContextOpenid: wxContext.OPENID,
-    wxClaimsOpenid: wxContext.claims && wxContext.claims.openid,
-    finalOpenid: openid,
-    platform: global.tcb ? 'TCB' : 'WeApp'
-  });
-
   return openid;
 }
 
@@ -100,18 +91,6 @@ exports.main = async (event = {}, context = {}) => {
     showNonOriginalPoems
   } = event;
 
-  console.log('🔍 [updateUserProfile] 收到的参数:', {
-    nickName,
-    avatarUrl,
-    birthday,
-    bio,
-    occupation,
-    region,
-    school,
-    poemId: requestedPoemId,
-    platform: isTCB ? 'TCB' : 'WeApp'
-  });
-
   try {
     const updateData = {};
     const poemId = normalizePoemId(requestedPoemId);
@@ -119,35 +98,27 @@ exports.main = async (event = {}, context = {}) => {
     // Only add fields to the update object if they are provided
     if (avatarUrl) {
       updateData.avatarUrl = avatarUrl; // This is the new fileID
-      console.log('🔍 [updateUserProfile] 将更新avatarUrl');
     }
     if (nickName) {
       updateData.nickName = nickName;
-      console.log('🔍 [updateUserProfile] 将更新nickName');
     }
     if (birthday) {
       updateData.birthday = birthday;
-      console.log('🔍 [updateUserProfile] 将更新birthday');
     }
     if (bio) {
       updateData.bio = bio;
-      console.log('🔍 [updateUserProfile] 将更新bio');
     }
     if (signatureUrl !== undefined) {
       updateData.signatureUrl = signatureUrl || '';
-      console.log('🔍 [updateUserProfile] 将更新signatureUrl');
     }
     if (occupation !== undefined) {
       updateData.occupation = occupation;
-      console.log('🔍 [updateUserProfile] 将更新occupation');
     }
     if (region !== undefined) {
       updateData.region = region;
-      console.log('🔍 [updateUserProfile] 将更新region');
     }
     if (school !== undefined) {
       updateData.school = school;
-      console.log('🔍 [updateUserProfile] 将更新school');
     }
 
     if (poemId) {
@@ -155,35 +126,29 @@ exports.main = async (event = {}, context = {}) => {
     }
     if (showGrowthStats !== undefined) {
       updateData.showGrowthStats = showGrowthStats === true;
-      console.log('🔍 [updateUserProfile] 将更新showGrowthStats');
     }
     if (showNonOriginalPoems !== undefined) {
       updateData.showNonOriginalPoems = showNonOriginalPoems === true;
-      console.log('🔍 [updateUserProfile] 将更新showNonOriginalPoems');
     }
 
     if (clearAppBackground) {
       updateData.appBackgroundUrl = '';
       updateData.appBackgroundMode = '';
-      console.log('🔍 [updateUserProfile] 将清空 appBackgroundUrl 和 appBackgroundMode');
     } else if (appBackgroundUrl !== undefined) {
       const normalizedBackgroundUrl = normalizeAppBackgroundUrl(appBackgroundUrl);
       updateData.appBackgroundUrl = normalizedBackgroundUrl;
       updateData.appBackgroundMode = normalizeAppBackgroundMode(appBackgroundMode, normalizedBackgroundUrl);
-      console.log('🔍 [updateUserProfile] 将更新 appBackgroundUrl 和 appBackgroundMode');
     }
 
     // Check if there is anything to update
     if (Object.keys(updateData).length === 0) {
-      console.log('🔍 [updateUserProfile] 没有需要更新的内容');
       return { success: false, message: '没有需要更新的内容' };
     }
 
-    console.log('🔍 [updateUserProfile] 准备更新的数据:', updateData);
-
     const users = database.collection('users');
+    const fields = ['nickName', 'avatarUrl', 'signatureUrl'].filter(key => key in updateData);
     let userId;
-    if (poemId) {
+    if (poemId || fields.length) {
       const { data: matches } = await users.where({ _openid: openid }).limit(2).get();
       if (matches.length === 0) return { success: false, code: 'USER_NOT_FOUND', message: '账号不存在，请重新登录' };
       if (matches.length > 1) return { success: false, code: 'AMBIGUOUS_ACCOUNT', message: '账号信息重复，请联系管理员处理' };
@@ -191,46 +156,33 @@ exports.main = async (event = {}, context = {}) => {
       if (matches[0].poemId === poemId) delete updateData.poemId;
     }
     const filter = userId ? { _id: userId, _openid: openid } : { _openid: openid };
-    const updateResult = Object.keys(updateData).length > 0
-      ? await saveWithPoemIdCheck(database, updateData.poemId, userId,
-        () => users.where(filter).update({ data: updateData }))
-      : null;
-
-    console.log('🔍 [updateUserProfile] 更新结果:', updateResult);
-
-    // 如果更新了昵称、头像或签名，异步同步到历史帖子（不阻塞返回）
-    // 只传递实际更新的字段，避免覆盖未修改的数据
-    if (updateResult?.stats?.updated > 0) {
-      const syncData = { openid: openid };
-      
-      // 只有在 updateData 中实际包含了这些字段时才传递
-      if (updateData.nickName) {
-        syncData.nickName = updateData.nickName;
-      }
-      if (updateData.avatarUrl) {
-        syncData.avatarUrl = updateData.avatarUrl;
-      }
-      if (signatureUrl !== undefined) {
-        // 注意：如果用户删除签名（传入空字符串），也需要同步更新
-        syncData.signatureUrl = signatureUrl || '';
-      }
-      
-      // 只有当至少有一个字段需要同步时才调用
-      if (syncData.nickName || syncData.avatarUrl || signatureUrl !== undefined) {
-        console.log('🔄 [updateUserProfile] 检测到昵称、头像或签名更新，开始异步同步历史帖子...', {
-          hasNickName: !!syncData.nickName,
-          hasAvatarUrl: !!syncData.avatarUrl,
-          hasSignatureUrl: signatureUrl !== undefined
+    let queued = false;
+    if (Object.keys(updateData).length) {
+      queued = await saveWithPoemIdCheck(database, updateData.poemId, userId, () => {
+        if (!fields.length) return users.where(filter).update({ data: updateData });
+        return database.runTransaction(async tx => {
+          const user = tx.collection('users').doc(userId);
+          const current = (await user.get()).data;
+          if (!current || current._openid !== openid) throw new Error('账号信息已变化');
+          const changed = fields.filter(key => current[key] !== updateData[key]);
+          const jobs = tx.collection('background_jobs');
+          const previous = changed.length && (await jobs.where({ _id: userId }).limit(1).get()).data[0];
+          await user.update({ data: updateData });
+          if (!changed.length) return false;
+          // 新版本从头扫描。保留上一版未同步完的字段，具体值由执行时的用户记录提供。
+          await jobs.doc(userId).set({ data: {
+            version: (previous ? previous.version : 0) + 1,
+            fields: [...new Set([...(previous ? previous.fields : []), ...changed])],
+            status: 'queued', attempts: 0, cursor: '', nextAt: Date.now(),
+            createdAt: previous ? previous.createdAt : Date.now()
+          } });
+          return true;
         });
-        cloud.callFunction({
-          name: 'syncUserPostsMetadata',
-          data: syncData
-        }).then((syncResult) => {
-          console.log('✅ [updateUserProfile] 历史帖子同步完成:', syncResult);
-        }).catch((syncError) => {
-          console.error('❌ [updateUserProfile] 历史帖子同步失败（不影响主流程）:', syncError);
-        });
-      }
+      });
+    }
+    if (queued === true) {
+      cloud.callFunction({ name: 'syncUserPostsMetadata', data: { userId, openid } })
+        .catch(error => console.warn('[updateUserProfile] sync wakeup', error.code || error.name));
     }
 
     return {
@@ -242,10 +194,7 @@ exports.main = async (event = {}, context = {}) => {
   } catch (e) {
     const failure = poemIdFailure(e);
     if (failure) return { ...failure, platform: isTCB ? 'TCB' : 'WeApp' };
-    console.error('❌ [updateUserProfile] 数据库操作失败:', e);
-    console.error('❌ [updateUserProfile] 错误详情:', JSON.stringify(e, null, 2));
-    console.error('❌ [updateUserProfile] 错误消息:', e.message);
-
+    console.error('[updateUserProfile] save failed', e.code || e.name);
     return {
       success: false,
       message: '数据库更新失败: ' + (e.message || '未知错误'),

@@ -63,6 +63,13 @@ function fixture() {
     portfolio_folders: [{ _id: 'pf1', _openid: openid }],
     follows: [{ _id: 'fo1', followerId: openid, followedId: peer }, { _id: 'fo2', followerId: peer, followedId: openid }],
     blocks: [{ _id: 'b1', blockerId: openid, blockedId: peer }, { _id: 'b2', blockerId: peer, blockedId: openid }],
+    note_boards: [
+      { _id: 'mine', ownerId: openid, authorIds: [peer], notes: [{ authorId: peer }] },
+      { _id: 'public', ownerId: '', authorIds: [openid, peer], notes: [{ authorId: openid }, { authorId: peer }] }
+    ],
+    note_book: [{ _id: 'sent', authorId: openid, ownerId: peer }, { _id: 'received', authorId: peer, ownerId: openid }],
+    note_reports: [{ _id: 'report', reporterId: openid }],
+    note_bans: [{ _id: openid }],
     messages: [{ _id: 'm1', fromUserId: openid, toUserId: peer }, { _id: 'm2', fromUserId: peer, toUserId: openid }, { _id: 'm3', fromUserId: peer, toUserId: peer }, { _id: 'm-reply-ref', fromUserId: peer, toUserId: peer, replyId: 'fr-admin', replyContent: '本人管理员回复' }],
     votes_log: [
       { _id: 'v1', _openid: openid, type: 'post', postId: 'post-public' },
@@ -244,6 +251,9 @@ function assertLoginLogsRetained(harness) {
     assert.deepEqual(ids('favorites', harness), ['fav3'], '同时清理 _openid 与旧 userId 字段');
     assert.deepEqual(ids('follows', harness), [], '双向关注都清理');
     assert.deepEqual(ids('blocks', harness), [], '双向拉黑都清理');
+    assert.deepEqual(ids('note_boards', harness), ['public']);
+    assert.deepEqual(harness.mem.tables.note_boards[0].notes.map(n => n.authorId), ['openid-peer']);
+    for (const table of ['note_book', 'note_reports', 'note_bans']) assert.deepEqual(ids(table, harness), []);
     assert.deepEqual(ids('messages', harness), ['m3'], '双方消息都清理');
     assert.deepEqual(ids('moderation_review', harness), ['review-peer'], '本人所有状态复核记录删除，他人的提交保留');
     assert.deepEqual(ids('votes_log', harness), []);

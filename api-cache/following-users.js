@@ -1,5 +1,6 @@
 import cacheManager from '@/cache/core/manager';
-import { cloudCall } from '@/utils/cloudCall.js';
+import { callCloudAndUnwrap } from './_shared/cloud-wrapper.js';
+import { getOpenid } from '@/utils/app-state.js';
 
 // 关注用户列表：TTL 5分钟 + SWR 2分钟
 const TTL_MS = 5 * 60 * 1000;
@@ -22,47 +23,25 @@ export async function getFollowingUsers({
   forceRefresh = false,
   onBackgroundUpdate
 } = {}) {
-  const key = `following-users:limit:${limit}`;
-
-  console.log('🔍 [following-users] 请求数据 - key:', key, 'forceRefresh:', forceRefresh);
-
-  // 强制刷新时跳过缓存
-  if (forceRefresh) {
-    console.log('🔍 [following-users] 强制刷新，跳过缓存');
-    const res = await cloudCall(
-      'getFollowingUsersWithUpdate',
-      { limit },
-      { pageTag: 'following', context, requireAuth: true }
+  const viewer = getOpenid();
+  if (!viewer) return [];
+  const key = `user:${viewer}:limit:${limit}`;
+  if (forceRefresh) ns.delete(key);
+  const list = await ns.getOrFetch(key, async () => {
+    const result = await callCloudAndUnwrap(
+      'getFollowingUsersWithUpdate', { limit },
+      { pageTag: 'following', context, requireAuth: true },
+      '获取关注用户列表失败'
     );
-    console.log('🔍 [following-users] 云函数返回 - success:', res?.result?.success, 'users数量:', res?.result?.users?.length);
-    if (res && res.result && res.result.success) {
-      return res.result.users || [];
+    if (viewer !== getOpenid()) throw new Error('关注列表账号已切换');
+    return result.users || [];
+  }, {
+    ttlMs: TTL_MS, swrMs: SWR_MS,
+    onBackgroundUpdate: users => {
+      if (viewer === getOpenid() && onBackgroundUpdate) onBackgroundUpdate(users);
     }
-    return [];
-  }
-
-  // 使用缓存
-  return ns.getOrFetch(
-    key,
-    async () => {
-      console.log('🔍 [following-users] 缓存未命中，调用云函数');
-      const res = await cloudCall(
-        'getFollowingUsersWithUpdate',
-        { limit },
-        { pageTag: 'following', context, requireAuth: true }
-      );
-      console.log('🔍 [following-users] 云函数返回 - success:', res?.result?.success, 'users数量:', res?.result?.users?.length);
-      if (res && res.result && res.result.success) {
-        return res.result.users || [];
-      }
-      return [];
-    },
-    { 
-      ttlMs: TTL_MS, 
-      swrMs: SWR_MS,
-      onBackgroundUpdate
-    }
-  );
+  });
+  return viewer === getOpenid() ? list : [];
 }
 
 /**

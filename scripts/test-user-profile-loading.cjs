@@ -8,6 +8,10 @@ const source = fs.readFileSync(path.join(__dirname, '../pages-user/user-profile/
   .match(/<script>([\s\S]*?)<\/script>/)[1];
 const options = parse(source, { sourceType: 'module' }).program.body
   .find(node => node.type === 'ExportDefaultDeclaration').declaration;
+const timelineUtils = vm.runInNewContext(
+  fs.readFileSync(path.join(__dirname, '../utils/timeline.js'), 'utf8').replace(/export default[\s\S]*$/, '').replace(/export /g, '') +
+    '\n;({ processPostsForTimeline, groupPostsByMonth })'
+);
 const quiet = { log() {}, warn() {}, error() {} };
 const user = () => ({ nickName: '作者', avatarUrl: '/avatar.png' });
 const post = id => ({ _id: id, title: id, content: '诗歌', createTime: 1, isPoem: true, isOriginal: true });
@@ -21,17 +25,27 @@ function deferred() {
 }
 
 function runtime(overrides = {}) {
-  const calls = { info: [], posts: [], portfolios: [], urls: [], invalidations: [], writes: [], stopped: 0 };
+  const calls = { timelines: [], info: [], posts: [], portfolios: [], urls: [], invalidations: [], writes: [], stopped: 0 };
   const services = {
     info: async () => user(), posts: async () => [post('first')],
-    portfolios: async () => [], urls: async () => ({}),
+    timeline: async () => ({ posts: [], nextCursor: null }), portfolios: async () => [], urls: async () => ({}),
     ...overrides
   };
   const invalidate = key => userId => calls.invalidations.push([key, userId]);
   const component = vm.runInNewContext(`(${source.slice(options.start, options.end)})`, {
     console: quiet, PAGE_SIZE: 5,
     skeleton: {}, TimelineView: {}, PortfolioBook: {}, PostItem: {}, postGalleryMixin: {}, favoriteRefresh: {}, followInteraction: {},
-    getUserInfo(userId, context) { calls.info.push({ userId, context }); return services.info(); },
+    getUserProfileFirstPage({ userId, pageSize, context }) {
+      const query = { userId, page: 0, pageSize, context };
+      calls.info.push({ userId, context });
+      calls.posts.push(query);
+      return Promise.all([services.info(), services.posts(query)]);
+    },
+    async getUserTimelinePage(query) {
+      calls.timelines.push(query);
+      const value = await services.timeline(query);
+      return Array.isArray(value) ? { posts: value, nextCursor: null } : value;
+    },
     getUserPosts(query) { calls.posts.push(query); return services.posts(query); },
     getUserPortfolios(userId, context) { calls.portfolios.push({ userId, context }); return services.portfolios(); },
     getUserFavorites: async () => [], captureFavoriteRead: () => () => true,
@@ -40,7 +54,7 @@ function runtime(overrides = {}) {
     normalizeAppBackgroundMode: value => value || '',
     extractGrowthStats: () => ({ seed: 0, leaf: 0, flower: 0, peach: 0 }),
     resolvePostAuthorAvatar: () => '/avatar.png', formatRelativeTime: () => '刚刚',
-    processPostsForTimeline: posts => posts, groupPostsByMonth: posts => ({ month: posts }),
+    ...timelineUtils,
     avatarCache: { updateUserAvatar() {} },
     invalidateUserInfo: invalidate('info'), invalidateUserPosts: invalidate('posts'),
     invalidateUserPortfolios: invalidate('portfolios'), invalidateUserFavorites: invalidate('favorites'),
@@ -59,7 +73,7 @@ async function main() {
   {
     const info = deferred(), posts = deferred(), portfolios = deferred(), urls = deferred(), timeline = deferred();
     const { page, calls } = runtime({
-      info: () => info.promise, posts: query => query.pageSize === 1000 ? timeline.promise : posts.promise,
+      info: () => info.promise, timeline: () => timeline.promise, posts: async () => posts.promise,
       portfolios: () => portfolios.promise, urls: () => urls.promise
     });
     const initial = page.loadUserProfile();
@@ -137,7 +151,7 @@ async function main() {
     const freshPortfolio = deferred(), timeline = deferred();
     const { page, calls, component } = runtime({
       portfolios: () => freshPortfolio.promise,
-      posts: async query => query.pageSize === 1000 ? timeline.promise : [post('refreshed')]
+      timeline: () => timeline.promise, posts: async () => [post('refreshed')]
     });
     Object.assign(page, {
       currentTab: 'portfolio', portfolioHasEverLoaded: true, portfolioList: [{ _id: 'old' }],
@@ -180,14 +194,15 @@ async function main() {
     const firstPortfolio = deferred(), firstTimeline = deferred(), nextPortfolio = deferred(), nextTimeline = deferred();
     const { page, calls, component, services } = runtime({
       portfolios: () => firstPortfolio.promise,
-      posts: async query => query.pageSize === 1000 ? firstTimeline.promise : [post('first')]
+      timeline: () => firstTimeline.promise, posts: async () => [post('first')]
     });
     page.currentTab = 'portfolio';
     const firstRefresh = component.onPullDownRefresh.call(page);
     await tick();
     assert.equal(calls.portfolios.length, 1);
     services.portfolios = () => nextPortfolio.promise;
-    services.posts = async query => query.pageSize === 1000 ? nextTimeline.promise : [post('latest')];
+    services.timeline = () => nextTimeline.promise;
+    services.posts = async () => [post('latest')];
     const nextRefresh = component.onPullDownRefresh.call(page);
     await tick();
     assert.equal(calls.portfolios.length, 2);
@@ -219,7 +234,7 @@ async function main() {
     const portfolios = deferred(), timeline = deferred();
     const { page, calls, component } = runtime({
       portfolios: () => portfolios.promise,
-      posts: async query => query.pageSize === 1000 ? timeline.promise : [post('first')]
+      timeline: () => timeline.promise, posts: async () => [post('first')]
     });
     page.currentTab = 'portfolio';
     const refresh = component.onPullDownRefresh.call(page);
@@ -250,6 +265,35 @@ async function main() {
     assert.equal(page.portfolioList.length, 0);
   }
 
+  {
+    const boundary = new Date(2026, 11, 1, 12);
+    const first = { ...post('a'), createTime: boundary };
+    const cursor = { id: 'a', createTime: boundary };
+    const { page, services, component, calls } = runtime({ timeline: async () => ({ posts: [first], nextCursor: cursor }) });
+    await page.switchTab(tab('portfolio'));
+    assert.equal(calls.posts.length, 0);
+    assert.equal(calls.timelines.length, 1);
+    assert.equal(calls.timelines[0].cursor, null);
+    page.collapsedMonths = { '2026-12': true };
+    services.timeline = async () => { throw Error('offline'); };
+    const load = component.onReachBottom.call(page);
+    component.onReachBottom.call(page);
+    await load;
+    assert.equal(calls.timelines.length, 2);
+    assert.equal(page.timelineError, true);
+    assert.equal(page.timelinePosts.length, 1);
+    assert.equal(page.timelineCursor, cursor);
+    services.timeline = async () => ({ posts: [
+      first, { ...post('b'), createTime: +boundary - 1000 }, { ...post('c'), createTime: new Date(2026, 10, 28) }
+    ], nextCursor: null });
+    await page.loadTimelineData();
+    assert.deepEqual(Array.from(page.timelinePosts, p => p._id), ['a', 'b', 'c']);
+    assert.deepEqual(Object.keys(page.timelineGroups), ['2026-12', '2026-11']);
+    assert.equal(page.timelineGroups['2026-12'][1].showDate, false);
+    assert.equal(page.collapsedMonths['2026-12'], true);
+    component.onReachBottom.call(page);
+    assert.equal(calls.timelines.length, 3);
+  }
   console.log('[test-user-profile-loading] PASS: lazy first screen, deferred covers, tab deduplication, empty reuse, retry, active-tab refresh and stale/unloaded data and callback protection');
 }
 

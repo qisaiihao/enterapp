@@ -133,32 +133,52 @@ async function checkRateLimit(openid) {
 }
 
 async function getLikedPostIds(db, openid) {
-  const batchSize = 100;
-  const maxBatches = 10;
-  const likedIds = [];
-  const seen = new Set();
+  // 多取一条判断历史是否完整。仅在完整时用这份记录标记本页点赞。
+  const limit = 1000;
   try {
-    for (let batch = 0; batch < maxBatches; batch++) {
-      const res = await db.collection('votes_log')
-        .where({ _openid: openid, type: 'post' })
-        .orderBy('createTime', 'desc')
-        .skip(batch * batchSize)
-        .limit(batchSize)
-        .field({ postId: true })
-        .get();
-      const rows = res && Array.isArray(res.data) ? res.data : [];
-      for (const row of rows) {
-        if (row && typeof row.postId === 'string' && row.postId && row.postId.length <= 128 && !seen.has(row.postId)) {
-          seen.add(row.postId);
-          likedIds.push(row.postId);
-        }
-      }
-      if (rows.length < batchSize) break;
-    }
+    const result = await db.collection('votes_log').aggregate()
+      .match({ _openid: openid, type: 'post' })
+      .sort({ createTime: -1 })
+      .limit(limit + 1)
+      .group({ _id: null, ids: $.push($.ifNull(['$postId', null])) })
+      .end();
+    const ids = result.list.length ? result.list[0].ids : [];
+    return { ids: ids.slice(0, limit), complete: ids.length <= limit };
   } catch (error) {
-    console.warn('[getPostList] 查询用户已点赞帖子失败，降级不排除已点赞内容', error);
+    console.warn('[getPostList] 查询已赞历史失败，单独获取本页点赞', error);
+    return { ids: [], complete: false };
   }
-  return likedIds;
+}
+
+async function readMissingSignatures(posts) {
+  const ids = [...new Set(posts
+    .filter(post => post && !post.isAnonymous && !post.authorSignature && post._openid)
+    .map(post => post._openid))];
+  if (!ids.length) return new Map();
+  try {
+    const res = await db.collection('users')
+      .where({ _openid: _.in(ids) })
+      .field({ _openid: true, signatureUrl: true })
+      .get();
+    return new Map((res.data || []).map(user => [user._openid, user.signatureUrl || '']));
+  } catch (error) {
+    console.error('❌ [getPostList] 批量查询作者签名失败:', error);
+    return new Map();
+  }
+}
+
+async function readPageVotes(openid, posts) {
+  if (!posts.length) return new Set();
+  try {
+    const res = await db.collection('votes_log')
+      .where({ _openid: openid, type: 'post', postId: _.in(posts.map(post => post._id)) })
+      .field({ postId: true })
+      .get();
+    return new Set(res.data.map(item => item.postId));
+  } catch (error) {
+    console.error('❌ [getPostList] 批量查询点赞记录失败:', error);
+    return new Set();
+  }
 }
 
 // 云函数入口函数
@@ -359,6 +379,7 @@ exports.main = async (event, context) => {
       && isDiscussion === undefined && !tag && !author && !includeActivity && !safeActivityId;
     
     let posts = [];
+    let knownVotes = null;
     let timeOrderedPosts = []; // 在外层声明，便于在日志输出时使用
     let randomPosts = []; // 在外层声明，便于在日志输出时使用
     
@@ -374,8 +395,14 @@ exports.main = async (event, context) => {
       const selectHomePosts = event.homeRandom === true ? randomHomePosts : mixedHomePosts;
       const selectPoems = event.randomPoems === true ? randomPoems : originalPoems;
       const selectPosts = enableHomeMix ? selectHomePosts : selectPoems;
-      const likedPostIds = selectPosts === mixedHomePosts ? await getLikedPostIds(db, openid) : [];
-      posts = await selectPosts(db, feedConditions, { skip, limit, excludePostIds: excludePostIds || [], previousPostIds, likedPostIds });
+      posts = await selectPosts(db, feedConditions, {
+        skip, limit, excludePostIds: excludePostIds || [], previousPostIds,
+        async loadLikedPostIds() {
+          const history = await getLikedPostIds(db, openid);
+          if (history.complete) knownVotes = new Set(history.ids);
+          return history.ids;
+        }
+      });
     } else if (enableHomeRanking) {
       posts = await rankedHomePosts(query, { skip, limit });
     } else if (enableRandomMix) {
@@ -535,50 +562,11 @@ exports.main = async (event, context) => {
     // 确保返回的帖子数量不超过 limit
     posts = posts.slice(0, limit);
 
-    // 历史帖子可能没有 authorSignature 快照，列表返回前从用户资料补齐
-    let authorSignatureMap = new Map();
-    if (posts.length > 0) {
-      const missingSignatureAuthorIds = [...new Set(
-        posts
-          .filter(post => post && !post.isAnonymous && !post.authorSignature && post._openid)
-          .map(post => post._openid)
-      )];
+    const [authorSignatureMap, voterMap] = await Promise.all([
+      readMissingSignatures(posts),
+      knownVotes || readPageVotes(openid, posts)
+    ]);
 
-      if (missingSignatureAuthorIds.length > 0) {
-        try {
-          const authorRes = await db.collection('users')
-            .where({ _openid: _.in(missingSignatureAuthorIds) })
-            .field({ _openid: true, signatureUrl: true })
-            .get();
-          authorSignatureMap = new Map((authorRes.data || []).map(user => [
-            user._openid,
-            user.signatureUrl || ''
-          ]));
-        } catch (authorError) {
-          console.error('❌ [getPostList] 批量查询作者签名失败:', authorError);
-        }
-      }
-    }
-    
-    // 批量查询点赞状态
-    let voterMap = new Set();
-    if (posts.length > 0) {
-      try {
-        const postIds = posts.map(post => post._id);
-        const voteRes = await db.collection('votes_log')
-          .where({
-            _openid: openid,
-            type: 'post',
-            postId: _.in(postIds)
-          })
-          .field({ postId: true })
-          .get();
-        voterMap = new Set(voteRes.data.map(item => item.postId));
-      } catch (voteError) {
-        console.error('❌ [getPostList] 批量查询点赞记录失败:', voteError);
-      }
-    }
-    
     // 处理帖子数据，并再次过滤被屏蔽用户（双重保险）
     let processedPosts = posts.map(post => {
       const authorName = post.authorName || post.authorNameSnapshot || '匿名用户';
@@ -636,6 +624,7 @@ exports.main = async (event, context) => {
       // 保证 imageUrls、originalImageUrls 一定为数组
       if (!Array.isArray(post.imageUrls)) post.imageUrls = post.imageUrls ? [post.imageUrls] : [];
       if (!Array.isArray(post.originalImageUrls)) post.originalImageUrls = post.originalImageUrls ? [post.originalImageUrls] : [];
+      if (event.rawImages === true) return;
       
       // 收集所有需要转换的 fileID
       const urlsToCheck = [
@@ -646,7 +635,7 @@ exports.main = async (event, context) => {
         post.authorAvatar,
         post.authorSignature, // 添加签名URL
         post.poemBgImage
-      ].filter(url => url && url.startsWith('cloud://'));
+      ].filter(url => typeof url === 'string' && url.startsWith('cloud://'));
       
       urlsToCheck.forEach(url => fileIDs.add(url));
     });

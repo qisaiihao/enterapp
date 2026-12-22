@@ -47,7 +47,7 @@
         <view class="single-author-info">
           <image
             class="single-author-avatar"
-            :src="currentCollage.authorAvatar || '/static/images/avatar.png'"
+            :src="mediaSrc(currentCollage.authorAvatar, 'avatar')" @load="mediaReady(currentCollage.authorAvatar)" @error="mediaError(currentCollage.authorAvatar)"
             mode="aspectFill"
             @tap.stop.prevent="navigateToUserProfile"
             :data-user-id="currentCollage._openid"
@@ -59,7 +59,7 @@
         <view class="collage-image-container">
           <image 
             class="collage-main-image" 
-            :src="currentCollage.imageUrls[0]" 
+            :src="mediaSrc(currentCollage.imageUrls[0])" @load="mediaReady(currentCollage.imageUrls[0])" @error="mediaError(currentCollage.imageUrls[0])"
             mode="aspectFit"
             @tap="previewCollageImage"
           />

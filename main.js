@@ -1,5 +1,6 @@
 import { createCollageLogger } from '@/utils/collage/debug.js';
 import { silenceConsoleInProduction } from '@/utils/logger.js';
+import { mediaSource, mediaLoaded, retryMedia } from '@/utils/mediaFallback.js';
 import App from './App';
 // #ifdef APP-PLUS
 import { appTabTransitionMixin } from '@/utils/appTabTransition.js';
@@ -276,6 +277,18 @@ export function createApp() {
       }
     },
     methods: {
+      mediaSrc(src, avatar) {
+        return mediaSource(src, avatar);
+      },
+      lazyMediaSrc(src, kind) {
+        return mediaSource(src, kind, this);
+      },
+      mediaReady(src, event, onLoad) {
+        if (mediaLoaded(src) && onLoad) onLoad(event);
+      },
+      mediaError(src) {
+        return retryMedia(src);
+      },
       // 只强调操作文案，提示正文以及“完成/跳过”等按钮保持原有配色。
       cancelActionStyle(text, mode = this.appThemeMode, filled = false) {
         if (!/^取消/.test(String(text || '').trim())) return {};
@@ -302,6 +315,10 @@ export function createApp() {
       uni.$on(LAYOUT_CHANGED_EVENT, this._appLayoutChangedHandler);
     },
     beforeUnmount() {
+      if (this._lazyImages) {
+        this._lazyImages.observer?.disconnect();
+        this._lazyImages = null;
+      }
       if (this._appThemeChangedHandler && typeof uni !== 'undefined' && typeof uni.$off === 'function') {
         uni.$off(THEME_CHANGED_EVENT, this._appThemeChangedHandler);
       }

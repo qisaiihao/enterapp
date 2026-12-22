@@ -27,12 +27,14 @@
 
               <view v-if="showSignature" :class="['user-signature', { 'user-signature--vertical': item.poemVertical }]">
                 <image
+                  v-if="mediaSrc(item.authorSignature, 'optional')"
                   class="signature-image"
-                  :src="item.authorSignature"
+                  :src="mediaSrc(item.authorSignature, 'optional')"
+                  @load="mediaReady(item.authorSignature)"
+                  @error="mediaError(item.authorSignature)"
                   mode="aspectFit"
                   :webp="true"
                   :show-menu-by-longpress="false"
-                  @error="onSignatureError"
                 />
               </view>
             </view>
@@ -91,23 +93,27 @@
 
           <view v-if="expanded && showSignature" :class="['user-signature', { 'user-signature--vertical': item.poemVertical }]">
             <image
+              v-if="mediaSrc(item.authorSignature, 'optional')"
               class="signature-image"
-              :src="item.authorSignature"
+              :src="mediaSrc(item.authorSignature, 'optional')"
+              @load="mediaReady(item.authorSignature)"
+              @error="mediaError(item.authorSignature)"
               mode="aspectFit"
               :webp="true"
               :show-menu-by-longpress="false"
-              @error="onSignatureError"
             />
           </view>
 
           <view v-if="!expanded && showSignature" :class="['user-signature-small', { 'user-signature-small--vertical': item.poemVertical }]">
             <image
+              v-if="mediaSrc(item.authorSignature, 'optional')"
               class="signature-image-small"
-              :src="item.authorSignature"
+              :src="mediaSrc(item.authorSignature, 'optional')"
+              @load="mediaReady(item.authorSignature)"
+              @error="mediaError(item.authorSignature)"
               mode="aspectFit"
               :webp="true"
               :show-menu-by-longpress="false"
-              @error="onSignatureError"
             />
           </view>
         </view>
@@ -166,7 +172,6 @@ export default {
       expanded: false,
       seriesExpanded: false,
       currentSeriesIndex: 0,
-      signatureHidden: false,
       fontRenderTick: 0
     };
   },
@@ -257,17 +262,13 @@ export default {
       return !!(
         this.item &&
         !this.item.isAnonymous &&
-        this.item.authorSignature &&
-        !this.signatureHidden
+        this.item.authorSignature
       );
     }
   },
   watch: {
     'item._id'() {
       this.resetState();
-    },
-    'item.authorSignature'() {
-      this.signatureHidden = false;
     }
   },
   methods: {
@@ -287,7 +288,6 @@ export default {
       this.expanded = false;
       this.seriesExpanded = false;
       this.currentSeriesIndex = 0;
-      this.signatureHidden = false;
     },
     toggleCard() {
       if (this.isSeries) {
@@ -321,9 +321,6 @@ export default {
         postId: this.item && this.item._id,
         index: this.index
       });
-    },
-    onSignatureError() {
-      this.signatureHidden = true;
     }
   }
 };

@@ -206,7 +206,9 @@ async function main() {
     assert.match(await page.$eval('.comment-image img', el => el.src), /\/static\/images\/seed\.png/);
     await checkRows(['新评论', '重试正文']);
     await page.evaluate(() => toastTest.finishUpload());
-    assert.deepEqual((await waitForCall(5, 'addComment')).imageUrls, ['cloud://test/comment.png']);
+    const photoDraft = await waitForCall(5, 'addComment');
+    assert.ok(photoDraft.requestId);
+    assert.deepEqual(photoDraft.imageUrls, ['cloud://test/comment.png']);
     await finish(5, { success: false });
     await waitForTitle('评论失败');
     await checkRows(['新评论']);
@@ -215,6 +217,8 @@ async function main() {
     await page.waitForSelector('.app-toast', { hidden: true });
     await page.tap('.submit-button');
     const retry = await waitForCall(6, 'addComment');
+    assert.equal(retry.requestId, photoDraft.requestId);
+    assert.equal(retry.retry, true);
     assert.equal(retry.content, '重试正文');
     assert.deepEqual(retry.imageUrls, ['cloud://test/comment.png']);
     await checkRows(['新评论', '重试正文']);

@@ -7,7 +7,7 @@ const serviceRoot = path.join(root, 'functions/societyManager');
 const { hash, membershipId } = require(path.join(serviceRoot, 'lib/common'));
 const { uploadPrefix } = require(path.join(serviceRoot, 'lib/applications'));
 
-function runtime() {
+function runtime(functionRoot = serviceRoot) {
   let version = 0;
   let tables = {
     users: [
@@ -106,8 +106,8 @@ function runtime() {
     },
     async getTempFileURL({ fileList }) { return { fileList: fileList.map(fileID => ({ fileID, tempFileURL: 'https://signed.example/' + encodeURIComponent(fileID) })) }; }
   };
-  const context = { exports: {}, console: { error() {} }, require(name) { return name === 'wx-server-sdk' ? cloud : require(path.join(serviceRoot, name)); } };
-  vm.runInNewContext(fs.readFileSync(path.join(serviceRoot, 'index.js'), 'utf8'), context);
+  const context = { exports: {}, console: { error() {} }, require(name) { return name === 'wx-server-sdk' ? cloud : require(path.join(functionRoot, name)); } };
+  vm.runInNewContext(fs.readFileSync(path.join(functionRoot, 'index.js'), 'utf8'), context);
   return {
     state, get tables() { return tables; },
     call(event, wxid = '') { caller = wxid; return context.exports.main(event); },

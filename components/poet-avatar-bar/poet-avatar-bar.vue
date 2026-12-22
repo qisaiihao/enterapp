@@ -25,11 +25,11 @@
                 >
                     <view class="avatar-wrapper">
                         <image 
-                            class="avatar-image" 
-                            :src="poet.avatar || defaultAvatar"
+                            class="avatar-image media-lazy"
+                            :data-media="poet.avatar || defaultAvatar" :src="lazyMediaSrc(poet.avatar || defaultAvatar, 'avatar')" @load="mediaReady(poet.avatar || defaultAvatar)"
                             mode="aspectFill"
                             lazy-load
-                            @error="onAvatarError(poet)"
+                            @error="onPoetImageError(poet)"
                         />
                     </view>
                     <text 
@@ -134,6 +134,13 @@ export default {
             return name.length > 4 ? name.slice(0, 4) + '…' : name;
         },
 
+        onPoetImageError(poet) {
+            if (poet.sourceAvatar && poet.avatar !== poet.sourceAvatar && poet.avatar !== this.defaultAvatar) {
+                this.onAvatarError(poet);
+                return;
+            }
+            this.mediaError(poet.avatar || this.defaultAvatar);
+        },
         // 头像加载错误
         onAvatarError(poet) {
             forgetPoetAvatar(poet.sourceAvatar);

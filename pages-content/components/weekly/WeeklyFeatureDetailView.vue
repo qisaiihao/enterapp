@@ -25,7 +25,7 @@
       <view class="author-left">
         <image
           class="author-avatar avatar-image"
-          :src="currentAuthorAvatar"
+          :src="mediaSrc(currentAuthorAvatar, 'avatar')" @load="mediaReady(currentAuthorAvatar)" @error="mediaError(currentAuthorAvatar)"
           mode="aspectFill"
           @tap.stop="openAuthorProfile"
         ></image>
@@ -47,26 +47,30 @@
           <image
             v-if="index % 2 !== 0"
             class="comment-avatar"
-            :src="resolveCommentAvatar(comment)"
+            :src="mediaSrc(resolveCommentAvatar(comment), 'avatar')" @load="mediaReady(resolveCommentAvatar(comment))" @error="mediaError(resolveCommentAvatar(comment))"
             mode="aspectFill"
             @tap.stop="openUserProfile(comment)"
           ></image>
           <view class="comment-bubble">
             <text v-if="comment.content" class="comment-text">{{ comment.content }}</text>
             <view v-if="comment.imageUrls && comment.imageUrls.length" class="comment-thumbnails">
-              <image v-for="(url, i) in comment.imageUrls" :key="i" class="comment-thumbnail" :src="url" mode="aspectFill" />
+              <image v-for="(url, i) in comment.imageUrls" :key="i" class="comment-thumbnail" :src="mediaSrc(url)" @load="mediaReady(url)" @error="mediaError(url)" mode="aspectFill" />
             </view>
             <text v-if="comment.sending" class="comment-status">发送中</text>
           </view>
           <image
             v-if="index % 2 === 0"
             class="comment-avatar"
-            :src="resolveCommentAvatar(comment)"
+            :src="mediaSrc(resolveCommentAvatar(comment), 'avatar')" @load="mediaReady(resolveCommentAvatar(comment))" @error="mediaError(resolveCommentAvatar(comment))"
             mode="aspectFill"
             @tap.stop="openUserProfile(comment)"
           ></image>
         </view>
       </view>
+    </view>
+
+    <view v-if="commentRetryId && commentRetryId === selectedPostId" class="comment-failure">
+      <text class="comment-failure-action" @tap.stop="ensureCommentPreview(selectedPost)">评论加载失败，点击重试</text>
     </view>
 
     <view v-for="draft in failedCommentDrafts" :key="draft._id" class="comment-failure">
@@ -186,7 +190,7 @@ import WeeklyShareCardModal from '@/pages-content/components/weekly/WeeklyShareC
 import FolderSelector from '@/components/folder-selector/folder-selector.vue';
 import { favoriteActive } from '@/utils/favoriteInteraction.js';
 import { getCurrentUser, isUserLoggedIn, requireLogin } from '@/utils/authHelper.js';
-import { getComments, submitComment } from '@/api-cache/comment.js';
+import { getComments, getWeeklyCommentPreviews, submitComment } from '@/api-cache/comment.js';
 import { getPostDetail } from '@/api-cache/post.js';
 import { getSystemInfoCompat, getWindowInfoCompat } from '@/utils/system-info.js';
 import { resolvePostAuthorAvatar, resolveCommentAuthorAvatar } from '@/utils/defaultAvatar.js';
@@ -238,7 +242,11 @@ export default {
       commentCounts: {},
       commentDrafts: [],
       commentSequence: 0,
-      commentRequestKey: '',
+      commentRevision: 0,
+      commentViewer: '',
+      commentRetryId: '',
+      legacyPreview: false,
+      readingStep: 1,
       currentPostIndex: 0,
       authorProfileLoading: false,
       // 点赞状态：postId -> { votes, isVoted, likeIcon }
@@ -298,7 +306,8 @@ export default {
     selectedPostComments() {
       // 临时评论只叠加在本页，失败或进入审核时原来的三条预览会自动恢复。
       const pending = this.selectedCommentDrafts.filter(item => item.sending);
-      const comments = this.commentsByPostId[this.selectedPostId] || [];
+      const comments = this.commentViewer === getCurrentUserId(this)
+        ? this.commentsByPostId[this.selectedPostId] || [] : [];
       // 首次读取与发送并行时，列表可能已含新评论，拿到真实 ID 后再合并以免重复。
       const visible = pending.some(item => item.awaitingPreview) ? comments.filter(item => item.localOrder) : comments;
       return pending.concat(visible).sort(newestSubmissionFirst).slice(0, 3);
@@ -404,11 +413,13 @@ export default {
     this.initializeComposerMetrics();
   },
   beforeDestroy() {
+    this.commentRevision++;
     this.unbindThemeChange();
     this.unbindGlobalLikeEvents();
     this.unbindComposerKeyboard();
   },
   unmounted() {
+    this.commentRevision++;
     this.unbindThemeChange();
     this.unbindGlobalLikeEvents();
     this.unbindComposerKeyboard();
@@ -447,6 +458,7 @@ export default {
     shiftTopCard(step) {
       const total = this.postItems.length;
       if (total <= 1) return;
+      this.readingStep = step < 0 ? -1 : 1;
       this.currentPostIndex = (this.currentPostIndex + step + total) % total;
     },
 
@@ -590,63 +602,69 @@ export default {
       this._weeklyThemeChangeHandler = null;
     },
 
-    async loadCommentPreviews() {
-      const posts = this.postItems.filter(post => this.getPostId(post));
-      const requestKey = this.postItemsSignature;
-      this.commentRequestKey = requestKey;
-
-      if (!posts.length) {
-        this.commentsByPostId = {};
-        this.commentLoadingByPostId = {};
-        return;
-      }
-
-      const uniquePosts = posts.filter((post, index, list) => {
-        const postId = this.getPostId(post);
-        return list.findIndex(item => this.getPostId(item) === postId) === index;
-      });
-
-      await Promise.all(uniquePosts.map(async (post) => {
-        await this.ensureCommentPreview(post, requestKey);
-      }));
+    loadCommentPreviews() {
+      this.commentRevision++;
+      this.commentViewer = getCurrentUserId(this);
+      this.commentsByPostId = {};
+      this.commentLoadingByPostId = {};
+      this.commentCounts = {};
+      this.commentRetryId = '';
+      return this.ensureCommentPreview(this.selectedPost);
     },
 
-    async ensureCommentPreview(post, requestKey = this.commentRequestKey || this.postItemsSignature) {
+    async ensureCommentPreview(post) {
+      const viewer = getCurrentUserId(this);
+      if (this.commentViewer !== viewer) return this.loadCommentPreviews();
       const postId = this.getPostId(post);
-      if (!postId) return;
-      if (Array.isArray(this.commentsByPostId[postId]) || this.commentLoadingByPostId[postId]) return;
-
-      this.commentLoadingByPostId = {
-        ...this.commentLoadingByPostId,
-        [postId]: true
-      };
-
+      if (!viewer || !postId || this.commentsByPostId[postId]) return;
+      // 连续翻卡时只保留当前批次，结束后再取最后选中的作品。
+      if (Object.keys(this.commentLoadingByPostId).length) return;
+      const revision = this.commentRevision;
+      const current = () => this.commentRevision === revision && viewer === getCurrentUserId(this);
+      const ids = [postId];
+      const size = this.postItems.length;
+      for (let i = 1; !this.legacyPreview && i < size && ids.length < 3; i++) {
+        const index = (this.currentPostIndex + this.readingStep * i + size) % size;
+        const id = this.getPostId(this.postItems[index]);
+        if (id && !ids.includes(id) && !this.commentsByPostId[id]) ids.push(id);
+      }
+      this.commentRetryId = '';
+      this.commentLoadingByPostId = ids.reduce((loading, id) => {
+        loading[id] = true;
+        return loading;
+      }, {});
+      let target = postId;
       try {
-        const { comments, commentCount } = await this.getPostComments(post);
-        if (this.commentRequestKey && this.commentRequestKey !== requestKey) return;
-        // 首次加载可能晚于提交成功。保留已确认的本地评论，按真实 ID 去重。
-        const confirmed = this.commentsByPostId[postId] || [];
-        this.setCommentPreview(postId, confirmed.concat(comments));
-        if (this.commentCounts[postId] == null && Number.isFinite(commentCount)) {
-          this.commentCounts[postId] = commentCount;
+        const rows = this.legacyPreview ? null : await getWeeklyCommentPreviews(ids, this);
+        if (!current()) return;
+        if (!Array.isArray(rows)) this.legacyPreview = true;
+        for (const row of rows || []) {
+          if (ids.includes(row.postId)) this.applyCommentPreview(row.postId, row);
+        }
+        // 旧函数或不可批量预览的帖子只对当前作品走详情权限检查。
+        target = this.selectedPostId;
+        if (ids.includes(target) && !this.commentsByPostId[target]) {
+          const result = await this.getPostComments(this.selectedPost);
+          if (current()) this.applyCommentPreview(target, result);
         }
       } catch (error) {
-        console.warn('[WeeklyFeatureDetailView] load comment preview failed:', {
-          postId,
-          error
-        });
-        if (this.commentRequestKey && this.commentRequestKey !== requestKey) return;
-        this.commentsByPostId = {
-          ...this.commentsByPostId,
-          [postId]: this.commentsByPostId[postId] || []
-        };
+        if (current() && ids.includes(this.selectedPostId)) this.commentRetryId = this.selectedPostId;
       } finally {
-        if (!this.commentRequestKey || this.commentRequestKey === requestKey) {
-          this.commentLoadingByPostId = {
-            ...this.commentLoadingByPostId,
-            [postId]: false
-          };
+        if (current()) {
+          this.commentLoadingByPostId = {};
+          if (!ids.includes(this.selectedPostId) || (this.selectedPostId !== target && !this.commentRetryId)) {
+            this.ensureCommentPreview(this.selectedPost);
+          }
         }
+      }
+    },
+
+    applyCommentPreview(postId, { comments, commentCount }) {
+      // 首次读取可能晚于提交成功，先保留已确认的本地评论，再按真实 ID 去重。
+      const confirmed = this.commentsByPostId[postId] || [];
+      this.setCommentPreview(postId, confirmed.concat(comments));
+      if (this.commentCounts[postId] == null && Number.isFinite(commentCount)) {
+        this.commentCounts[postId] = commentCount;
       }
     },
 
@@ -1109,6 +1127,7 @@ export default {
       const localOrder = ++this.commentSequence;
       const draft = {
         _id: 'weekly-pending-' + localOrder,
+        requestId: 'weekly-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2),
         localOrder,
         postId,
         userId,
@@ -1148,7 +1167,7 @@ export default {
       let result;
       try {
         const [images, detail] = await Promise.all([
-          this.uploadCommentImages(draft),
+          draft.uploaded || this.uploadCommentImages(draft),
           post.isAnonymous == null ? getPostDetail(postId, { silent: true, pageTag: 'weekly-feature-detail' }) : null
         ]);
         if (post.isAnonymous == null) {
@@ -1156,7 +1175,10 @@ export default {
           isAnonymous = !!detail.post.isAnonymous;
         }
         if (userId !== getCurrentUserId(this)) return this.removeCommentDraft(_id);
+        const retry = !!draft.uploaded;
+        draft.uploaded = images;
         result = await submitComment({
+          requestId: draft.requestId, retry,
           postId, content, parentId, replyToAuthorName, isAnonymous, images
         }, { pageTag: 'weekly-feature-detail', silent: true });
         if (!result || result.success === false || result.reviewQueued) {

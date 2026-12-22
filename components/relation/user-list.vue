@@ -6,9 +6,9 @@
           <view class="user-info" @tap="onUserTap(index)">
             <image
               class="avatar"
-              :src="resolveItemAvatar(item)"
+              :src="mediaSrc(resolveItemAvatar(item), 'avatar')" @load="mediaReady(resolveItemAvatar(item))"
               mode="aspectFill"
-              @error="onAvatarError(index)"
+              @error="mediaError(resolveItemAvatar(item))"
             ></image>
             <view class="info-text">
               <text class="name">{{ item.nickName || '微信用户' }}</text>

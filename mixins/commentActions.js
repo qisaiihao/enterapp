@@ -4,8 +4,6 @@ import { getCurrentUser, requireLogin } from '@/utils/authHelper.js';
 import { emitCommentCountChanged } from '@/utils/events.js';
 import { findComment, processComments, validateCommentInput } from '@/utils/commentUtils.js';
 
-let sequence = 0;
-
 function current(vm, load) {
   return load && vm._detailLoad === load && vm.post?._id === load.id && (!load.user || load.user === getOpenid());
 }
@@ -99,8 +97,10 @@ function provisionalComment(vm, draft) {
 }
 
 async function publish(vm, load, draft, row) {
-  const files = await vm.uploadCommentImages(draft.images);
+  const retry = !!draft.uploaded;
+  const files = draft.uploaded || await vm.uploadCommentImages(draft.images);
   if (files.some(file => !file.compressedUrl || !file.originalUrl)) throw new Error('图片上传失败');
+  draft.uploaded = files;
   // 从列表预览进入也可以立刻发言，实际提交前需确认帖子的匿名状态。
   const detail = await load.readDetail();
   if (load.unavailable || detail?.post?._id !== load.id || !!detail.post.isAnonymous !== row.isAnonymous) {
@@ -108,7 +108,7 @@ async function publish(vm, load, draft, row) {
   }
   if (getOpenid() !== draft.user) throw new Error('登录账号已变化');
   return submitComment({
-    postId: load.id, content: row.content, parentId: row.parentId,
+    requestId: draft.id, retry, postId: load.id, content: row.content, parentId: row.parentId,
     replyToAuthorName: row.replyToAuthorName, isAnonymous: row.isAnonymous,
     images: files.map((file, order) => ({ url: file.compressedUrl, originalUrl: file.originalUrl, order }))
   }, { silent: true });
@@ -119,6 +119,7 @@ function restoreDraft(vm, draft) {
     vm.failedComments = vm.failedComments.concat(draft);
     return;
   }
+  vm._detailLoad.restoredDraft = draft;
   vm.setData({
     newComment: draft.content, commentImages: draft.images,
     replyToComment: draft.parentId, replyToAuthor: draft.replyToAuthor
@@ -135,6 +136,11 @@ async function send(vm, load, draft, row) {
     delta = 1;
     if (!current(vm, load)) return;
     const id = result.comment?._id || result.commentId;
+    if (result.replayed && id && findComment(vm.comments, id).parentIndex >= 0) {
+      changeRow(vm, row._id, null);
+      delta = 0;
+      return;
+    }
     if (!id) load.writes.refresh = true;
     // 直接用云函数返回的真实 ID 和媒体地址替换原位，不再等一次列表查询。
     const saved = id && processComments({
@@ -216,8 +222,17 @@ export default {
       if (!user) return requireLogin({ content: '评论需要登录，请先登录' });
       const validation = validateCommentInput(this.newComment.trim(), this.commentImages);
       if (!validation.isValid) return uni.showToast({ title: validation.message, icon: 'none' });
+      const previous = this._detailLoad?.restoredDraft;
+      if (previous) {
+        this._detailLoad.restoredDraft = null;
+        if (previous.user === user && previous.parentId === this.replyToComment &&
+            previous.content === this.newComment && previous.images.length === this.commentImages.length &&
+            previous.images.every((image, i) => image.originalPath === this.commentImages[i].originalPath)) {
+          return this.sendCommentDraft(previous);
+        }
+      }
       return this.sendCommentDraft({
-        id: 'local-' + Date.now() + '-' + (++sequence), user,
+        id: 'local-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2), user,
         content: this.newComment, images: this.commentImages.slice(),
         parentId: this.replyToComment, replyToAuthor: this.replyToAuthor
       });

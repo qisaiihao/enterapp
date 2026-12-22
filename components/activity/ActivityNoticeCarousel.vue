@@ -35,7 +35,8 @@
               <image
                 v-if="slide.notice.image"
                 class="notice-image"
-                :src="slide.notice.image"
+                :src="mediaSrc(slide.notice.image, 'optional')"
+                @load="mediaReady(slide.notice.image)"
                 mode="aspectFill"
                 :draggable="false"
                 @error="onImageError(slide.notice)"
@@ -88,7 +89,8 @@
               <image
                 v-if="slide.notice.image"
                 class="notice-image"
-                :src="slide.notice.image"
+                :src="mediaSrc(slide.notice.image, 'optional')"
+                @load="mediaReady(slide.notice.image)"
                 mode="aspectFill"
                 @error="onImageError(slide.notice)"
               />
@@ -163,7 +165,8 @@ export default {
             ...item
           };
           base.linkUrl = normalizeActivityNoticeLink(item.linkUrl);
-          if (base.image && this.failedImages[item.value]) {
+          if (base.image && (this.failedImages[item.value] ||
+            (/^(https?|cloud):/.test(base.image) && !this.mediaSrc(base.image, 'optional')))) {
             base.image = '';
           }
           return base;
@@ -303,6 +306,7 @@ export default {
     },
     onImageError(notice) {
       if (!notice || !notice.value) return;
+      if (/^(https?|cloud):/.test(notice.image)) return this.mediaError(notice.image);
       this.failedImages = {
         ...this.failedImages,
         [notice.value]: true

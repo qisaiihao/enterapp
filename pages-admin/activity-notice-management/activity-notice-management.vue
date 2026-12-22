@@ -30,7 +30,7 @@
         <text class="label">公告图片（可选，裁剪为 16:9）</text>
         <view class="image-picker" @tap="chooseAndCropImage">
           <view class="image-frame">
-            <image v-if="imagePreviewUrl" class="image-preview" :src="imagePreviewUrl" mode="aspectFill" />
+            <image v-if="imagePreviewUrl" class="image-preview" :src="mediaSrc(imagePreviewUrl)" @load="mediaReady(imagePreviewUrl)" @error="mediaError(imagePreviewUrl)" mode="aspectFill" />
             <view v-else class="image-placeholder">
               <text class="placeholder-icon">🖼️</text>
               <text class="placeholder-text">{{ uploadingImage ? '上传图片中...' : '选择图片并裁剪为 16:9' }}</text>
@@ -106,7 +106,7 @@
         </view>
         <text v-if="item.summary" class="card-summary">{{ item.summary }}</text>
         <view v-if="item.imagePreviewUrl" class="image-frame card-image-frame">
-          <image class="card-image" :src="item.imagePreviewUrl" mode="aspectFill" />
+          <image class="card-image" :src="mediaSrc(item.imagePreviewUrl)" @load="mediaReady(item.imagePreviewUrl)" @error="mediaError(item.imagePreviewUrl)" mode="aspectFill" />
         </view>
         <view class="card-meta">
           <text>小标题：{{ item.kicker || '公告' }}</text>

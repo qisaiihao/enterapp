@@ -62,9 +62,9 @@
                     <view class="author-info-outside">
                         <image
                             class="author-avatar"
-                            :src="item.authorAvatar || '/static/images/avatar.png'"
+                            :src="mediaSrc(item.authorAvatar, 'avatar')" @load="mediaReady(item.authorAvatar)"
                             mode="aspectFill"
-                            @error="onAvatarError"
+                            @error="mediaError(item.authorAvatar)"
                             @tap.stop.prevent="navigateToUserProfile"
                             :data-user-id="item._openid"
                         ></image>
@@ -88,11 +88,11 @@
                             <!-- 单张图片 -->
                             <block v-if="item.imageUrls.length === 1">
                                 <image
-                                    class="post-image"
-                                    :src="item.imageUrls[0]"
+                                    class="post-image media-lazy"
+                                    :data-media="item.imageUrls[0]" :src="lazyMediaSrc(item.imageUrls[0])" @load="mediaReady(item.imageUrls[0])"
                                     mode="aspectFill"
                                     :lazy-load="true"
-                                    @error="onImageError"
+                                    @error="mediaError(item.imageUrls[0])"
                                     @tap.stop.prevent="handlePreview"
                                     :data-src="item.imageUrls[0]"
                                     :data-original-image-urls="item.originalImageUrls || item.imageUrls"
@@ -105,11 +105,11 @@
                                     <block v-for="(img, index1) in item.imageUrls" :key="index1">
                                         <swiper-item>
                                             <image
-                                                class="post-image"
-                                                :src="img"
+                                                class="post-image media-lazy"
+                                                :data-media="img" :src="lazyMediaSrc(img)" @load="mediaReady(img)"
                                                 mode="aspectFill"
                                                 :lazy-load="true"
-                                                @error="onImageError"
+                                                @error="mediaError(img)"
                                                 @tap.stop.prevent="handlePreview"
                                                 :data-src="img"
                                                 :data-original-image-urls="item.originalImageUrls || item.imageUrls"

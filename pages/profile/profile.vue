@@ -14,11 +14,14 @@
         :style="profilePageStyle"
     >
         <!-- 主页背景图层 - 全屏模式 -->
-        <view
-            v-if="profileFullBackground"
+        <image
+            v-if="profileFullBackground && appBackgroundImageSrc"
             class="profile-bg-image"
-            :style="appBackgroundPageStyle"
-        ></view>
+            :src="appBackgroundImageSrc"
+            mode="aspectFill"
+            @load="mediaReady(appBackgroundResolvedUrl)"
+            @error="mediaError(appBackgroundResolvedUrl)"
+        />
         <view v-if="profileFullBackground" class="profile-bg-overlay"></view>
 
         <!-- pages/profile/profile.wxml -->
@@ -50,7 +53,14 @@
                         >
                             <image v-if="backgroundPreview && backgroundPreview.url" class="profile-hero-bg-image profile-hero-bg-preview"
                                 :src="backgroundPreview.url" mode="aspectFill" />
-                            <view v-else-if="profileHeaderBackground" class="profile-hero-bg-image"></view>
+                            <image
+                                v-else-if="profileHeaderBackground && appBackgroundImageSrc"
+                                class="profile-hero-bg-image"
+                                :src="appBackgroundImageSrc"
+                                mode="aspectFill"
+                                @load="mediaReady(appBackgroundResolvedUrl)"
+                                @error="mediaError(appBackgroundResolvedUrl)"
+                            />
                             <view v-if="profileHeaderBackground" class="profile-hero-bg-overlay"></view>
                             <view class="profile-tap-area" @tap="handleManageBackground">
                             <ProfileCard
@@ -844,7 +854,7 @@ export default {
             return this.isDarkTheme ? PROFILE_BACKGROUND_DARK_THEME_VARS : PROFILE_BACKGROUND_THEME_VARS;
         },
         profileHeroStyle() {
-            return this.profileHeaderBackground ? { ...PROFILE_HEADER_THEME_VARS, ...this.appBackgroundPageStyle } : {};
+            return this.profileHeaderBackground ? PROFILE_HEADER_THEME_VARS : {};
         },
         timelineShareImageUrls() {
             return (this.timelineShareImagePages || [])
@@ -1854,14 +1864,14 @@ export default {
             return nextCollapsed;
         },
 
-        async fetchProfileHeaderSnapshot({ forceRefresh = false } = {}) {
+        async fetchProfileHeaderSnapshot({ forceRefresh = false, firstPage } = {}) {
             if (forceRefresh) {
                 try {
                     invalidateMyProfile();
                 } catch (_) {}
             }
 
-            const user = await getMyInfo(this, { forceRefresh });
+            const user = await getMyInfo(this, { forceRefresh, firstPage });
 
             const nextUser = this.normalizeProfileUserInfo(user);
             return {
@@ -1872,12 +1882,13 @@ export default {
             };
         },
 
-        async fetchPostsTabRaw({ forceRefresh = false } = {}) {
+        async fetchPostsTabRaw({ forceRefresh = false, firstPage } = {}) {
             return await getMyPosts({
                 page: 0,
                 pageSize: PAGE_SIZE,
                 originalOnly: false,
                 context: this,
+                firstPage,
                 forceRefresh
             });
         },
@@ -1914,7 +1925,8 @@ export default {
                 throw new Error('无法获取用户openid');
             }
 
-            const headerPromise = this.fetchProfileHeaderSnapshot({ forceRefresh });
+            // 仅本次刷新共享第一页响应，资料和帖子仍各自处理缓存失效与账号切换。
+            const firstPage = {};
             let tabPromise;
 
             if (tab === 'favorites') {
@@ -1925,9 +1937,10 @@ export default {
                 }
                 tabPromise = this.fetchPortfolioTabRaw({ forceRefresh, openid });
             } else {
-                tabPromise = this.fetchPostsTabRaw({ forceRefresh });
+                tabPromise = this.fetchPostsTabRaw({ forceRefresh, firstPage });
             }
 
+            const headerPromise = this.fetchProfileHeaderSnapshot({ forceRefresh, firstPage });
             const [header, tabRaw] = await Promise.all([headerPromise, tabPromise]);
             const updates = {
                 userInfo: header.userInfo || {},
@@ -3321,9 +3334,6 @@ export default {
     left: 0;
     width: 100%;
     height: 100%;
-    background-image: var(--app-background-image);
-    background-size: cover;
-    background-position: center top;
     z-index: 0;
     pointer-events: none;
 }
@@ -3450,17 +3460,17 @@ export default {
 }
 
 .profile-hero-bg-image {
-    background-image: var(--app-background-image);
-    background-size: cover;
-    background-position: center top;
+    width: 100%;
+    height: 100%;
     z-index: 0;
 }
 
-.profile-hero-bg-preview {
-    width: 100%;
-    height: 100%;
-    background-image: none;
+/* #ifdef H5 */
+.profile-bg-image > div,
+.profile-page-root .profile-hero-bg-image > div {
+    background-position: center top !important;
 }
+/* #endif */
 
 .profile-hero-bg-overlay {
     background: linear-gradient(180deg, rgba(0, 0, 0, 0.16) 0%, rgba(0, 0, 0, 0.42) 100%);

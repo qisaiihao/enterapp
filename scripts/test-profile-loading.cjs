@@ -79,12 +79,17 @@ function runtime() {
   }
   function settleContent(from = 0, suffix = 'new') {
     for (const request of pending('header', from)) request.resolve({ userInfo: { nickName: suffix, avatarUrl: '/avatar.png' } });
-    for (const request of pending('posts', from)) request.resolve({ posts: makePosts(suffix) });
+    for (const request of pending('posts', from)) request.resolve({
+      userInfo: { nickName: suffix, avatarUrl: '/avatar.png' }, posts: makePosts(suffix)
+    });
   }
   async function seed() {
     const tasks = [api.getMyInfo(), api.getMyPosts({ pageSize: 5, originalOnly: false }), api.getMyFollowerCount()];
     await drain(); settleContent(0, 'cached');
-    pending('followers')[0].resolve({ total: 7 });
+    const { payload } = pending('followers')[0];
+    assert.equal(payload.action, 'getFollowCounts');
+    assert.equal(payload.limit, undefined);
+    pending('followers')[0].resolve({ followerCount: 7, followingCount: 45 });
     await Promise.all(tasks);
     calls.length = 0;
   }
@@ -95,6 +100,11 @@ const ids = posts => Array.from(posts, post => post._id);
 
 async function testCachedFirstAndIndependentFollowers() {
   const app = runtime();
+  const empty = runtime();
+  const zero = empty.api.getMyFollowerCount();
+  await drain();
+  empty.pending('followers')[0].resolve({ followerCount: 0, followingCount: 7 });
+  assert.equal(await zero, 0);
   await app.seed(); app.clock.now += 61000;
   const page = app.page();
   const loading = page.checkLoginAndFetchData();
@@ -103,14 +113,16 @@ async function testCachedFirstAndIndependentFollowers() {
   assert.equal(page.followerCount, 7);
   assert.deepEqual(ids(page.myPosts), ids(makePosts('cached')));
   await drain();
-  assert.equal(app.calls.length, 3, '过期后资料、帖子和计数各刷新一次');
+  assert.equal(app.calls.length, 2, '过期后资料和帖子合并刷新，粉丝数独立刷新');
+  assert.equal(app.pending('header').length, 0);
+  assert.equal(app.pending('posts')[0].payload.skip, 0);
   app.settleContent();
   await loading;
   assert.equal(page.userInfo.nickName, 'new');
   assert.deepEqual(ids(page.myPosts), ids(makePosts('new')));
   assert.equal(page.isAtomicRefreshing, false, '粉丝请求仍未返回时列表已可交互');
   assert.equal(page.followerCount, 7);
-  app.pending('followers')[0].resolve({ total: 19 }); await drain();
+  app.pending('followers')[0].resolve({ followerCount: 19 }); await drain();
   assert.equal(page.followerCount, 19, '后台新计数单独更新');
 
   const pagination = page.loadMyPosts(); await drain();
@@ -127,8 +139,9 @@ async function testCachedFirstAndIndependentFollowers() {
   page.onShow(); await drain();
   assert.equal(app.pending('posts', agedStart).length, 0, '翻页后长时返回只后台刷新头部，不改变 offset 分页边界');
   assert.equal(app.calls.length - agedStart, 2, '资料和粉丝独立刷新');
+  assert.equal(app.pending('header', agedStart)[0].payload.onlyProfile, true, '已翻页时只更新资料');
   app.pending('header', agedStart)[0].resolve({ userInfo: { nickName: 'new profile' } });
-  app.pending('followers', agedStart)[0].resolve({ total: 21 }); await drain();
+  app.pending('followers', agedStart)[0].resolve({ followerCount: 21 }); await drain();
   assert.equal(page.userInfo.nickName, 'new profile');
   assert.equal(page.followerCount, 21);
   assert.equal(page.myPosts, posts);
@@ -137,9 +150,10 @@ async function testCachedFirstAndIndependentFollowers() {
   const start = app.calls.length;
   const refresh = page.refreshProfileAtomically({ reason: 'pull-down', forceRefresh: true });
   await drain();
-  assert.equal(app.calls.length - start, 3, '主动刷新绕过所有新鲜网络缓存');
+  assert.equal(app.calls.length - start, 2, '主动刷新合并资料和首屏，绕过所有新鲜网络缓存');
+  assert.equal(app.pending('posts', start).length, 1);
   assert.equal(page.myPosts, posts, '主动刷新期间仍显示已有内容');
-  app.pending('followers', start)[0].resolve({ total: 23 }); await drain();
+  app.pending('followers', start)[0].resolve({ followerCount: 23 }); await drain();
   assert.equal(page.followerCount, 23);
   app.settleContent(start, 'latest');
   await refresh;
@@ -153,7 +167,7 @@ async function testSessionAndFailure() {
   assert.equal(page.userInfo.nickName, '本地名字');
   assert.equal(page.isAtomicRefreshing, true, '空列表继续显示加载提示');
   await drain();
-  app.pending('header')[0].reject(new Error('offline'));
+  assert.equal(app.pending('header').length, 0, '冷启动没有重复的资料请求');
   app.pending('posts')[0].reject(new Error('offline'));
   app.pending('followers')[0].reject(new Error('offline'));
   await loading; await drain();
@@ -162,7 +176,7 @@ async function testSessionAndFailure() {
 
   const cached = runtime(); await cached.seed(); cached.clock.now += 61000;
   const cachedPage = cached.page(); const refresh = cachedPage.checkLoginAndFetchData(); await drain();
-  cached.pending('header')[0].reject(new Error('offline'));
+  assert.equal(cached.pending('header').length, 0, '缓存过期时也只发完整请求');
   cached.pending('posts')[0].reject(new Error('offline'));
   cached.pending('followers')[0].reject(new Error('offline'));
   await refresh; await drain();
@@ -184,11 +198,10 @@ async function testLatestResponseAndUnload() {
   const from = app.calls.length;
   const newer = page.refreshProfileAtomically({ forceRefresh: true }); await drain();
   app.settleContent(from, 'newest');
-  app.pending('followers', from)[0].resolve({ total: 40 });
+  app.pending('followers', from)[0].resolve({ followerCount: 40 });
   await newer; await drain();
-  app.pending('header')[0].resolve({ userInfo: { nickName: 'obsolete' } });
-  app.pending('posts')[0].resolve({ posts: makePosts('obsolete') });
-  app.pending('followers')[0].resolve({ total: 1 });
+  app.pending('posts')[0].resolve({ userInfo: { nickName: 'obsolete' }, posts: makePosts('obsolete') });
+  app.pending('followers')[0].resolve({ followerCount: 1 });
   await older; await drain();
   assert.equal(page.userInfo.nickName, 'newest');
   assert.equal(page.followerCount, 40);
@@ -199,7 +212,7 @@ async function testLatestResponseAndUnload() {
   const leaving = page.refreshProfileAtomically({ forceRefresh: true }); await drain();
   page.onUnload(); const writes = app.writes.length;
   app.settleContent(start, 'after-unload');
-  app.pending('followers', start)[0].resolve({ total: 99 }); await leaving; await drain();
+  app.pending('followers', start)[0].resolve({ followerCount: 99 }); await leaving; await drain();
   assert.equal(page.userInfo.nickName, 'newest');
   assert.equal(page.followerCount, 40);
   assert.equal(app.writes.length, writes, '卸载后的响应不再同步用户会话');
@@ -219,13 +232,13 @@ async function testAccountIsolationAndInvalidation() {
   assert.equal(app.api.getCachedMyProfile({ pageSize: 5, originalOnly: false }).posts, undefined);
   await drain();
   for (const request of app.calls.slice(0, from)) {
-    request.resolve(request.name === 'follow' ? { total: 99 }
-      : request.payload.limit === undefined ? { userInfo: { nickName: '旧账号' } } : { posts: makePosts('private') });
+    request.resolve(request.name === 'follow' ? { followerCount: 99 }
+      : { userInfo: { nickName: '旧账号' }, posts: makePosts('private') });
   }
   await pending; await drain();
   assert.equal(page.userInfo.nickName, '另一个账号');
   assert.equal(page.myPosts.length, 0);
-  app.settleContent(from, 'other-fresh'); app.pending('followers', from)[0].resolve({ total: 2 });
+  app.settleContent(from, 'other-fresh'); app.pending('followers', from)[0].resolve({ followerCount: 2 });
   await next; await drain();
   assert.equal(page.userInfo._openid, 'other');
   assert.equal(page.followerCount, 2);
@@ -233,6 +246,55 @@ async function testAccountIsolationAndInvalidation() {
   const cached = app.api.getCachedMyProfile({ pageSize: 5, originalOnly: false });
   assert.equal(cached.userInfo, undefined, '资料失效同步清除展示快照');
   assert.equal(cached.posts, undefined, '删帖等失效操作不会从展示快照复活旧帖子');
+}
+
+async function testFollowingAndWeeklyCache() {
+  let user = 'reader';
+  const calls = [];
+  const cacheManager = load('cache/core/manager.js');
+  const env = { cacheManager, getOpenid: () => user, hydrateTempUrls: async () => {},
+    withTimeout: promise => promise, callCloudAndUnwrap: (name, payload) => {
+      const request = deferred(); calls.push({ name, payload, ...request }); return request.promise;
+    } };
+  const { getFollowingUsers, invalidateFollowingUsers } = load('api-cache/following-users.js', env);
+  const { getWeeklyRanking, getWeeklyHomePreview } = load('api-cache/weekly.js', env);
+  const read = async (task, value) => {
+    await drain();
+    calls.at(-1).resolve(value);
+    return task;
+  };
+  await read(getFollowingUsers(), { users: ['one'] });
+  assert.equal(calls[0].name, 'getFollowingUsersWithUpdate');
+  await read(getFollowingUsers({ forceRefresh: true }), { users: ['two'] });
+  assert.deepEqual(await getFollowingUsers(), ['two']);
+  assert.equal(calls.length, 2);
+  const failed = getFollowingUsers({ forceRefresh: true });
+  await drain();
+  calls.at(-1).reject(new Error('offline'));
+  await assert.rejects(failed, /offline/);
+  const late = getFollowingUsers({ forceRefresh: true });
+  await drain();
+  const request = calls.at(-1);
+  user = 'other';
+  request.resolve({ users: ['late'] });
+  await assert.rejects(late, /账号已切换/);
+  assert.deepEqual(await read(getFollowingUsers(), { users: ['three'] }), ['three']);
+  invalidateFollowingUsers();
+  assert.deepEqual(await read(getFollowingUsers(), { users: [] }), []);
+  assert.equal(calls.length, 6);
+  await read(getWeeklyHomePreview(), { topics: [] });
+  await read(getWeeklyRanking(), { rankingItems: [{ liked: true }] });
+  assert.equal(calls.at(-1).payload.openid, 'other');
+  user = 'reader';
+  await getWeeklyHomePreview();
+  const fresh = await read(getWeeklyRanking(), { rankingItems: [{ liked: false }] });
+  assert.equal(fresh.rankingItems[0].liked, false);
+  assert.equal(calls.length, 9);
+  const old = getWeeklyRanking({ forceRefresh: true });
+  await drain();
+  user = null;
+  calls.at(-1).resolve({ rankingItems: [{ liked: true }] });
+  assert.equal((await old).rankingItems, undefined);
 }
 
 async function testLogoutClearsVisibleData() {
@@ -248,7 +310,7 @@ async function testLogoutClearsVisibleData() {
     assert.equal(page.followerCount, 0);
     const writes = app.writes.length;
     app.settleContent(0, 'late-private');
-    app.pending('followers')[0].resolve({ total: 88 });
+    app.pending('followers')[0].resolve({ followerCount: 88 });
     await old; await drain();
     assert.equal(page.myPosts.length, 0, '登出前的迟到响应不得恢复前账号数据');
     assert.equal(Object.keys(page.userInfo).length, 0);
@@ -259,7 +321,7 @@ async function testLogoutClearsVisibleData() {
 
 (async () => {
   for (const test of [testCachedFirstAndIndependentFollowers, testSessionAndFailure,
-    testLatestResponseAndUnload, testAccountIsolationAndInvalidation, testLogoutClearsVisibleData]) {
+    testLatestResponseAndUnload, testAccountIsolationAndInvalidation, testLogoutClearsVisibleData, testFollowingAndWeeklyCache]) {
     await test(); console.log(`PASS ${test.name}`);
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });

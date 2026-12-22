@@ -83,10 +83,11 @@ exports.main = async (event, context) => {
   }
 
   try {
-    const profileData = await db.collection('users').aggregate()
+    let profileQuery = db.collection('users').aggregate()
       .match({ _openid: openid })
-      .limit(1)
-      .lookup({
+      .limit(1);
+    if (event.onlyProfile !== true) {
+      profileQuery = profileQuery.lookup({
         from: 'posts',
         let: {
           user_openid: '$_openid',
@@ -126,7 +127,9 @@ exports.main = async (event, context) => {
           { $limit: limit }
         ],
         as: 'userPosts'
-      })
+      });
+    }
+    const profileData = await profileQuery
       .project({
         _id: 1,
         nickName: 1,
@@ -145,7 +148,7 @@ exports.main = async (event, context) => {
         showGrowthStats: 1,
         showNonOriginalPoems: 1,
         growthCounts: 1,
-        posts: '$userPosts'
+        ...(event.onlyProfile === true ? {} : { posts: '$userPosts' })
       })
       .end();
 
@@ -214,7 +217,7 @@ exports.main = async (event, context) => {
       }
 
       [...post.imageUrls, ...post.originalImageUrls].forEach(url => {
-        if (url && url.startsWith('cloud://')) {
+        if (typeof url === 'string' && url.startsWith('cloud://')) {
           fileIDSet.add(url);
         }
       });

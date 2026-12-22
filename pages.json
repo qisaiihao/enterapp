@@ -250,6 +250,10 @@
           }
         },
         {
+          "path": "board/board",
+          "style": { "navigationStyle": "custom", "disableScroll": true, "backgroundColor": "#ffffff" }
+        },
+        {
           "path": "favorite-folders/favorite-folders",
           "style": {
             "usingComponents": {},
@@ -583,6 +587,10 @@
     {
       "root": "pages-admin",
       "pages": [
+        {
+          "path": "board-reports/board-reports",
+          "style": { "navigationBarTitleText": "留言板管理", "navigationStyle": "default" }
+        },
         {
           "path": "square-bubble-management/square-bubble-management",
           "style": { "navigationBarTitleText": "广场气泡", "navigationStyle": "default" }

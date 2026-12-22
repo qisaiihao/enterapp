@@ -9,10 +9,6 @@ import {
     syncAppBackgroundFromUserInfo
 } from '@/utils/appBackground.js';
 
-function escapeCssUrl(url) {
-    return String(url || '').replace(/"/g, '\\"');
-}
-
 function readCurrentUserInfo() {
     try {
         const app = typeof getApp === 'function' ? getApp() : null;
@@ -46,13 +42,8 @@ export default {
         isHeaderBackground() {
             return this.hasAppBackground && this.appBackgroundMode === 'header';
         },
-        appBackgroundPageStyle() {
-            if (!this.hasAppBackground) {
-                return {};
-            }
-            return {
-                '--app-background-image': `url("${escapeCssUrl(this.appBackgroundResolvedUrl)}")`
-            };
+        appBackgroundImageSrc() {
+            return this.mediaSrc(this.appBackgroundResolvedUrl, 'optional');
         }
     },
     created() {

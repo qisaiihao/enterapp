@@ -9,17 +9,17 @@ const USER_PROFILE_SWR = 2 * 60 * 1000;
 
 const nsProfile = cacheManager.namespace('profiles:user', { persistent: true, maxItems: 512 });
 
-export async function getUserInfo(userId, context) {
+export async function getUserInfo(userId, context, firstPage) {
   const key = `${userId}`;
   return nsProfile.getOrFetch(
     key,
     async () => {
-      const result = await callCloudAndUnwrap(
+      const result = await (firstPage?.request || callCloudAndUnwrap(
         'getUserProfile',
         { userId, onlyProfile: true },
         { pageTag: 'user-profile:info', context, injectOpenId: true },
         '获取用户信息失败'
-      );
+      ));
       const userInfo = result.userInfo || {};
       userInfo.appBackgroundMode = normalizeAppBackgroundMode(userInfo.appBackgroundMode, userInfo.appBackgroundUrl);
       return userInfo;
@@ -40,22 +40,43 @@ function postsNs(userId) {
   return cacheManager.namespace(`userPosts:${userId}`, { persistent: true, maxItems: 200 });
 }
 
-export async function getUserPosts({ userId, page = 0, pageSize = 10, context }) {
+export async function getUserPosts({ userId, page = 0, pageSize = 10, context }, firstPage) {
   const ns = postsNs(userId);
   const key = `page:${page}:size:${pageSize}:visibility:1`;
   return ns.getOrFetch(
     key,
     async () => {
-      const result = await callCloudAndUnwrap(
+      const request = callCloudAndUnwrap(
         'getUserProfile',
         { userId, skip: page * pageSize, limit: pageSize },
         { pageTag: 'user-profile:posts', context, injectOpenId: true },
         '获取用户帖子失败'
       );
+      if (firstPage) firstPage.request = request;
+      const result = await request;
       return result.posts || [];
     },
     { ttlMs: USER_POSTS_TTL, swrMs: USER_POSTS_SWR }
   );
+}
+
+export async function getUserTimelinePage({ userId, cursor, context }) {
+  const result = await callCloudAndUnwrap(
+    'getUserProfile',
+    { userId, timeline: true, cursor },
+    { pageTag: 'user-profile:timeline', context, injectOpenId: true },
+    '获取创作时间轴失败'
+  );
+  if (!Array.isArray(result.posts) || result.nextCursor === undefined) throw new Error('时间轴数据不完整');
+  return result;
+}
+
+export function getUserProfileFirstPage({ userId, pageSize, context }) {
+  // 帖子优先注册加载器。两份缓存都需更新时复用同一个响应，帖子命中时只补资料。
+  const firstPage = {};
+  const posts = getUserPosts({ userId, page: 0, pageSize, context }, firstPage);
+  const info = getUserInfo(userId, context, firstPage);
+  return Promise.all([info, posts]);
 }
 
 export function invalidateUserPosts(userId, page, pageSize = 10) {

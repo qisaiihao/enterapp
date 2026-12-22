@@ -5,7 +5,7 @@
     <community-state v-if="loading || error" :loading="loading" :error="error" :action="authNeeded ? '去登录' : ''" @action="recover" />
     <template v-else>
       <view v-for="item in applications" :key="item._id" class="panel">
-        <view class="row"><image class="avatar" :src="item.avatarDisplay || item.avatarUrl || fallback" mode="aspectFit" /><view class="grow"><text class="application-name">{{ item.name }}</text><view class="muted">{{ item.school }} · {{ item.region }}</view></view><text class="badge">{{ labels[item.status] }}</text></view>
+        <view class="row"><image class="avatar" :src="mediaSrc(item.avatarDisplay || item.avatarUrl || fallback, 'avatar')" @load="mediaReady(item.avatarDisplay || item.avatarUrl || fallback)" @error="mediaError(item.avatarDisplay || item.avatarUrl || fallback)" mode="aspectFit" /><view class="grow"><text class="application-name">{{ item.name }}</text><view class="muted">{{ item.school }} · {{ item.region }}</view></view><text class="badge">{{ labels[item.status] }}</text></view>
         <view class="application-meta">负责人：{{ item.contactName }}<br />联系电话：{{ item.phone }}<br />招募范围：{{ recruitmentLabels[item.recruitment] || recruitmentLabels.open }}<br />提交时间：{{ date(item.submittedAt) }}</view>
         <view class="body-text">{{ item.description }}</view>
         <view class="proof-images"><image v-for="(url, index) in item.proofUrls" :key="index" :src="url" mode="aspectFill" @tap="preview(item, index)" /></view>

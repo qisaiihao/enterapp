@@ -6,7 +6,7 @@
       <view v-if="managers.length" class="member-group">
         <text class="group-title">负责人与管理员</text>
         <view v-for="member in managers" :key="member.userId" class="member-row" @tap="openProfile(member)">
-          <image class="avatar" :src="member.avatarUrl || '/static/images/avatar.png'" mode="aspectFill" />
+          <image class="avatar" :src="mediaSrc(member.avatarUrl, 'avatar')" @load="mediaReady(member.avatarUrl)" @error="mediaError(member.avatarUrl)" mode="aspectFill" />
           <text class="grow member-name">{{ member.nickName }}</text>
           <text class="badge">{{ roles[member.role] }}</text>
           <text class="chevron">›</text>
@@ -15,7 +15,7 @@
       <view v-if="members.length" class="member-group">
         <text class="group-title">全部成员</text>
         <view v-for="member in members" :key="member.userId" class="member-row" @tap="openProfile(member)">
-          <image class="avatar" :src="member.avatarUrl || '/static/images/avatar.png'" mode="aspectFill" />
+          <image class="avatar" :src="mediaSrc(member.avatarUrl, 'avatar')" @load="mediaReady(member.avatarUrl)" @error="mediaError(member.avatarUrl)" mode="aspectFill" />
           <text class="grow member-name">{{ member.nickName }}</text>
           <text class="chevron">›</text>
         </view>

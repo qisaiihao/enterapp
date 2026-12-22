@@ -72,7 +72,7 @@
                       :data-index="item.sourceIndex">
                     <!-- 用户头像 -->
                     <image class="user-avatar"
-                           :src="getMessageAvatar(item)"
+                           :src="mediaSrc(getMessageAvatar(item), 'avatar')" @load="mediaReady(getMessageAvatar(item))" @error="mediaError(getMessageAvatar(item))"
                            mode="aspectFill"
                            @tap.stop.prevent="navigateToUserProfile"
                            :data-user-id="item.fromUserId" />
@@ -391,6 +391,10 @@ export default {
                 this.markMessagesAsRead([message._id]);
             }
 
+            if (message.type === 'board_note') {
+                uni.navigateTo({ url: '/pages-content/board/board?mine=1&focusId=' + encodeURIComponent(message.noteId) });
+                return;
+            }
             if (message.type === 'content_review_new') {
                 if (!message.reviewId) {
                     uni.showToast({ title: '复核记录标识缺失', icon: 'none' });
@@ -890,6 +894,7 @@ export default {
             }
             
             const actionMap = {
+                'board_note': '给你贴了一张纸条',
                 'like': `点赞了你的${contentTypeText}`,
                 'comment': `评论了你的${contentTypeText}`,
                 'favorite': `收藏了你的${contentTypeText}`,

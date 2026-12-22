@@ -28,7 +28,8 @@ const context = {
   validateCommentInput: () => ({ isValid: true }),
   getThemeMode: () => 'light', getThemeVars: () => ({}),
   submitComment: data => pause(requests, data),
-  getComments: id => pause(previews, id),
+  getWeeklyCommentPreviews: ids => pause(previews, Array.from(ids)),
+  getComments: () => assert.fail('不应回退到详情'),
   getPostDetail: id => pause(details, id),
   uploadFile: (_cloudPath, local) => pause(uploads, local),
   emitCommentCountChanged: ({ postId, commentCount }) => counts.push([postId, commentCount]),
@@ -51,6 +52,59 @@ function send(text, images = []) {
   return state.onSubmitComment();
 }
 
+async function checkBatching() {
+  const list = { ...view.data(), ...view.methods,
+    detail: { posts: Array.from({ length: 10 }, (_, i) => ({ postId: 'p' + i })) } };
+  for (const [name, get] of Object.entries(view.computed)) Object.defineProperty(list, name, { get });
+  const calls = [];
+  const rows = ids => ids.map(postId => ({ postId, comments: [], commentCount: 0 }));
+  context.getWeeklyCommentPreviews = async ids => { calls.push([...ids]); return rows(ids); };
+  await Promise.all([list.loadCommentPreviews(), list.ensureCommentPreview(list.selectedPost)]);
+  assert.deepEqual(calls, [['p0', 'p1', 'p2']]);
+  for (let i = 0; i < 10; i++) {
+    list.shiftTopCard(1);
+    await list.ensureCommentPreview(list.selectedPost);
+  }
+  assert.deepEqual(calls.slice(1), [['p3','p4','p5'], ['p6','p7','p8'], ['p9']]);
+  const delayed = [];
+  context.getWeeklyCommentPreviews = ids => pause(delayed, [...ids]);
+  const initial = list.loadCommentPreviews();
+  for (let i = 0; i < 5; i++) {
+    list.shiftTopCard(1);
+    await list.ensureCommentPreview(list.selectedPost);
+  }
+  assert.equal(delayed.length, 1);
+  delayed[0].resolve(rows(delayed[0].data));
+  await initial;
+  assert.deepEqual(delayed[1].data, ['p5','p6','p7']);
+  user = 'next';
+  const switched = list.loadCommentPreviews();
+  delayed[1].resolve([{ postId: 'p5', comments: [{ _id: 'old' }] }]);
+  await flush();
+  assert.deepEqual(Object.keys(list.commentsByPostId), []);
+  delayed[2].reject(new Error('offline'));
+  await switched;
+  assert.equal(list.commentRetryId, 'p5');
+  const retried = list.ensureCommentPreview(list.selectedPost);
+  delayed[3].resolve(rows(delayed[3].data));
+  await retried;
+  assert.equal(list.commentRetryId, '');
+  const previousIssue = list.loadCommentPreviews();
+  list.detail = { posts: [{ postId: 'next-issue' }] };
+  const nextIssue = list.loadCommentPreviews();
+  delayed[4].resolve(rows(delayed[4].data));
+  await previousIssue;
+  assert.deepEqual(Object.keys(list.commentsByPostId), []);
+  delayed[5].resolve(rows(delayed[5].data));
+  await nextIssue;
+  assert.deepEqual(Object.keys(list.commentsByPostId), ['next-issue']);
+  const singles = [];
+  context.getWeeklyCommentPreviews = async () => null;
+  context.getComments = async id => { singles.push(id); return { comments: [], commentCount: 0 }; };
+  await list.loadCommentPreviews();
+  assert.deepEqual(singles, ['next-issue']);
+}
+
 async function main() {
   const firstLoad = state.ensureCommentPreview(state.selectedPost);
   const first = send('先发');
@@ -68,7 +122,7 @@ async function main() {
   assert.equal(ids()[0], 'second', '服务器乱序返回不改变本次发送顺序');
   requests[0].resolve({ success: true, comment: { _id: 'first', content: '先发' } });
   await first;
-  previews[0].resolve({ comments: [{ _id: 'old', content: '早期评论' }], commentCount: 3 });
+  previews[0].resolve([{ postId: 'a', comments: [{ _id: 'old', content: '早期评论' }], commentCount: 3 }]);
   await firstLoad;
   assert.deepEqual(ids(), ['second', 'first', 'old']);
   assert.deepEqual(counts, [['a', 4], ['a', 5]]);
@@ -108,7 +162,7 @@ async function main() {
   assert.equal(state.selectedPostComments[0]._openid, '');
   await flush();
   assert.equal(requests[4].data.isAnonymous, true);
-  previews[1].resolve({ comments: [{ _id: 'anonymous', content: '不署名' }], commentCount: 1 });
+  previews[1].resolve([{ postId: 'b', comments: [{ _id: 'anonymous', content: '不署名' }], commentCount: 1 }]);
   await secondLoad;
   assert.equal(ids().length, 1, '读请求提前读到待确认评论时不重复显示');
   assert.equal(state.selectedPostComments[0].sending, true);
@@ -145,6 +199,7 @@ async function main() {
   await late;
   assert.equal(requests.length, 7, '切换账号后不以新账号提交旧图片');
   assert.equal(state.commentDrafts.length, 0);
+  await checkBatching();
   console.log('PASS 周刊即时评论、乱序回包、预览去重、图片、失败重试、审核、账号与作品隔离');
 }
 

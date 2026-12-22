@@ -1,7 +1,7 @@
 <template>
   <view class="society-card" :class="{ compact }" @tap="$emit('select', society)">
     <view class="card-heading">
-      <image class="society-avatar" :src="society.avatarUrl || fallback" mode="aspectFit" />
+      <image class="society-avatar" :src="mediaSrc(society.avatarUrl || fallback, 'avatar')" @load="mediaReady(society.avatarUrl || fallback)" @error="mediaError(society.avatarUrl || fallback)" mode="aspectFit" />
       <view class="card-info"><text class="card-name">{{ society.name }}</text><text class="card-school">{{ society.school }}</text></view>
       <text v-if="society.role" class="role">{{ roles[society.role] || '成员' }}</text>
       <button v-else-if="followable" class="follow-button" @tap.stop="$emit('follow', society)">{{ followed ? '已关注' : '关注' }}</button>

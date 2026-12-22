@@ -1,4 +1,4 @@
-const { createPostsDatabase, withPostResponse, resolveOwner, isRestricted, canViewPost } = require('./_lib/posts');
+const { createPostsDatabase, withPostResponse, resolveOwner, canViewPost } = require('./_lib/posts');
 const { moderateBeforeWrite } = require('./_lib/moderation-gate');
 const { queueModerationReview } = require('./_lib/moderation-review');
 const cloud = require('wx-server-sdk');
@@ -44,6 +44,73 @@ function mapTempUrls(values = [], urlMap = new Map()) {
   return values.map((value) => urlMap.get(value) || value);
 }
 
+async function findById(db, table, id) {
+  try {
+    return (await db.collection(table).doc(id).get()).data;
+  } catch (error) {
+    if (/document.*(does not exist|not exist)|record not found/i.test(error.errMsg || error.message)) return null;
+    throw error;
+  }
+}
+
+async function readTarget(source, postId, parentId, viewer) {
+  const post = await findById(source, 'posts', postId);
+  if (!post || post.isDeleted) return { error: { success: false, code: 'POST_NOT_FOUND', message: '帖子不存在' } };
+  if (!await canViewPost(db, post, viewer, resolveOwner(post))) {
+    return { error: { success: false, code: 'POST_HIDDEN', message: '该内容已隐藏' } };
+  }
+  const parent = parentId ? await findById(source, 'comments', parentId) : null;
+  if (parentId && (!parent || parent.isDeleted || parent.postId !== postId)) {
+    return { error: { success: false, code: 'COMMENT_NOT_FOUND', message: '回复的评论不存在' } };
+  }
+  return { post, parent };
+}
+
+function replay(previous, data) {
+  if (previous._openid !== data._openid || previous.postId !== data.postId ||
+      previous.parentId !== data.parentId || previous.content !== data.content ||
+      previous.isAnonymous !== data.isAnonymous || previous.isDeleted ||
+      JSON.stringify(previous.imageUrls) !== JSON.stringify(data.imageUrls) ||
+      JSON.stringify(previous.originalImageUrls) !== JSON.stringify(data.originalImageUrls)) {
+    return { error: { success: false, code: 'COMMENT_CONFLICT', message: '提交内容已变化，请重新发送' } };
+  }
+  return { comment: previous, replayed: true };
+}
+
+async function saveComment(data, id) {
+  try {
+    return await db.runTransaction(async tx => {
+      // 同一事务中顺序读写，避免 CloudBase TransactionBusy。
+      const target = await readTarget(tx, data.postId, data.parentId, data._openid);
+      if (target.error) return target;
+      const comment = id ? { ...data, _id: id } : data;
+      const added = await tx.collection('comments').add({ data: comment });
+      await tx.collection('posts').doc(data.postId).update({ data: { commentCount: _.inc(1) } });
+      return { ...target, comment: { ...data, _id: added._id }, replayed: false };
+    });
+  } catch (error) {
+    // 两个相同的在途请求由评论主键裁决。写入后丢失应答时也可取回已提交的评论。
+    const previous = id && await findById(db, 'comments', id);
+    if (!previous) throw error;
+    return replay(previous, data);
+  }
+}
+
+async function notifyAuthor({ post, parent, comment, replayed }) {
+  if (replayed || comment.isAnonymous) return;
+  const recipient = parent ? (parent.realAuthorOpenid || parent._openid) : resolveOwner(post);
+  if (!recipient || recipient === comment._openid) return;
+  const contentType = post.isDiscussion ? 'discussion' : post.isPoem ? (post.isOriginal ? 'original' : 'non-original') : 'post';
+  const label = { discussion: '讨论', original: '原创诗歌', 'non-original': '诗歌', post: '帖子' }[contentType];
+  const sender = comment.authorName || '微信用户';
+  await db.collection('messages').add({ data: {
+    fromUserId: comment._openid, fromUserName: sender, fromUserAvatar: comment.authorAvatar,
+    toUserId: recipient, type: 'comment', postId: comment.postId, postTitle: post.title || '无标题',
+    contentType, isReply: !!parent, content: parent ? sender + ' 回复了你的评论' : sender + ' 评论了你的' + label,
+    commentId: comment._id, isRead: false, createTime: new Date()
+  } });
+}
+
 exports.main = async (event, context) => {
   const wxContext = cloud.getWXContext();
   const openid = wxContext.OPENID || event.openid;
@@ -84,21 +151,25 @@ exports.main = async (event, context) => {
     return { success: false, message: 'Comment content or images are required.' };
   }
 
+  if (event.requestId && (typeof event.requestId !== 'string' || !/^[a-zA-Z0-9_-]{12,48}$/.test(event.requestId))) {
+    return { success: false, code: 'INVALID_REQUEST_ID', message: '请重新发送' };
+  }
+  const id = event.requestId ? 'c_' + event.requestId : '';
+  const started = Date.now();
   try {
-    const targetPost = await db.collection('posts').doc(postId).get();
-    if (!targetPost.data) return { success: false, code: 'POST_NOT_FOUND', message: '帖子不存在' };
-    if (isRestricted(targetPost.data) && !await canViewPost(db, targetPost.data, openid, resolveOwner(targetPost.data))) {
-      return { success: false, code: 'POST_HIDDEN', message: '该内容已隐藏' };
-    }
-    if (parentId) {
-      const parent = await db.collection('comments').doc(parentId).get();
-      if (!parent.data || parent.data.postId !== postId) {
-        return { success: false, code: 'COMMENT_NOT_FOUND', message: '回复的评论不存在' };
-      }
-    }
-    const userResult = await db.collection('users').where({
-      _openid: openid
-    }).limit(1).get();
+    const previous = id && event.retry ? await findById(db, 'comments', id) : null;
+    // 资料读取和外部审核相互独立。可见性及回复归属在提交前用最新数据判定。
+    const auditStart = Date.now();
+    let auditMs = 0;
+    const [userResult, moderationFailure] = await Promise.all([
+      db.collection('users').where({ _openid: openid }).field({ nickName: true, avatarUrl: true }).limit(1).get(),
+      previous ? null : moderateBeforeWrite(cloud, {
+        content: trimmedContent, images: sanitizedOriginalImageUrls
+      }).then(result => {
+        auditMs = Date.now() - auditStart;
+        return result;
+      })
+    ]);
     const user = userResult.data[0];
     const createTime = new Date();
 
@@ -124,117 +195,38 @@ exports.main = async (event, context) => {
       }
     }
 
-    const moderationFailure = await moderateBeforeWrite(cloud, {
-      content: commentData.content,
-      images: sanitizedOriginalImageUrls.length ? sanitizedOriginalImageUrls : sanitizedImageUrls
-    });
+    if (moderationFailure || previous) {
+      if (moderationFailure && !['CONTENT_BLOCKED', 'REVIEW_REQUIRED'].includes(moderationFailure.code)) return moderationFailure;
+      const current = await readTarget(db, postId, parentId, openid);
+      if (current.error) return current.error;
+    }
     if (moderationFailure) {
-      if (!['CONTENT_BLOCKED', 'REVIEW_REQUIRED'].includes(moderationFailure.code)) return moderationFailure;
       return await queueModerationReview(db, {
         openid, source: 'addComment', kind: 'comment', audit: moderationFailure,
         data: commentData, postId
       });
     }
 
-    const addResult = await db.collection('comments').add({
-      data: commentData
-    });
-
-    await db.collection('posts').doc(postId).update({
-      data: {
-        commentCount: _.inc(1)
-      }
-    });
-
-    try {
-      const postResult = await db.collection('posts').doc(postId).get();
-      const post = postResult.data;
-
-      let notifyUserId = null;
-      let shouldNotify = false;
-
-      if (parentId) {
-        try {
-          const parentCommentResult = await db.collection('comments').doc(parentId).get();
-          const parentComment = parentCommentResult.data;
-
-          if (parentComment) {
-            const parentCommentAuthorId = parentComment.isAnonymous
-              ? (parentComment.realAuthorOpenid || parentComment._openid)
-              : parentComment._openid;
-
-            if (parentCommentAuthorId !== openid && !isAnonymous) {
-              notifyUserId = parentCommentAuthorId;
-              shouldNotify = true;
-            }
-          }
-        } catch (commentError) {
-          console.error('query parent comment failed', commentError);
-        }
-      } else if (post && post._openid !== openid && !isAnonymous) {
-        notifyUserId = post._openid;
-        shouldNotify = true;
-      }
-
-      if (shouldNotify && notifyUserId) {
-        let contentType = 'post';
-        let contentTypeText = '帖子';
-
-        if (post && post.isDiscussion) {
-          contentType = 'discussion';
-          contentTypeText = '讨论';
-        } else if (post && post.isPoem) {
-          if (post.isOriginal) {
-            contentType = 'original';
-            contentTypeText = '原创诗歌';
-          } else {
-            contentType = 'non-original';
-            contentTypeText = '诗歌';
-          }
-        }
-
-        const senderName = user ? user.nickName : '微信用户';
-        const messageContent = parentId
-          ? `${senderName} 回复了你的评论`
-          : `${senderName} 评论了你的${contentTypeText}`;
-
-        await db.collection('messages').add({
-          data: {
-            fromUserId: openid,
-            fromUserName: senderName,
-            fromUserAvatar: user ? user.avatarUrl : '',
-            toUserId: notifyUserId,
-            type: 'comment',
-            postId,
-            postTitle: post && post.title ? post.title : '无标题',
-            contentType,
-            isReply: !!parentId,
-            content: messageContent,
-            commentId: addResult._id,
-            isRead: false,
-            createTime: new Date()
-          }
-        });
-      }
-    } catch (msgError) {
-      console.error('create comment message failed', msgError);
-    }
-
+    // 审核期间可能删除或隐藏原帖。提交时读取最新归属，通知复用本次读取。
+    const writeStart = Date.now();
+    const saved = previous ? replay(previous, commentData) : await saveComment(commentData, id);
+    if (saved.error) return saved.error;
+    const savedAt = Date.now();
     const returnComment = {
-      ...commentData,
-      _id: addResult._id,
-      parentId: parentId || null,
-      replyToAuthorName: replyToAuthorName || null,
-      liked: false,
-      canDelete: true,
-      replies: []
+      ...saved.comment, parentId: saved.comment.parentId || null,
+      replyToAuthorName: saved.comment.replyToAuthorName || null, liked: false, canDelete: true, replies: []
     };
-
-    const urlMap = await buildTempUrlMap([
-      returnComment.authorAvatar,
-      ...returnComment.imageUrls,
-      ...returnComment.originalImageUrls
+    let notifyMs;
+    const [urlMap] = await Promise.all([
+      buildTempUrlMap([returnComment.authorAvatar, ...returnComment.imageUrls, ...returnComment.originalImageUrls]),
+      notifyAuthor(saved).catch(error => console.error('[addComment] notify failed', error.code || error.name))
+        .then(() => { notifyMs = Date.now() - savedAt; })
     ]);
+    console.log('[addComment] saved', {
+      reply: !!parentId, images: sanitizedImageUrls.length, replayed: saved.replayed,
+      prepareMs: writeStart - started, auditMs, writeMs: savedAt - writeStart,
+      notifyMs, totalMs: Date.now() - started
+    });
 
     if (urlMap.size > 0) {
       if (returnComment.authorAvatar) {
@@ -247,7 +239,8 @@ exports.main = async (event, context) => {
     return {
       success: true,
       message: 'Comment added successfully.',
-      commentId: addResult._id,
+      commentId: returnComment._id,
+      replayed: saved.replayed,
       comment: returnComment
     };
   } catch (error) {

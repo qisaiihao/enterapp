@@ -19,8 +19,8 @@ const posts = [
 ];
 const user = { _openid: 'author', nickName: 'Author', avatarUrl: '/static/avatar.png' };
 
-function runtime(caller = 'viewer', blocked = false, showNonOriginalPoems) {
-  const author = { ...user, showNonOriginalPoems };
+function runtime(caller = 'viewer', blocked = false, showNonOriginalPoems, trace = []) {
+  const author = { ...user, showNonOriginalPoems, appBackgroundUrl: 'cloud://shared' };
   function matches(filter, row) {
     return require('./helpers/posts-memory-db.cjs').matches(row, filter, {
       user_openid: author._openid,
@@ -28,17 +28,27 @@ function runtime(caller = 'viewer', blocked = false, showNonOriginalPoems) {
     });
   }
   const db = {
-    command: { aggregate: {} },
+    command: { in: ids => ids, aggregate: { sum: value => value } },
     collection(name) {
       let pipeline;
       const query = {
         where() { return query; }, limit() { return query; }, field() { return query; },
         async get() {
+          if (name === 'votes_log') {
+            trace.push('votes');
+            return { data: [{ postId: 'repost-0' }] };
+          }
           return { data: name === 'users' ? [{ ...author }] : name === 'blocks' && blocked ? [{ blockedId: 'author' }] : [] };
         },
-        aggregate() { return query; }, match() { return query; }, project() { return query; },
+        aggregate() { return query; }, match() { return query; }, project() { return query; }, group() { return query; },
         lookup(spec) { pipeline = spec.pipeline; return query; },
         async end() {
+          if (name === 'comments') {
+            trace.push('comments');
+            await new Promise(resolve => setImmediate(resolve));
+            trace.push('comments-done');
+            return { list: [{ _id: 'repost-0', count: 4 }] };
+          }
           let result = structuredClone(posts);
           for (const stage of pipeline) {
             if (stage.$match) result = result.filter(row => matches(stage.$match, row));
@@ -56,7 +66,15 @@ function runtime(caller = 'viewer', blocked = false, showNonOriginalPoems) {
     exports: {}, console: { log() {}, warn() {}, error() {} },
     require(name) {
       if (name === './_lib/posts') return require('../functions/_shared/posts');
-      if (name === 'wx-server-sdk') return { init() {}, database: () => db, getWXContext: () => ({ OPENID: caller }) };
+      if (name === './_lib/posts/page-stats') return require('../functions/getUserProfile/_lib/posts/page-stats');
+      if (name === './_lib/posts/slow-read') return require('../functions/getUserProfile/_lib/posts/slow-read');
+      if (name === 'wx-server-sdk') return {
+        init() {}, database: () => db, getWXContext: () => ({ OPENID: caller }),
+        async getTempFileURL({ fileList }) {
+          trace.push(Array.from(fileList));
+          return { fileList: fileList.map(fileID => ({ status: 0, fileID, tempFileURL: fileID.replace('cloud://', 'https://') })) };
+        }
+      };
       if (name.includes('default-avatar')) return { ensureUserDefaultAvatar: async () => user.avatarUrl };
       if (name.includes('get-blocked-user-ids')) return async () => blocked ? ['author'] : [];
       throw new Error(name);
@@ -67,8 +85,17 @@ function runtime(caller = 'viewer', blocked = false, showNonOriginalPoems) {
 }
 
 async function main() {
-  const read = runtime('viewer', false, true);
+  const trace = [];
+  const read = runtime('viewer', false, true, trace);
+  posts[0].imageUrls = ['cloud://shared'];
+  posts[0].originalImageUrls = 'cloud://original';
   const first = await read({ userId: 'author', skip: 0, limit: 10 });
+  assert.deepEqual(trace, ['comments', 'votes', ['cloud://shared', 'cloud://original'], 'comments-done']);
+  assert.equal(first.posts[0].commentCount, 4);
+  assert.equal(first.posts[0].isVoted, true);
+  assert.equal(first.posts[0].originalImageUrls[0], 'https://original');
+  assert.equal(first.posts[0].imageUrls[0], 'https://shared');
+  assert.equal(first.userInfo.appBackgroundUrl, 'https://shared');
   const second = await read({ userId: 'author', skip: 10, limit: 10 });
   const third = await read({ userId: 'author', skip: 20, limit: 10 });
   assert.equal(first.success, true);
@@ -100,7 +127,9 @@ async function main() {
   posts.shift();
   assert.equal((await runtime('viewer', true)({ userId: 'author' })).code, 'USER_BLOCKED');
 
+  trace.length = 0;
   const profile = await read({ userId: 'author', onlyProfile: true });
+  assert.deepEqual(trace, [['cloud://shared']], 'only the profile background needs a URL');
   assert.equal(profile.success, true);
   assert.equal(profile.userInfo.nickName, 'Author');
   assert.equal(profile.posts.length, 0);

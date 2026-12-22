@@ -10,11 +10,11 @@
         <view class="profile-avatar-large">
             <image
                 :key="avatarSrc"
-                :src="avatarSrc"
+                :src="mediaSrc(avatarSrc, 'avatar')" @load="mediaReady(avatarSrc)"
                 mode="aspectFill"
                 :alt="displayName + '头像'"
                 :title="displayName + '头像'"
-                @error="handleAvatarError"
+                @error="mediaError(avatarSrc)"
                 @tap.stop.prevent="onAvatarClick"
             />
         </view>

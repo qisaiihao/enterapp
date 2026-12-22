@@ -11,7 +11,7 @@
 
     <view v-if="user" class="panel user-panel">
       <view class="user-row">
-        <image v-if="user.avatarUrl" class="avatar" :src="user.avatarUrl" mode="aspectFill" />
+        <image v-if="user.avatarUrl" class="avatar" :src="mediaSrc(user.avatarUrl, 'avatar')" @load="mediaReady(user.avatarUrl)" @error="mediaError(user.avatarUrl)" mode="aspectFill" />
         <view class="user-details">
           <text class="name">{{ user.nickName || user.poemId }}</text>
           <text class="poem-id">{{ user.poemId }}</text>

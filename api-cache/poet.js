@@ -27,7 +27,7 @@ export async function getPoetList({ limit = 50, context, onBackgroundUpdate, tim
     async () => {
       const result = await withTimeout(callCloudAndUnwrap(
         'getPoetList',
-        { limit },
+        { limit, avatarBar: true },
         { pageTag: 'poet:list', context, injectOpenId: true, timeoutMs, silent },
         '加载诗人列表失败'
       ), timeoutMs);

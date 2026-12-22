@@ -5,6 +5,7 @@ import { callCloudAndUnwrap, getResult } from './_shared/cloud-wrapper.js';
 import { removeFavoriteRecord } from './favorite-actions.js';
 import { invalidatePostDetail } from './post.js';
 import {
+  getMyFollowerCount,
   invalidateMyInfo,
   invalidateMyPosts
 } from './my.js';
@@ -108,24 +109,7 @@ export async function removeFavorite(favoriteId, context, target) {
 }
 
 export async function getFollowerCount(context) {
-  console.log('[profile-actions] get follower count');
-
-  const result = await callCloudAndUnwrap(
-    'follow',
-    {
-      action: 'getFollowerList',
-      skip: 0,
-      limit: 1
-    },
-    {
-      pageTag: 'profile:follower-count',
-      context,
-      requireAuth: true
-    },
-    'Get follower count failed'
-  );
-
-  return typeof result.total === 'number' ? result.total : 0;
+  return getMyFollowerCount(context, { forceRefresh: true });
 }
 
 export async function updateProfileVisibility(showNonOriginalPoems, context) {

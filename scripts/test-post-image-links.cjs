@@ -60,12 +60,12 @@ function esModule(file, globals, names) {
 }
 
 (async () => {
-  const names = ['getPostList', 'getHotFeed', 'getFollowingPosts', 'getDiscussionPosts', 'getRecommendationFeed'];
+  const names = ['getPostList', 'getHotFeed', 'getFollowingPosts', 'getDiscussionPosts', 'getRecommendationFeed', 'searchPosts'];
   for (const name of names) {
     const b = backend(name);
     for (const rawImages of [undefined, true, false]) {
       const before = b.count();
-      const result = await b.run({ limit: 10, ...(rawImages === undefined ? {} : { rawImages }) }, {});
+      const result = await b.run({ limit: 10, ...(name === 'searchPosts' ? { keyword: 'test' } : {}), ...(rawImages === undefined ? {} : { rawImages }) }, {});
       assert.equal(result.success, true, `${name}: ${JSON.stringify(result)}`);
       assert.ok(result.posts.length, `${name} fixture reaches the image branch`);
       assert.equal(result.posts[0].authorAvatar, rawImages === true ? sourceId : 'https://server.example/image.png', name);
@@ -91,6 +91,10 @@ function esModule(file, globals, names) {
   await Promise.all([protocol.resolveCloudPostImages('getPostList', first), protocol.resolveCloudPostImages('getHotFeed', second)]);
   assert.equal(batches, 1);
   await hydrate.hydrateTempUrls(first.result.posts); assert.equal(batches, 1);
+  const searchResponse = { result: { success: true, posts: [image()] } };
+  await protocol.resolveCloudPostImages('searchPosts', searchResponse);
+  assert.equal(searchResponse.result.posts[0].authorAvatar, 'https://client.example/1/shared.png');
+  assert.equal(batches, 1, '搜索命中首页缓存后无需重新换链');
   assert.equal(first.result.posts[0].imageUrls[1], 'https://public.example/a.png');
   generation = 2; urls.invalidate(sourceId);
   const persisted = JSON.parse(JSON.stringify(first.result.posts));
@@ -102,6 +106,7 @@ function esModule(file, globals, names) {
   assert.equal(persisted[0].authorAvatar, 'https://new.example/avatar.png', 'changed images never revert to saved sources');
   await hydrate.hydrateTempUrls([null, {}, undefined]);
   const request = {}; protocol.prepareCloudPostImages('getPostList', request); assert.equal(request.rawImages, true);
+  const search = {}; protocol.prepareCloudPostImages('searchPosts', search); assert.equal(search.rawImages, true);
   const rollback = { rawImages: false }; protocol.prepareCloudPostImages('getPostList', rollback); assert.equal(rollback.rawImages, false);
   const unrelated = {}; protocol.prepareCloudPostImages('getFontFile', unrelated); assert.equal(unrelated.rawImages, undefined);
   const loginClientInfo = esModule('utils/loginClientInfo.js', {}, ['isLoginAuditRequest', 'collectLoginClientInfo']);
@@ -123,7 +128,19 @@ function esModule(file, globals, names) {
   const previews = [], toasts = [];
   const avatarSource = read('utils/defaultAvatar.js').replace(/^import .*;\r?$/gm, '').split('export {')[0];
   const resolvePreviewableStickerAvatarUrl = vm.runInNewContext(avatarSource + '\nresolvePreviewableStickerAvatarUrl;');
-  const previewBox = { fileUrlCache: urls, resolvePreviewableStickerAvatarUrl, uni: {
+  const alternateCalls = [];
+  let changeNetwork;
+  const media = esModule('utils/mediaFallback.js', {
+    ...esModule('functions/imageFallback/paths.mjs', {}, ['isPublicImageKey']),
+    shallowReactive: require('vue').shallowReactive, setTimeout, clearTimeout, withTimeout,
+    uni: { onNetworkStatusChange(fn) { changeNetwork = fn; } },
+    async callCloudAndUnwrap(name, { keys }) {
+      assert.equal(name, 'imageFallback');
+      alternateCalls.push(Array.from(keys));
+      return { urls: Object.fromEntries(keys.map(key => [key, 'https://backup.example/' + key])) };
+    }
+  }, ['mediaSource', 'retryMedia', 'mediaLoaded', 'previewSources']);
+  const previewBox = { fileUrlCache: urls, resolvePreviewableStickerAvatarUrl, previewSources: media.previewSources, uni: {
     previewImage(options) { previews.push(options); return 'opened'; },
     showToast(options) { toasts.push(options.title); }
   } };
@@ -178,5 +195,26 @@ function esModule(file, globals, names) {
   ctx.item = { imageUrls: [publicUrls[0]], originalImageUrls: [] };
   componentBox.component.methods.onPreviewImage.call(ctx, {});
   assert.deepEqual(Array.from(emitted[1].payload.urls), [publicUrls[0]], 'empty originals fall back to display images');
-  console.log('[test-post-image-links] PASS: five real endpoints, 1.7.0 HTTPS compatibility, raw opt-in, shared batches, reuse, renewal, cached profile original previews, lookup retry and clicked-image selection');
+  const bucket = '636c-cloud1-5gb0pbyl400845f5-1378788263';
+  const cdn = 'https://' + bucket + '.tcb.qcloud.la/';
+  const avatar = cdn + 'user_avatars/example.jpg';
+  const cloudAvatar = 'cloud://cloud1-5gb0pbyl400845f5.' + bucket + '/user_avatars/example.jpg';
+  const thumb = cdn + 'post_images/photo_compressed.jpg';
+  assert.equal(media.mediaSource(cloudAvatar, 'avatar'), avatar);
+  assert.equal(media.mediaSource(thumb), thumb);
+  assert.equal(alternateCalls.length, 0);
+  const retry = Promise.all([media.retryMedia(avatar), media.retryMedia(cloudAvatar), media.retryMedia(thumb)]);
+  assert.equal(media.mediaSource(avatar, 'avatar'), '/static/images/avatar.png');
+  assert.equal(media.mediaSource(thumb), '/static/images/post-placeholder.svg');
+  await retry;
+  media.mediaLoaded(avatar);
+  media.mediaLoaded(thumb);
+  assert.deepEqual(alternateCalls, [['user_avatars/example.jpg', 'post_images/photo_compressed.jpg']]);
+  assert.equal(media.mediaSource(avatar, 'avatar'), 'https://backup.example/user_avatars/example.jpg');
+  const originalUrl = cdn + 'post_images/photo_original.jpg';
+  await preview({ current: originalUrl, urls: [publicUrls[0], originalUrl] });
+  assert.equal(previews.pop().current, 'https://backup.example/post_images/photo_original.jpg');
+  assert.equal(media.mediaSource('https://other.example/user_avatars/example.jpg'), 'https://other.example/user_avatars/example.jpg');
+  changeNetwork({ isConnected: false });
+  console.log('[test-post-image-links] PASS: six real endpoints, 1.7.0 HTTPS compatibility, raw opt-in, shared batches, reuse, renewal, cached profile original previews, lookup retry and clicked-image selection');
 })().catch(error => { console.error(error); process.exitCode = 1; });

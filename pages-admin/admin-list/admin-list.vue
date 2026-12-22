@@ -30,7 +30,7 @@
                     <image
                         v-if="item.avatarUrl"
                         class="admin-avatar"
-                        :src="item.avatarUrl"
+                        :src="mediaSrc(item.avatarUrl, 'avatar')" @load="mediaReady(item.avatarUrl)" @error="mediaError(item.avatarUrl)"
                         mode="aspectFill"
                     />
                     <view v-else class="admin-avatar admin-avatar-placeholder">

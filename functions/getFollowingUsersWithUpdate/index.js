@@ -9,6 +9,41 @@ const db = createPostsDatabase(cloud.database(), { publicOnly: true });
 const _ = db.command;
 const $ = db.command.aggregate;
 
+async function loadFollowing(openid) {
+  const ids = [];
+  for (let skip = 0; skip < 200; skip += 100) {
+    const { data } = await db.collection('follows').where({ followerId: openid })
+      .orderBy('createTime', 'desc').orderBy('_id', 'desc')
+      .skip(skip).limit(100).field({ followedId: true }).get();
+    ids.push(...data.map(row => row.followedId));
+    if (data.length < 100) break;
+  }
+  return ids;
+}
+
+async function loadAuthors(openid, ids) {
+  const [profiles, latest, blocked] = await Promise.all([
+    db.collection('users').where({ _openid: _.in(ids) })
+      .field({ _openid: true, nickName: true, avatarUrl: true }).limit(ids.length).get(),
+    db.collection('posts').aggregate().match({
+      _openid: _.in(ids), isAnonymous: _.nin([true, 'true']),
+      auditStatus: 'approved', isHidden: _.neq(true), isDeleted: _.neq(true)
+    }).group({ _id: '$_openid', lastPostTime: $.max('$createTime') })
+      .limit(ids.length).end(),
+    db.collection('blocks').where({ blockerId: openid, blockedId: _.in(ids) })
+      .field({ blockedId: true }).limit(ids.length).get()
+  ]);
+  const users = new Map(profiles.data.map(row => [row._openid, row]));
+  for (const row of blocked.data) users.delete(row.blockedId);
+  const times = new Map(latest.list.map(row => [row._id, row.lastPostTime]));
+  return ids.filter(id => users.has(id)).map(id => ({
+    _openid: id,
+    nickName: users.get(id).nickName || '微信用户',
+    avatarUrl: users.get(id).avatarUrl || '',
+    lastPostTime: times.get(id) || null
+  }));
+}
+
 /**
  * 获取关注用户列表（按最近发帖时间排序）
  * 用于关注页顶部的头像栏展示
@@ -28,85 +63,16 @@ exports.main = async (event, context) => {
   const { limit = 50 } = event;
 
   try {
-    // 1. 获取用户关注列表
-    const followsRes = await db.collection('follows')
-      .where({ followerId: openid })
-      .orderBy('createTime', 'desc')
-      .limit(200) // 最多获取200个关注
-      .get();
-
-    if (followsRes.data.length === 0) {
-      return {
-        success: true,
-        users: [],
-        total: 0
-      };
+    const ids = [...new Set(await loadFollowing(openid))].filter(Boolean);
+    const batches = [];
+    for (let i = 0; i < ids.length; i += 100) {
+      batches.push(loadAuthors(openid, ids.slice(i, i + 100)));
     }
+    const authors = [].concat(...await Promise.all(batches));
+    // 同一发帖时间沿用关注顺序。先合并所有批次，再截取头像栏。
+    const users = authors.sort((a, b) => new Date(b.lastPostTime || 0) - new Date(a.lastPostTime || 0))
+      .slice(0, limit);
 
-    const followedIds = followsRes.data.map(item => item.followedId);
-
-    // 2. 获取关注用户的基本信息
-    const usersRes = await db.collection('users')
-      .where({ _openid: _.in(followedIds) })
-      .field({
-        _openid: true,
-        nickName: true,
-        avatarUrl: true
-      })
-      .get();
-
-    const userMap = new Map();
-    usersRes.data.forEach(user => {
-      userMap.set(user._openid, {
-        _openid: user._openid,
-        nickName: user.nickName || '微信用户',
-        avatarUrl: user.avatarUrl || '',
-        lastPostTime: null
-      });
-    });
-
-    // 3. 获取每个用户的最近发帖时间
-    // 使用聚合查询获取每个用户最近的帖子时间
-    const postsAggRes = await db.collection('posts')
-      .aggregate()
-      .match({
-        _openid: _.in(followedIds),
-        isAnonymous: _.nin([true, 'true']),
-        auditStatus: 'approved',
-        isHidden: _.neq(true)
-      })
-      .group({
-        _id: '$_openid',
-        lastPostTime: $.max('$createTime')
-      })
-      .end();
-
-    // 更新用户的最近发帖时间
-    if (postsAggRes.list && postsAggRes.list.length > 0) {
-      postsAggRes.list.forEach(item => {
-        if (userMap.has(item._id)) {
-          userMap.get(item._id).lastPostTime = item.lastPostTime;
-        }
-      });
-    }
-
-    // 4. 转换为数组并按最近发帖时间排序
-    let users = Array.from(userMap.values());
-    
-    // 排序：有发帖时间的按时间倒序，没有发帖的放最后
-    users.sort((a, b) => {
-      if (a.lastPostTime && b.lastPostTime) {
-        return new Date(b.lastPostTime) - new Date(a.lastPostTime);
-      }
-      if (a.lastPostTime && !b.lastPostTime) return -1;
-      if (!a.lastPostTime && b.lastPostTime) return 1;
-      return 0;
-    });
-
-    // 5. 限制返回数量
-    users = users.slice(0, limit);
-
-    // 6. 处理头像URL
     await enrichAvatarUrls(users);
 
     return {

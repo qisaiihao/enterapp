@@ -3,9 +3,9 @@
     <view class="author-basic">
       <image
         class="author-avatar"
-        :src="authorAvatarSrc"
+        :src="mediaSrc(authorAvatarSrc, 'avatar')" @load="mediaReady(authorAvatarSrc)"
         mode="aspectFill"
-        @error="$emit('avatar-error')"
+        @error="mediaError(authorAvatarSrc)"
         @click="$emit('navigateToUserProfile')"
         :data-user-id="post._openid"
         :data-author-name="post.authorName"

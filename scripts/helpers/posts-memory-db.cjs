@@ -81,7 +81,12 @@ function memoryDb(initial, command, options = {}) {
     tables[name] ||= [];
     function query(state={}) {
       const selected=()=>tables[name].filter(row=>matches(row,state.filter || {})).slice().sort((a,b)=> {
-        for(const [key,order] of state.sort || []){if(a[key]!==b[key])return (a[key]>b[key]?1:-1)*(order==='desc'?-1:1);} return 0;
+        for (const [key, order] of state.sort || []) {
+          const left = a[key] instanceof Date ? +a[key] : a[key];
+          const right = b[key] instanceof Date ? +b[key] : b[key];
+          if (left !== right) return (left > right ? 1 : -1) * (order === 'desc' ? -1 : 1);
+        }
+        return 0;
       }).slice(state.skip || 0,(state.skip || 0)+(state.limit || Infinity));
       const q={
         where(filter){return query({...state,filter});},
@@ -90,7 +95,7 @@ function memoryDb(initial, command, options = {}) {
         limit(limit){return query({...state,limit});}, skip(skip){return query({...state,skip});}, field(fields){return query({...state,fields});},
         async get(){calls.push({name,op:'get'});const rows=selected().map(row=>state.fields?project(row,state.fields):clone(row));return {data:state.id?(rows[0]||null):rows};},
         async count(){calls.push({name,op:'count'});return {total:selected().length};},
-        async add({data}){options.beforeWrite?.({name,op:'add',data});calls.push({name,op:'add'});const _id='new-'+(++sequence);tables[name].push({...clone(data),_id});return {_id};},
+        async add({data}){options.beforeWrite?.({name,op:'add',data});calls.push({name,op:'add'});const _id=data._id||'new-'+(++sequence);if(tables[name].some(row=>row._id===_id))throw Error('duplicate key');tables[name].push({...clone(data),_id});return {_id};},
         async set({data}){options.beforeWrite?.({name,op:'set',data});calls.push({name,op:'set'});if(!state.id)throw Error('set requires document id');const index=tables[name].findIndex(row=>row._id===state.id);const row={...clone(data),_id:state.id};if(index<0)tables[name].push(row);else tables[name][index]=row;return {_id:state.id};},
         async update({data}){options.beforeWrite?.({name,op:'update',data});calls.push({name,op:'update'});const rows=selected();for(const row of rows)for(const [key,value]of Object.entries(data)){
           if(value && value.operator==='remove')delete row[key];else if(value && value.operator==='inc')row[key]=(row[key]||0)+value.operands[0];else row[key]=clone(value);
@@ -112,12 +117,36 @@ function memoryDb(initial, command, options = {}) {
         }
         else if(op==='sort')rows.sort((a,b)=>{for(const [key,direction]of Object.entries(value)){const left=a[key] instanceof Date?+a[key]:a[key],right=b[key] instanceof Date?+b[key]:b[key];if(left!==right)return (left>right?1:-1)*direction;}return 0;});
         else if(op==='addFields')rows=rows.map(row=>({...row,...Object.fromEntries(Object.entries(value).map(([k,v])=>[k,expr(v,row)]))}));
+        else if(op==='group' && value._id===null && value.ids?.$push) {
+          rows=rows.length ? [{_id:null,ids:rows.map(row=>expr(value.ids.$push,row))}] : [];
+        }
+        else if(op==='group' && (value.count?.$sum===1 || value.lastPostTime?.$max)) {
+          const groups=new Map();
+          for(const row of rows) {
+            const key=expr(value._id,row);
+            const group=groups.get(key) || { _id:key };
+            if(value.count) group.count=(group.count || 0)+1;
+            else {
+              const time=expr(value.lastPostTime.$max,row);
+              if(!group.lastPostTime || time>group.lastPostTime) group.lastPostTime=time;
+            }
+            groups.set(key,group);
+          }
+          rows=[...groups.values()];
+          if(!stages.some(([op])=>op==='limit')) rows=rows.slice(0,20);
+        }
         else if(op==='project')rows=rows.map(row=>project(row,value));
         else if(op==='lookup')rows=rows.map(row=>{
           const vars=Object.fromEntries(Object.entries(value.let || {}).map(([key,item])=>[key,expr(item,row)]));
           let joined=clone(tables[value.from] || []);
           for(const stage of value.pipeline || []){
             if(stage.$match)joined=joined.filter(item=>matches(item,stage.$match,vars));
+            else if(stage.$sort)joined.sort((a,b)=>{for(const [key,direction] of Object.entries(stage.$sort)){
+              if(a[key] > b[key]) return direction;
+              if(a[key] < b[key]) return -direction;
+            }return 0;});
+            else if(stage.$limit!==undefined)joined=joined.slice(0,stage.$limit);
+            else if(stage.$project)joined=joined.map(item=>project(item,stage.$project));
             else throw Error('Unsupported lookup stage: '+JSON.stringify(stage));
           }
           return {...row,[value.as]:joined};
@@ -125,21 +154,24 @@ function memoryDb(initial, command, options = {}) {
         else if(op==='count')rows=[{[value]:rows.length}];
         else throw Error('Unsupported memory stage: '+op);
       }return {list:rows};}};
-      for(const key of ['match','sort','skip','limit','sample','project','addFields','lookup','count'])a[key]=value=>aggregate([...stages,[key,value]]);
+      for(const key of ['match','sort','skip','limit','sample','project','addFields','lookup','count','group'])a[key]=value=>aggregate([...stages,[key,value]]);
       return a;
     }
     return query();
   }};
   // Serialize commits like conflicting production transactions. A failed callback
-  // restores every table, so tests can prove no content or counters leak on failure.
+  // restores only participating collections. Concurrent notification writes use the outer database.
   let transactionTail = Promise.resolve();
   db.runTransaction = callback => {
     const result = transactionTail.then(async () => {
-      const saved = clone(tables), savedSequence = sequence;
-      try { return await callback(db); }
+      const saved = new Map();
+      const tx = { ...db, collection(name) {
+        if (!saved.has(name)) saved.set(name, clone(tables[name] || []));
+        return db.collection(name);
+      } };
+      try { return await callback(tx); }
       catch (error) {
-        for (const key of Object.keys(tables)) delete tables[key];
-        Object.assign(tables, saved); sequence = savedSequence;
+        for (const [name, rows] of saved) tables[name] = rows;
         throw error;
       }
     });

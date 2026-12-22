@@ -776,7 +776,7 @@ async function testBackgroundTabs() {
     const poems = load('api-cache/poems.js', { ...shared, getPostList }, ['getMountainPoems']);
     const poets = load('api-cache/poet.js', shared, ['getPoetList', 'peekPoetList']);
     const home = load('api-cache/home-posts.js', shared, ['getHomePosts']);
-    const avatars = load('utils/poetAvatarPreload.js', { ...base, withTimeout }, ['warmPoetAvatars', 'preparePoetAvatars', 'forgetPoetAvatar']);
+    const avatars = load('utils/poetAvatarPreload.js', { ...base, withTimeout, shouldSkipMediaPreload: () => false }, ['warmPoetAvatars', 'preparePoetAvatars', 'forgetPoetAvatar']);
     const { scheduleTabPreload } = load('utils/tabPreload.js', {
       ...base, ...poems, ...poets, ...home, ...avatars, withTimeout, getOpenid: () => account,
       hydrateTempUrls: async posts => { hydrated.push(posts); posts[0].authorAvatar = 'https://converted'; }
@@ -788,6 +788,7 @@ async function testBackgroundTabs() {
     await time.tick(1);
     assert.deepEqual(calls.map(call => call.name), ['getPoetList', 'getPostList', 'getPostList']);
     assert.equal(calls[0].payload.limit, 50);
+    assert.equal(calls[0].payload.avatarBar, true);
     assert.equal(calls[1].payload.isOriginal, false);
     assert.equal(calls[1].payload.excludeAnonymous, true);
     assert.equal(calls[1].payload.limit, 10);
@@ -867,15 +868,25 @@ async function testBackgroundFailures() {
 
 async function testPoetImageQueue() {
   const time = fakeTime(), images = [];
+  let degraded = true;
+  let requested = [];
   let current = true;
   const { withTimeout } = load('utils/asyncTimeout.js', time.globals, ['withTimeout']);
   const avatars = load('utils/poetAvatarPreload.js', {
+    shouldSkipMediaPreload: () => degraded,
     ...time.globals, withTimeout, uni: { getImageInfo: request => images.push(request) },
-    fileUrlCache: { getTempUrls: async ids => Object.fromEntries(ids.map(id => [id, 'https://img/' + id])) }
+    fileUrlCache: { getTempUrls: async ids => {
+      requested = ids;
+      return Object.fromEntries(ids.map(id => [id, 'https://img/' + id]));
+    } }
   }, ['warmPoetAvatars', 'preparePoetAvatars']);
-  const poets = Array.from({ length: 6 }, (_, i) => ({ avatar: 'cloud://poet-' + i }));
+  const poets = Array.from({ length: 50 }, (_, i) => ({ avatar: 'cloud://poet-' + i }));
+  await avatars.warmPoetAvatars(poets);
+  assert.equal(images.length, 0, '图片线路故障时不预热诗人头像');
+  degraded = false;
   const task = avatars.warmPoetAvatars(poets, () => current);
   await drain();
+  assert.equal(requested.length, 8, '首屏预热只转换前八个头像');
   assert.equal(images.length, 2, '头像最多同时预热两张');
   images[0].success({ path: '/local/first' });
   await drain();

@@ -127,12 +127,12 @@ async function listCollectionNames(database) {
   }
 }
 
-async function initialize(manager, envId, log) {
+async function initialize(manager, envId, log, collections = COLLECTIONS) {
   const state = { created: 0, existing: 0, ready: 0, stage: 'list', collection: null };
   try {
     const existing = await listCollectionNames(manager.database);
     const service = manager.commonService();
-    for (const name of COLLECTIONS) {
+    for (const name of collections) {
       state.collection = name;
       state.stage = 'create';
       if (existing.has(name)) {

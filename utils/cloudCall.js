@@ -189,8 +189,8 @@ export async function cloudCall(name, data = {}, options = {}) {
                 logPayload.description = '[redacted]';
                 logPayload.evidenceImages = '[redacted]';
             }
-            if (name === 'societyManager') {
-                ['form', 'openid', 'note', 'reason'].forEach(key => {
+            if (name === 'societyManager' || name === 'boardManager') {
+                ['form', 'openid', 'note', 'reason', 'text'].forEach(key => {
                     if (Object.prototype.hasOwnProperty.call(logPayload, key)) logPayload[key] = '[redacted]';
                 });
             }

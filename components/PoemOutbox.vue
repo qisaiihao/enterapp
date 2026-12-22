@@ -2,7 +2,7 @@
     <view v-if="visibleRows.length" class="poem-outbox">
         <view v-for="row in visibleRows" :key="row.id" class="outbox-entry">
             <view class="outbox-author">
-                <image class="outbox-avatar" :src="row.avatar" mode="aspectFill" />
+                <image class="outbox-avatar" :src="mediaSrc(row.avatar, 'avatar')" @load="mediaReady(row.avatar)" @error="mediaError(row.avatar)" mode="aspectFill" />
                 <text class="outbox-name">{{ row.authorName }}</text>
                 <text v-if="!row.postId" class="outbox-private">仅自己可见</text>
             </view>
@@ -14,7 +14,7 @@
                             :vertical="row.poemVertical" :max-vertical-columns="3" />
                     </view>
                 </view>
-                <image v-if="row.thumbnail" class="outbox-thumbnail" :src="row.thumbnail" mode="aspectFill" />
+                <image v-if="row.thumbnail" class="outbox-thumbnail" :src="mediaSrc(row.thumbnail)" @load="mediaReady(row.thumbnail)" @error="mediaError(row.thumbnail)" mode="aspectFill" />
             </view>
             <view class="outbox-status">
                 <text v-if="row.state === 'uploading'">发布中</text>

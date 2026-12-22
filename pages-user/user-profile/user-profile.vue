@@ -10,7 +10,14 @@
         :style="userProfileRootStyle"
         :data-layout-recovery-tick="layoutRecoveryTick"
     >
-        <view v-if="isFullBackground" class="user-profile-bg-image"></view>
+        <image
+            v-if="isFullBackground && backgroundImageSrc"
+            class="user-profile-bg-image"
+            :src="backgroundImageSrc"
+            mode="aspectFill"
+            @load="mediaReady(resolvedAppBackgroundUrl)"
+            @error="mediaError(resolvedAppBackgroundUrl)"
+        />
         <view v-if="isFullBackground" class="user-profile-bg-overlay"></view>
         <view class="container" :class="{ 'container--with-background': hasAppBackground }">
 
@@ -35,7 +42,14 @@
                 :class="{ 'profile-hero-section--with-background': isHeaderBackground }"
                 :style="profileHeroStyle"
             >
-                <view v-if="isHeaderBackground" class="profile-hero-bg-image"></view>
+                <image
+                    v-if="isHeaderBackground && backgroundImageSrc"
+                    class="profile-hero-bg-image"
+                    :src="backgroundImageSrc"
+                    mode="aspectFill"
+                    @load="mediaReady(resolvedAppBackgroundUrl)"
+                    @error="mediaError(resolvedAppBackgroundUrl)"
+                />
                 <view v-if="isHeaderBackground" class="profile-hero-bg-overlay"></view>
                 <view class="profile-back-btn" @tap="navigateBack">
                     <text class="profile-back-icon">‹</text>
@@ -61,11 +75,11 @@
 	            </view>
 	                <view class="profile-avatar-large">
                     <image
-                        :src="getProfileAvatar(userInfo)"
+                        :src="mediaSrc(getProfileAvatar(userInfo), 'avatar')" @load="mediaReady(getProfileAvatar(userInfo))"
                         mode="aspectFill"
                         :alt="(userInfo.nickName || '用户') + '头像'"
                         :title="(userInfo.nickName || '用户') + '头像'"
-                        @error="onAvatarError"
+                        @error="mediaError(getProfileAvatar(userInfo))"
                     ></image>
                 </view>
                 <view class="profile-info-center">
@@ -75,6 +89,7 @@
                     <view class="profile-bottom-row">
                         <text class="profile-followers">被关注数：{{ followerCount }}</text>
                         <view class="profile-buttons">
+                            <button class="block-btn board-link" @tap="openBoard">留言板</button>
                             <button
                                 v-if="showFollowButton"
                                 :class="['follow-btn', isMutualFollow ? 'mutual' : (isFollowing ? 'following' : '')]"
@@ -210,6 +225,9 @@
                     @navigate-to-post="navigateToPostDetail"
                     @retry="loadTimelineData"
                 />
+                <view v-if="timelineCursor && !timelineError" class="loading-tip" @tap="loadTimelineData">
+                    <text>{{ timelineLoading ? '正在加载…' : '查看更早的作品' }}</text>
+                </view>
             </view>
 
             <!-- 他人收藏 -->
@@ -280,14 +298,14 @@
                                 <swiper-item>
                                     <image
                                         :id="'user-swiper-img-' + index + '-' + imgindex"
-                                                class="post-image"
-                                                :src="imageUrl"
+                                                class="post-image media-lazy"
+                                                :data-media="imageUrl" :src="lazyMediaSrc(imageUrl)"
                                                 mode="aspectFill"
                                                 @tap.stop.prevent="handlePreview"
                                                 :data-src="imageUrl"
                                                 :data-original-image-urls="item.originalImageUrls || item.imageUrls"
-                                                @error="onImageError"
-                                                @load="onImageLoad"
+                                                @error="mediaError(imageUrl)"
+                                                @load="mediaReady(imageUrl, $event, onImageLoad)"
                                                 :data-postindex="index"
                                                 :data-imgindex="imgindex"
                                                 data-type="multi"
@@ -305,14 +323,14 @@
                             <block v-else-if="item.imageUrls.length === 1">
                                 <image
                                     :id="'single-image-' + index"
-                                    class="post-image"
-                                    :src="item.imageUrls[0]"
+                                    class="post-image media-lazy"
+                                    :data-media="item.imageUrls[0]" :src="lazyMediaSrc(item.imageUrls[0])"
                                     :mode="imageClampHeights[index] ? 'aspectFill' : 'widthFix'"
                                     @tap.stop.prevent="handlePreview"
                                     :data-src="item.imageUrls[0]"
                                     :data-original-image-urls="item.originalImageUrls || item.imageUrls"
-                                    @error="onImageError"
-                                    @load="onImageLoad"
+                                    @error="mediaError(item.imageUrls[0])"
+                                    @load="mediaReady(item.imageUrls[0], $event, onImageLoad)"
                                     :data-postindex="index"
                                     data-imgindex="0"
                                     data-type="single"
@@ -360,7 +378,7 @@
 </template>
 
 <script>
-import { getUserInfo, getUserPosts, getUserPortfolios, getUserFavorites, invalidateUserInfo, invalidateUserPosts, invalidateUserPortfolios, invalidateUserFavorites } from '@/api-cache/user-profile.js';
+import { getUserProfileFirstPage, getUserTimelinePage, getUserPosts, getUserPortfolios, getUserFavorites, invalidateUserInfo, invalidateUserPosts, invalidateUserPortfolios, invalidateUserFavorites } from '@/api-cache/user-profile.js';
 import { hydrateTempUrls, warmTempUrlsFromPosts } from '../../_utils/hydrate-temp-urls';
 import { groupPostsByMonth, processPostsForTimeline, formatMonthLabel, formatDateLabel, toggleMonthCollapse } from '@/utils/timeline.js';
 import { calcBookHeight, calcShelfLineWidth } from '@/utils/bookLayout.js';
@@ -448,10 +466,9 @@ const USER_PROFILE_BACKGROUND_THEME_VARS = Object.freeze({
     '--user-profile-accent-pill-border': '1rpx solid rgba(255, 255, 255, 0.3)'
 });
 
-function escapeCssUrl(url) {
-    return String(url || '').replace(/"/g, '\\"');
-}
 export default {
+    // userId 由 onLoad 读取，无需透传给主页和弹窗宿主。
+    inheritAttrs: false,
     components: {
         skeleton,
         TimelineView,
@@ -519,6 +536,8 @@ export default {
             // 时间轴相关数据
             timelinePosts: [],
             timelineGroups: {},
+            timelineCursor: null,
+            timelineLoaded: false,
             timelineLoading: false,
             timelineError: false,
             collapsedMonths: {}, // 存储每个月份的折叠状态
@@ -553,6 +572,9 @@ export default {
         resolvedAppBackgroundUrl() {
             return normalizeAppBackgroundUrl(this.userInfo && this.userInfo.appBackgroundUrl);
         },
+        backgroundImageSrc() {
+            return this.mediaSrc(this.resolvedAppBackgroundUrl, 'optional');
+        },
         backgroundMode() {
             return normalizeAppBackgroundMode(this.userInfo && this.userInfo.appBackgroundMode, this.resolvedAppBackgroundUrl);
         },
@@ -576,17 +598,11 @@ export default {
             }
             return {
                 ...baseStyle,
-                ...USER_PROFILE_FULL_BACKGROUND_THEME_VARS,
-                '--user-profile-background-image': `url("${escapeCssUrl(this.resolvedAppBackgroundUrl)}")`
+                ...USER_PROFILE_FULL_BACKGROUND_THEME_VARS
             };
         },
         profileHeroStyle() {
-            return this.isHeaderBackground
-                ? {
-                    ...USER_PROFILE_BACKGROUND_THEME_VARS,
-                    '--user-profile-background-image': `url("${escapeCssUrl(this.resolvedAppBackgroundUrl)}")`
-                }
-                : {};
+            return this.isHeaderBackground ? USER_PROFILE_BACKGROUND_THEME_VARS : {};
         }
     },
     onLoad: function (options) {
@@ -641,6 +657,8 @@ export default {
             favoritesHasEverLoaded: false,
             timelinePosts: [],
             timelineGroups: {},
+            timelineCursor: null,
+            timelineLoaded: false,
             collapsedMonths: {},
             timelineError: false,
             growthStats: {
@@ -656,6 +674,9 @@ export default {
     },
     onReachBottom: function () {
         switch (this.currentTab) {
+            case 'portfolio':
+                if (this.timelineCursor && !this.timelineError) return this.loadTimelineData();
+                break;
             case 'posts':
                 if (!this.hasMore || this.isLoading) return;
                 this.loadUserPosts();
@@ -922,7 +943,7 @@ export default {
                         pending.push(this.loadUserPortfolios());
                     }
                     // 加载时间轴数据
-                    if (this.timelinePosts.length === 0 && !this.timelineLoading) {
+                    if (!this.timelineLoaded && !this.timelineLoading) {
                         pending.push(this.loadTimelineData());
                     }
                     break;
@@ -949,9 +970,9 @@ export default {
                 timelineLoading: false
             });
             let profileLoaded = false;
-            const infoPromise = getUserInfo(request.targetUserId, this);
-            const postsPromise = getUserPosts({ userId: request.targetUserId, page: 0, pageSize: this.PAGE_SIZE, context: this });
-            return Promise.all([infoPromise, postsPromise]).then(async ([userInfo, posts]) => {
+            return getUserProfileFirstPage({
+                userId: request.targetUserId, pageSize: this.PAGE_SIZE, context: this
+            }).then(async ([userInfo, posts]) => {
                 if (!this.isGuardedRequestCurrent('activeLoadToken', request)) {
                     return;
                 }
@@ -1150,6 +1171,9 @@ export default {
         },
 
         // 切换屏蔽状态
+        openBoard() {
+            uni.navigateTo({ url: '/pages-content/board/board?ownerId=' + encodeURIComponent(this.targetUserId) });
+        },
         onBlockTap: function () {
             if (this.blockPending) {
                 return;
@@ -1310,64 +1334,30 @@ export default {
             });
         },
 
-        // 独立加载时间轴数据
-        loadTimelineData: function () {
+        async loadTimelineData() {
+            if (this.timelineLoading || (this.timelineLoaded && !this.timelineCursor)) return;
             const request = this.beginGuardedRequest('timelineLoadToken');
-            this.setData({
-                timelineLoading: true,
-                timelineError: false
-            });
-
-            const targetUserId = request.targetUserId;
-
-            if (!targetUserId) {
-                this.setData({
-                    timelineLoading: false,
-                    timelineError: true
+            this.setData({ timelineLoading: true, timelineError: false });
+            try {
+                const { posts, nextCursor } = await getUserTimelinePage({
+                    userId: request.targetUserId, cursor: this.timelineCursor, context: this
                 });
-                return;
+                if (!this.isGuardedRequestCurrent('timelineLoadToken', request)) return;
+                // 跨页的同一天只显示一个日期，合并月份时沿用用户的折叠状态。
+                const byId = new Map(this.timelinePosts.map(post => [post._id, post]));
+                for (const post of posts) byId.set(post._id, post);
+                const timelinePosts = processPostsForTimeline(Array.from(byId.values()));
+                this.setData({
+                    timelinePosts,
+                    timelineGroups: groupPostsByMonth(timelinePosts),
+                    timelineCursor: nextCursor,
+                    timelineLoaded: true,
+                    timelineLoading: false
+                });
+            } catch (error) {
+                if (!this.isGuardedRequestCurrent('timelineLoadToken', request)) return;
+                this.setData({ timelineLoading: false, timelineError: true });
             }
-
-            // 通过 API 层加载，页面不再解析 res.result 协议
-            return getUserPosts({
-                userId: targetUserId,
-                page: 0,
-                pageSize: 1000,
-                context: this
-            }).then((allPosts) => {
-                if (!this.isGuardedRequestCurrent('timelineLoadToken', request)) {
-                    return;
-                }
-                const posts = Array.isArray(allPosts) ? allPosts : [];
-
-                // 只筛选原创诗歌类型的帖子
-                const originalPoemPosts = posts.filter(post => post.isPoem === true && post.isOriginal === true);
-
-                // 格式化时间
-                originalPoemPosts.forEach(post => {
-                    if (post.createTime) {
-                        post.formattedCreateTime = this.formatTime(post.createTime);
-                    }
-                });
-
-                // 使用工具函数处理数据
-                const processedPosts = processPostsForTimeline(originalPoemPosts);
-
-                this.setData({
-                    timelinePosts: processedPosts,
-                    timelineGroups: groupPostsByMonth(processedPosts),
-                    timelineLoading: false,
-                    timelineError: false
-                });
-            }).catch((err) => {
-                if (!this.isGuardedRequestCurrent('timelineLoadToken', request)) {
-                    return;
-                }
-                this.setData({
-                    timelineLoading: false,
-                    timelineError: true
-                });
-            });
         },
 
         onImageError: function (e) {
@@ -1655,9 +1645,6 @@ uni-page:has(.user-profile-page-root) .uni-page-head {
 }
 
 .user-profile-bg-image {
-    background-image: var(--user-profile-background-image);
-    background-size: cover;
-    background-position: center top;
     z-index: 0;
 }
 
@@ -1766,11 +1753,17 @@ uni-page:has(.user-profile-page-root) .user-profile-page-root .container {
 }
 
 .user-profile-page-root .profile-hero-bg-image {
-    background-image: var(--user-profile-background-image);
-    background-size: cover;
-    background-position: center top;
+    width: 100%;
+    height: 100%;
     z-index: 0;
 }
+
+/* #ifdef H5 */
+.user-profile-bg-image > div,
+.user-profile-page-root .profile-hero-bg-image > div {
+    background-position: center top !important;
+}
+/* #endif */
 
 .user-profile-page-root .profile-hero-bg-overlay {
     background: linear-gradient(180deg, rgba(0, 0, 0, 0.18) 0%, rgba(0, 0, 0, 0.44) 100%);
@@ -1952,6 +1945,8 @@ uni-page:has(.user-profile-page-root) .user-profile-page-root .container {
 
 .user-profile-page-root .profile-bottom-row {
     display: flex;
+    flex-wrap: wrap;
+    gap: 10rpx;
     justify-content: space-between;
     align-items: center;
     width: 100%;
@@ -1960,6 +1955,7 @@ uni-page:has(.user-profile-page-root) .user-profile-page-root .container {
 
 .user-profile-page-root .profile-buttons {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 10rpx;
 }

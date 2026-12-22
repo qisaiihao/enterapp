@@ -3,6 +3,8 @@
 // Storage is deliberately smaller than the legacy API view. Never persist a view.
 const has = (value, key) => Object.prototype.hasOwnProperty.call(value || {}, key);
 const list = value => Array.isArray(value) ? value : [];
+// 旧帖的单图字段可能是空数组，不能再包一层变成 [[]]。
+const imageList = value => typeof value === 'string' && value ? [value] : list(value);
 const text = value => typeof value === 'string' ? value : '';
 const bool = value => value === true || value === 'true';
 const isAnonymousPost = post => !!post && (bool(post.isAnonymous) || post._openid === '123456');
@@ -137,8 +139,8 @@ function canonicalInput(input, partial = false) {
   alias('originalImageUrls', 'originalFileIDs');
   alias('sentenceGroups', 'discussionSentences');
   if (has(out, 'sentenceGroups')) out.sentenceGroups = normalizeDiscussionGroups(out.sentenceGroups);
-  if (!has(out, 'imageUrls') && has(out, 'imageUrl')) out.imageUrls = out.imageUrl ? [out.imageUrl] : [];
-  if (!has(out, 'originalImageUrls') && has(out, 'originalImageUrl')) out.originalImageUrls = out.originalImageUrl ? [out.originalImageUrl] : [];
+  if (!has(out, 'imageUrls') && has(out, 'imageUrl')) out.imageUrls = imageList(out.imageUrl);
+  if (!has(out, 'originalImageUrls') && has(out, 'originalImageUrl')) out.originalImageUrls = imageList(out.originalImageUrl);
   if (!has(out, 'highlightLines') && has(out, 'highlightSentence')) out.highlightLines = out.highlightSentence ? [out.highlightSentence] : [];
   if (has(out, 'seriesBlocks')) out.seriesBlocks = blocksOf(out.seriesBlocks);
   if (has(out, 'poemFontSize')) out.poemFontSize = normalizePoemFontSize(out.poemFontSize);
@@ -253,8 +255,9 @@ function toPostView(post) {
   out.isSeries = out.isSeries || out.seriesBlocks.length > 0;
   out.seriesCoverImage = (!v2 && post.seriesCoverImage) || (out.seriesBlocks[0] || {}).imageUrl || '';
   out.seriesCoverHighlight = (!v2 && post.seriesCoverHighlight) || out.highlightSentence;
-  out.imageUrls = list(post.imageUrls).length ? post.imageUrls : (!v2 && post.imageUrl ? [post.imageUrl] : []);
-  out.originalImageUrls = list(post.originalImageUrls).length ? post.originalImageUrls : (!v2 && post.originalImageUrl ? [post.originalImageUrl] : out.imageUrls);
+  out.imageUrls = list(post.imageUrls).length ? post.imageUrls : (v2 ? [] : imageList(post.imageUrl));
+  const originals = list(post.originalImageUrls).length ? post.originalImageUrls : (v2 ? [] : imageList(post.originalImageUrl));
+  out.originalImageUrls = originals.length ? originals : out.imageUrls;
   out.imageUrl = out.imageUrls[0] || '';
   out.originalImageUrl = out.originalImageUrls[0] || '';
   out.poemBgImage = post.poemBgImage || (out.isPoem ? out.imageUrl : '');

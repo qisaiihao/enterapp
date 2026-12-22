@@ -2,9 +2,9 @@
     <view :class="isReply ? 'reply-item' : 'comment-item'" @longpress.stop="onLongPress">
         <image
             :class="isReply ? 'reply-avatar' : 'comment-avatar'"
-            :src="avatarSrc"
+            :src="mediaSrc(avatarSrc, 'avatar')" @load="mediaReady(avatarSrc)"
             mode="aspectFill"
-            @error="onAvatarError"
+            @error="mediaError(avatarSrc)"
             @click="onNavigateToUser"
         ></image>
 
@@ -23,11 +23,11 @@
                     <image
                         v-if="imageUrl"
                         class="comment-image"
-                        :src="imageUrl"
+                        :src="mediaSrc(imageUrl)"
                         :mode="isReply ? 'aspectFill' : 'widthFix'"
                         @tap="onPreviewImage(imageIndex)"
-                        @error="onImageError"
-                        @load="onImageLoad"
+                        @error="mediaError(imageUrl)"
+                        @load="mediaReady(imageUrl, $event, onImageLoad)"
                     ></image>
                 </block>
             </view>
