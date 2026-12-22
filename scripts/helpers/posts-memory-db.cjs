@@ -81,7 +81,12 @@ function memoryDb(initial, command, options = {}) {
     tables[name] ||= [];
     function query(state={}) {
       const selected=()=>tables[name].filter(row=>matches(row,state.filter || {})).slice().sort((a,b)=> {
-        for(const [key,order] of state.sort || []){if(a[key]!==b[key])return (a[key]>b[key]?1:-1)*(order==='desc'?-1:1);} return 0;
+        for (const [key, order] of state.sort || []) {
+          const left = a[key] instanceof Date ? +a[key] : a[key];
+          const right = b[key] instanceof Date ? +b[key] : b[key];
+          if (left !== right) return (left > right ? 1 : -1) * (order === 'desc' ? -1 : 1);
+        }
+        return 0;
       }).slice(state.skip || 0,(state.skip || 0)+(state.limit || Infinity));
       const q={
         where(filter){return query({...state,filter});},

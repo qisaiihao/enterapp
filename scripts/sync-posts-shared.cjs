@@ -30,7 +30,10 @@ for (const consumer of consumers) {
   const target = path.resolve(root, consumer, '_lib/posts');
   if (!target.startsWith(root + path.sep)) throw new Error('Invalid posts consumer path');
   if (!check) fs.mkdirSync(target, { recursive: true });
-  for (const name of monitored.has(consumer) ? [...files, 'slow-read.js'] : files) {
+  const required = [...files];
+  if (monitored.has(consumer)) required.push('slow-read.js');
+  if (['functions/getUserProfile', 'functions/searchPosts'].includes(consumer)) required.push('page-stats.js');
+  for (const name of required) {
     const content = fs.readFileSync(path.join(shared, name));
     const destination = path.join(target, name);
     if (check) {

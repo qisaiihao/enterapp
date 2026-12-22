@@ -9,7 +9,8 @@ cloud.init({
 });
 
 const db = createPostsDatabase(cloud.database());
-const $ = db.command.aggregate;
+const { readCommentCounts, readPageVotes } = require('./_lib/posts/page-stats');
+const TIMELINE_SIZE = 30;
 
 function normalizeAppBackgroundUrl(url) {
   return typeof url === 'string' ? url.trim() : '';
@@ -25,32 +26,38 @@ function normalizeAppBackgroundMode(mode, backgroundUrl = '') {
     : 'full';
 }
 
-async function readCommentCounts(postIds) {
-  if (!postIds.length) return new Map();
-  try {
-    const result = await db.collection('comments').aggregate()
-      .match({ postId: db.command.in(postIds) })
-      .group({ _id: '$postId', count: $.sum(1) })
-      .end();
-    return new Map(result.list.map(row => [row._id, row.count]));
-  } catch (error) {
-    console.error('批量获取评论数量失败:', error);
-    return new Map();
+async function readTimeline(userId, isOwner, cursor) {
+  const _ = db.command;
+  const filters = [{
+    _openid: userId, isPoem: true, isOriginal: true, isActivityPost: _.neq(true), isDeleted: _.neq(true)
+  }];
+  if (!isOwner) {
+    filters.push(publicVisibilityWhere(), {
+      isHidden: _.neq(true), isAnonymous: _.nin([true, 'true']),
+      $or: [{ auditStatus: _.exists(false) }, { auditStatus: _.in([null, '', 'approved']) }]
+    });
   }
-}
-
-async function readPageVotes(openid, postIds) {
-  if (!postIds.length) return new Set();
-  try {
-    const result = await db.collection('votes_log')
-      .where({ _openid: openid, postId: db.command.in(postIds) })
-      .field({ postId: true })
-      .get();
-    return new Set(result.data.map(vote => vote.postId));
-  } catch (error) {
-    console.error('获取点赞状态失败:', error);
-    return new Set();
+  if (cursor) {
+    const time = new Date(cursor.createTime);
+    if (!Number.isFinite(time.getTime()) || typeof cursor.id !== 'string' || !cursor.id) {
+      return { success: false, code: 'INVALID_CURSOR', message: '时间轴分页位置无效' };
+    }
+    filters.push({ $or: [
+      { createTime: _.lt(time) },
+      { createTime: time, _id: _.lt(cursor.id) }
+    ] });
   }
+  const [user, page] = await Promise.all([
+    db.collection('users').where({ _openid: userId }).field({ _id: true }).limit(1).get(),
+    db.collection('posts').where({ $and: filters })
+      .orderBy('createTime', 'desc').orderBy('_id', 'desc')
+      .field({ _id: true, createTime: true, title: true }).limit(TIMELINE_SIZE + 1).get()
+  ]);
+  if (!user.data.length) return { success: false, message: '用户不存在' };
+  const posts = page.data.slice(0, TIMELINE_SIZE).map(({ _id, title, createTime }) => ({ _id, title, createTime }));
+  const last = posts[posts.length - 1];
+  const nextCursor = page.data.length > TIMELINE_SIZE ? { createTime: last.createTime, id: last._id } : null;
+  return { success: true, posts, nextCursor };
 }
 
 async function resolveImages(userInfo, posts, onlyProfile) {
@@ -124,7 +131,13 @@ exports.main = async (event, context) => {
         };
       }
     } catch (blockError) {
+      if (event.timeline === true) throw blockError;
       console.error('检查屏蔽状态失败:', blockError);
+    }
+
+    // 时间轴只显示标题与日期。目标作者已经过屏蔽检查，跳过完整资料、互动与图片查询。
+    if (event.timeline === true) {
+      return await watchRead('posts.timeline', readTimeline(userId, isOwner, event.cursor));
     }
 
     // 获取被屏蔽的用户ID列表（用于过滤帖子，使用缓存）
@@ -275,8 +288,8 @@ exports.main = async (event, context) => {
 
     const postIds = posts.map(post => post._id);
     const [commentCounts, votedIds] = await Promise.all([
-      watchRead('comments.count', readCommentCounts(postIds)),
-      watchRead('votes.page', readPageVotes(currentOpenid, postIds)),
+      watchRead('comments.count', readCommentCounts(db, postIds)),
+      watchRead('votes.page', readPageVotes(db, currentOpenid, postIds)),
       watchRead('media.urls', resolveImages(userInfo, posts, onlyProfile))
     ]);
     posts.forEach(post => {

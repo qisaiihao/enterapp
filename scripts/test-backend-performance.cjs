@@ -15,7 +15,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 function load(name, db, blocked = async () => []) {
   const filename = path.resolve(__dirname, '../functions', name, 'index.js');
   const local = createRequire(filename);
-  const scope = { exports: {}, console: { log() {}, warn() {}, error() {} }, require(id) {
+  const scope = { Date, exports: {}, console: { log() {}, warn() {}, error() {} }, require(id) {
     if (id === 'wx-server-sdk') return { init() {}, database: () => db, getWXContext: () => ({ OPENID: 'viewer', ENV: 'read-test' }) };
     if (id.includes('get-blocked-user-ids')) return blocked;
     return local(id);
@@ -152,9 +152,68 @@ async function messages() {
   inbox.together('messages.get', 'messages.count');
 }
 
+async function timeline() {
+  const time = new Date(2026, 11, 1);
+  const poem = { _openid: 'author', title: '月', content: '正文', isOriginal: true, isPoem: true, createTime: time };
+  const visible = Array.from({ length: 61 }, (_, i) => ({
+    ...poem, _id: 'p' + (100 + i),
+    ...(i % 2 ? { schemaVersion: 2, publishMode: 'poem', isPoem: undefined } : {}),
+    ...(i < 11 ? { createTime: new Date(2026, 10, 26) } : {})
+  }));
+  const excluded = [{ isHidden: true }, { visibility: 'self' }, { visibility: 'society' },
+    { visibility: 'scheduled', hideAt: Date.now() - 1 }, { isAnonymous: true }, { isAnonymous: 'true' },
+    { auditStatus: 'pending' }, { isActivityPost: true }, { isOriginal: false }, { isDeleted: true },
+    { isPoem: false }, { _openid: 'other' }];
+  const mem = memoryDb({ users: tables.users, posts: visible.concat(excluded.map((p,i) => ({
+    ...poem, _id: 'x' + i, ...p
+  }))) }, cloud.database().command);
+  const run = load('getUserProfile', mem.db);
+  const page = cursor => run({ userId: 'author', timeline: true, cursor });
+  const first = await page();
+  assert.equal(first.success, true, first.error);
+  assert.equal(first.posts.length, 30);
+  assert.deepEqual(Object.keys(first.posts[0]).sort(), ['_id','createTime','title']);
+  assert.equal(first.nextCursor.id, 'p131');
+  mem.tables.posts.push({ ...poem, _id: 'new', createTime: new Date(+time + 1) });
+  mem.tables.posts = mem.tables.posts.filter(p => p._id !== first.nextCursor.id);
+  const second = await page(JSON.parse(JSON.stringify(first.nextCursor)));
+  const last = await page(second.nextCursor);
+  assert.deepEqual([...first.posts,...second.posts,...last.posts].map(p => p._id), visible.reverse().map(p => p._id));
+  assert.equal(last.nextCursor, null);
+  assert.ok(mem.calls.every(c => ['users', 'posts', 'blocks'].includes(c.name)));
+  assert.equal((await page({ id: 'p', createTime: 'bad' })).code, 'INVALID_CURSOR');
+  mem.tables.users.push({ _openid: 'viewer' });
+  mem.tables.posts.push({ ...poem, _id: 'private', _openid: 'viewer', isHidden: true, visibility: 'self' });
+  assert.equal((await run({ userId: 'viewer', timeline: true })).posts[0]._id, 'private');
+  mem.tables.blocks.push({ blockerId: 'viewer', blockedId: 'author' });
+  assert.equal((await page()).code, 'USER_BLOCKED');
+}
+
+async function pageStats() {
+  const ids = Array.from({length: 201}, (_, i) => 'm' + i);
+  const comments = ids.map(postId => ({ postId }));
+  const votes_log = ids.map(postId => ({ postId, type: 'post', _openid: 'viewer' }));
+  const { db } = memoryDb({ comments, votes_log }, cloud.database().command);
+  const { readCommentCounts, readPageVotes } = require('../functions/_shared/posts/page-stats');
+  assert.equal((await readCommentCounts(db, ids)).size, ids.length);
+  assert.equal((await readPageVotes(db, 'viewer', ids)).size, ids.length);
+  const query = reads('searchPosts', { comments, votes_log, posts: ids.slice(0, 31).map(_id => ({
+    _id, _openid: 'author', title: '月', createTime: new Date()
+  })) });
+  const result = await query.run({ keyword: '月', limit: 31 });
+  assert.equal(result.posts.length, 31);
+  assert.ok(result.posts.every(p => p.commentCount === 1 && p.isVoted));
+  query.together('comments.end', 'votes_log.get');
+}
+
 async function search() {
-  const query = reads('searchPosts', tables);
-  const result = await query.run({ keyword: '月' });
+  const query = reads('searchPosts', { ...tables, posts: [
+    { ...posts[0], _id: 'hidden', isHidden: true },
+    { ...posts[0], _id: 'deleted', isDeleted: true },
+    ...posts
+  ] });
+  const result = await query.run({ keyword: '月', limit: 12 });
+  assert.ok(result.posts.every(p => !p.isHidden && !p.isDeleted));
   assert.equal(result.success, true, JSON.stringify(result));
   assert.equal(result.posts.length, 12);
   assert.equal(query.calls.filter(c => c.name === 'posts').length, 1, '单字搜索不执行样本查询');
@@ -239,12 +298,32 @@ async function indexes() {
   await run('--apply', 'messages');
   await run('--apply', 'messages');
   assert.deepEqual(writes, ['messages']);
+  const created = [];
+  const trial = {
+    describeCollection: async () => ({ Indexes: created }),
+    async updateCollection(table, { CreateIndexes }) {
+      assert.equal(table, 'follows');
+      assert.equal(CreateIndexes.length, 1);
+      const schema = CreateIndexes[0].MgoKeySchema;
+      assert.equal(schema.MgoIsUnique, false);
+      assert.deepEqual(schema.MgoIndexKeys, [{ Name: 'followedId', Direction: '1' }, { Name: 'createTime', Direction: '-1' }]);
+      created.push({ Name: 'other_name', Keys: schema.MgoIndexKeys });
+    }
+  };
+  const select = (...args) => runIndexes(trial, args, () => {});
+  await select('--preview', 'follows', 'followers_recent');
+  await assert.rejects(select('--apply', 'follows'), /用法/);
+  await assert.rejects(select('--apply', 'votes_log', 'unknown'), /用法/);
+  assert.equal(created.length, 0);
+  await select('--apply', 'follows', 'followers_recent');
+  await select('--apply', 'follows', 'followers_recent');
+  assert.equal(created.length, 1);
   existing[1].Keys[1].Direction = '1';
   await assert.rejects(run('--apply', 'messages'), /同名索引/);
 }
 
 (async () => {
-  for (const test of [feed, following, followingBar, messages, search, eventBatch, slowRead, indexes]) {
+  for (const test of [feed, following, followingBar, messages, timeline, pageStats, search, eventBatch, slowRead, indexes]) {
     await test();
     console.log('PASS', test.name);
   }
