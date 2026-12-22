@@ -36,6 +36,9 @@ function backend(mem, name, caller = 'owner', audit = blocked) {
   const localRequire = createRequire(filename);
   const removedFiles = [];
   const sandbox = { exports: {}, process, Buffer, console: quiet, require(id) {
+    if (id === './moderation' && name === 'contentCheck') {
+      return { ...localRequire(id), createModerationService: () => ({ moderate: async () => audit }) };
+    }
     if (id === 'wx-server-sdk') return {
       init() {}, database: () => mem.db, getWXContext: () => ({ OPENID: caller }),
       callFunction: async () => ({ result: audit }),

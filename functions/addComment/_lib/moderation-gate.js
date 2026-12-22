@@ -55,7 +55,7 @@ function failureForAudit(audit) {
   return failure;
 }
 
-async function moderateBeforeWrite(cloud, content = {}) {
+async function checkModerationBatches(content, moderate) {
   const { text, images } = splitContent(content);
   if (images.length > MAX_IMAGES) {
     return { success: false, passed: false, code: 'CONTENT_TOO_LARGE', message: '内容过长或图片过多，无法完成审核' };
@@ -69,17 +69,22 @@ async function moderateBeforeWrite(cloud, content = {}) {
       requests.push({ type: 'image', images: images.slice(offset, offset + IMAGES_PER_REQUEST) });
     }
     for (const data of requests) {
-      // Each request can outlast contentCheck's 60-second limit; otherwise the SDK
-      // defaults to 15s. The outer function must allow time for every batch and writes.
-      const response = await cloud.callFunction({ name: 'contentCheck', data, timeout: 70000 });
-      const audit = response && (response.result || response);
+      const audit = await moderate(data);
       if (!audit || audit.success !== true || audit.passed !== true) return failureForAudit(audit);
     }
     return null;
   } catch (error) {
-    console.error('[moderation] cloud function unavailable:', error.code || error.message);
+    console.error('[moderation] unavailable:', error.code || error.name);
     return { success: false, code: 'MODERATION_UNAVAILABLE', message: '内容审核暂时不可用，请稍后重试' };
   }
 }
 
-module.exports = { moderateBeforeWrite };
+function moderateBeforeWrite(cloud, content = {}) {
+  return checkModerationBatches(content, async data => {
+    // Allow for contentCheck's 60-second limit; the SDK defaults to 15 seconds.
+    const response = await cloud.callFunction({ name: 'contentCheck', data, timeout: 70000 });
+    return response && (response.result || response);
+  });
+}
+
+module.exports = { moderateBeforeWrite, checkModerationBatches };

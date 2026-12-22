@@ -17,7 +17,7 @@ const images = Array.from({ length: 9 }, (_, index) => `https://example.com/mode
 cloudSdk.init({ env: 'moderation-batches-test' });
 const command = cloudSdk.database().command;
 
-function runtime({ mode = 'enforce', user = false, blockedImage = '', sdkFailureImage = '', cloudFailureBatch = 0 } = {}) {
+function runtime({ mode = 'enforce', user = false, blockedImage = '', imageSuggestion = 'Block', sdkFailureImage = '', serviceFailureBatch = 0 } = {}) {
   const mem = memoryDb({ users: user ? [{ _id: 'owner-user', _openid: 'owner', nickName: '测试用户' }] : [], posts: [] }, command);
   const calls = [], reviewedTexts = [], reviewedImages = [], timeline = [];
   const pushDbCall = mem.calls.push.bind(mem.calls);
@@ -26,25 +26,14 @@ function runtime({ mode = 'enforce', user = false, blockedImage = '', sdkFailure
     return pushDbCall(...entries);
   };
   let imageBatch = 0;
-  let handler;
+  let cloudCalls = 0;
   const cloud = {
     DYNAMIC_CURRENT_ENV: 'moderation-batches-test', init() {},
     database: () => mem.db, getWXContext: () => ({ OPENID: 'owner' }),
     async getTempFileURL() { throw new Error('HTTPS fixtures must not request signed cloud URLs'); },
-    async callFunction(options) {
-      assert.equal(options.name, 'contentCheck');
-      const data = structuredClone(options.data);
-      calls.push(data);
-      timeline.push({ kind: 'cloud-start', type: data.type });
-      assert.ok(calls.length <= 12, 'Pure moderation calls must terminate rather than recursively re-enter batching');
-      if (data.type === 'image' && ++imageBatch === cloudFailureBatch) {
-        const error = new Error('Synthetic second-batch cloud failure');
-        error.code = 'TEST_CLOUD_UNAVAILABLE';
-        throw error;
-      }
-      const result = await handler(data, {});
-      timeline.push({ kind: 'cloud-finish', type: data.type });
-      return { result };
+    async callFunction() {
+      cloudCalls++;
+      throw new Error('contentCheck must moderate its own batches locally');
     }
   };
   const clients = {
@@ -58,7 +47,7 @@ function runtime({ mode = 'enforce', user = false, blockedImage = '', sdkFailure
       reviewedImages.push(request.FileUrl);
       timeline.push({ kind: 'image-finish', url: request.FileUrl });
       if (request.FileUrl === sdkFailureImage) throw new Error('Synthetic second-batch Tencent failure');
-      return { Suggestion: request.FileUrl === blockedImage ? 'Block' : 'Pass', RequestId: 'test-image-result' };
+      return { Suggestion: request.FileUrl === blockedImage ? imageSuggestion : 'Pass', RequestId: 'test-image-result' };
     } }
   };
   const env = { ...process.env, CONTENT_MODERATION_MODE: mode };
@@ -68,15 +57,29 @@ function runtime({ mode = 'enforce', user = false, blockedImage = '', sdkFailure
       if (id === 'wx-server-sdk') return cloud;
       if (id === './moderation') return {
         ...moderationModule,
-        createModerationService: sdkCloud => moderationModule.createModerationService(sdkCloud, env, clients)
+        createModerationService(sdkCloud) {
+          const service = moderationModule.createModerationService(sdkCloud, env, clients);
+          return { async moderate(data) {
+            if (mode === 'enforce') calls.push(structuredClone(data));
+            if (data.type === 'image' && ++imageBatch === serviceFailureBatch) {
+              throw new Error('Synthetic second-batch service failure');
+            }
+            const result = await service.moderate(data);
+            timeline.push({ kind: 'service-finish', type: data.type });
+            return result;
+          } };
+        }
       };
       return localRequire(id);
     }
   };
   vm.runInNewContext(source, sandbox, { filename });
-  handler = sandbox.exports.main;
   return { mem, calls, reviewedTexts, reviewedImages, timeline,
-    invoke: event => handler(event, {}) };
+    async invoke(event) {
+      const result = await sandbox.exports.main(event, {});
+      assert.equal(cloudCalls, 0, 'No nested cloud invocation, including on failure');
+      return result;
+    } };
 }
 
 function assertImageBatches(result, expectedImages = images) {
@@ -104,8 +107,8 @@ function writes(result) {
 function assertModerationBeforeUserLookup(result) {
   const lookup = result.timeline.findIndex(entry => entry.kind === 'database' && entry.name === 'users');
   assert.ok(lookup >= 0, 'Successful legacy moderation proceeds to user lookup');
-  assert.ok(result.timeline.slice(lookup).every(entry => !['text-finish', 'image-finish', 'cloud-finish'].includes(entry.kind)),
-    'All SDK checks and nested contentCheck calls finish before the legacy user lookup');
+  assert.ok(result.timeline.slice(lookup).every(entry => !['text-finish', 'image-finish', 'service-finish'].includes(entry.kind)),
+    'All SDK checks and local batches finish before the legacy user lookup');
 }
 
 async function testDirectBatch() {
@@ -120,22 +123,23 @@ async function testDirectBatch() {
   assert.equal(response.success, true);
   assert.equal(response.passed, true);
   assert.equal(result.calls.length, 4, 'Nine images plus text become one text call and three image calls');
+  assert.deepEqual(result.calls.map(call => call.type), ['text', 'image', 'image', 'image']);
   assert.equal(result.reviewedTexts.length, 1);
   for (const fragment of ['安全标题', '安全正文', '段落标题', '段落正文']) {
     assert.ok(result.reviewedTexts[0].includes(fragment), `Text moderation includes ${fragment}`);
   }
   assertImageBatches(result);
-  assert.equal(result.mem.calls.length, 0, 'Direct moderation and its nested calls must never query users or publish posts');
+  assert.equal(result.mem.calls.length, 0, 'Direct moderation and its batches must never query users or publish posts');
 }
 
 async function testTerminalRoutes() {
   const text = runtime();
   assert.equal((await text.invoke({ type: 'text', content: '安全文字' })).passed, true);
-  assert.equal(text.calls.length, 0, 'An internal text request reaches the service without another cloud invocation');
+  assert.deepEqual(text.calls, [{ type: 'text', content: '安全文字' }]);
   assert.equal(text.reviewedTexts.length, 1);
   const image = runtime();
   assert.equal((await image.invoke({ type: 'image', images: images.slice(0, 3) })).passed, true);
-  assert.equal(image.calls.length, 0, 'An image request at the three-image boundary reaches the service directly');
+  assert.deepEqual(image.calls, [{ type: 'image', images: images.slice(0, 3) }]);
   assert.deepEqual(image.reviewedImages, images.slice(0, 3));
   const oversizedImage = runtime();
   assert.equal((await oversizedImage.invoke({ type: 'image', images })).passed, true);
@@ -167,12 +171,13 @@ async function testLegacyPublication() {
 async function testFailedSecondBatch() {
   const failures = [
     [{ blockedImage: images[3] }, 'CONTENT_BLOCKED'],
+    [{ blockedImage: images[3], imageSuggestion: 'Review' }, 'REVIEW_REQUIRED'],
     [{ sdkFailureImage: images[3] }, 'MODERATION_UNAVAILABLE'],
-    [{ cloudFailureBatch: 2 }, 'MODERATION_UNAVAILABLE']
+    [{ serviceFailureBatch: 2 }, 'MODERATION_UNAVAILABLE']
   ];
   for (const [options, expectedCode] of failures) {
     for (const legacy of [false, true]) {
-      const queued = legacy && expectedCode === 'CONTENT_BLOCKED';
+      const queued = legacy && ['CONTENT_BLOCKED', 'REVIEW_REQUIRED'].includes(expectedCode);
       const result = runtime({ ...options, user: queued });
       const event = legacy
         ? { title: '待审核帖子', content: '正文', publishMode: 'normal', fileIDs: images }
@@ -186,7 +191,7 @@ async function testFailedSecondBatch() {
         assert.equal(result.mem.tables.moderation_review.length, 1);
         const review = result.mem.tables.moderation_review[0];
         assert.equal(review.audit.code, expectedCode, 'The review preserves the original second-batch moderation error');
-        assert.equal(review.audit.suggestion, 'Block');
+        assert.equal(review.audit.suggestion, options.imageSuggestion || 'Block');
         assert.equal(review.audit.requestId, 'test-image-result');
         assert.deepEqual(review.data.imageUrls, images, 'The finalized pending publication retains all submitted images');
         assert.equal(writes(result).filter(call => call.name === 'posts').length, 0, 'A blocked legacy publication never writes a public post');
@@ -200,6 +205,16 @@ async function testFailedSecondBatch() {
       assert.equal(result.mem.tables.posts.length, 0);
     }
   }
+}
+
+async function testTextLimit() {
+  const result = runtime({ user: true });
+  const response = await result.invoke({ type: 'batch', content: '诗'.repeat(30001), images });
+  assert.equal(response.code, 'CONTENT_TOO_LARGE');
+  assert.equal(response.passed, false);
+  assert.deepEqual(result.calls.map(call => call.type), ['text']);
+  assert.equal(result.reviewedTexts.length + result.reviewedImages.length, 0);
+  assert.equal(result.mem.calls.length, 0);
 }
 
 async function testOffMode() {
@@ -226,6 +241,7 @@ async function main() {
   await testTerminalRoutes();
   await testLegacyPublication();
   await testFailedSecondBatch();
+  await testTextLimit();
   await testOffMode();
   console.log('Real contentCheck routing, three-image batches, failure ordering and off-mode checks passed');
 }

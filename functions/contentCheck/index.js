@@ -1,11 +1,9 @@
 const { createPostsDatabase, withPostResponse, prepareVisibility, insertPublishedPost, requirePublicationSociety } = require('./_lib/posts');
 const { normalizePoemFontSize, normalizePoemTextStyles, normalizeDiscussionGroups, mergeDiscussionTextStyles } = require('./_lib/posts/schema');
 const { createModerationService, collectImages } = require('./moderation');
-const { moderateBeforeWrite } = require('./_lib/moderation-gate');
+const { checkModerationBatches } = require('./_lib/moderation-gate');
 const { queueModerationReview } = require('./_lib/moderation-review');
 // 引入云开发 SDK
-// 注意：内容审核 SDK 当前未启用，不能在模块加载阶段强依赖它，
-// 否则仅做“审核直通”时也会因为缺少依赖导致整个云函数启动失败。
 const cloud = require('wx-server-sdk');
 
 // 初始化云开发
@@ -51,7 +49,11 @@ function isModerationOnlyRequest(event = {}) {
 
 async function moderateContentInBatches(content) {
   if (process.env.CONTENT_MODERATION_MODE !== 'enforce') return moderation.moderate(content);
-  const failure = await moderateBeforeWrite(cloud, content);
+  const started = Date.now();
+  const failure = await checkModerationBatches(content, moderation.moderate);
+  console.log('[contentCheck] moderation', {
+    images: collectImages(content).length, ms: Date.now() - started, result: failure ? failure.code : 'PASS'
+  });
   return failure ? { ...failure, passed: false }
     : { success: true, passed: true, message: '审核通过' };
 }
@@ -63,8 +65,7 @@ exports.main = async (event, context) => {
   console.log('[contentCheck] request mode:', moderationOnly ? 'moderation-only' : 'legacy-create-post');
 
   if (moderationOnly) {
-    // The gate sends text-only and up to three image-only requests. Those use
-    // the service directly; whole batches are split without recursively publishing.
+    // Direct text and small image requests already fit one service call.
     if (event.type === 'batch' || collectImages(event).length > 3) {
       return moderateContentInBatches(event);
     }
