@@ -491,6 +491,8 @@ async function testSettingsFlow() {
   const localFiles = [];
   const storage = new Map([
     ['userOpenId', 'openid-owner'],
+    ['postLikeIconMode:openid-owner', 'random'],
+    ['postLikeIconMode:openid-peer', 'random'],
     ['collage-workspace-v1:openid-owner', { sources: [{ file: 'local-source' }], materials: [{ file: 'local-material' }], backgroundImage: { file: 'local-background' } }],
     ['collage-workspace-v1:openid-peer', { sources: [{ file: 'peer-source' }] }]
   ]);
@@ -505,6 +507,7 @@ async function testSettingsFlow() {
     READ_FONT_LEVELS: { normal: { label: '标准' } },
     READ_FONT_LEVEL_NAMES: ['normal'],
     getReadFontSizeLevel: () => 'normal',
+    likeIconStorageKey: id => `postLikeIconMode:${id}`,
     setReadFontSize: value => value,
     getSystemInfoCompat: () => ({}),
     checkAndUpdate: async () => ({}),
@@ -569,6 +572,8 @@ async function testSettingsFlow() {
   assert.ok(cancelledTimers.includes('draft-timer'), '停止旧页面待执行的草稿保存');
   assert.deepEqual(localFiles.sort(), ['local-background', 'local-material', 'local-source']);
   assert.ok(storage.has('collage-workspace-v1:openid-peer'), '其他账号本机拼贴工作区不误删');
+  assert.ok(!storage.has('postLikeIconMode:openid-owner'), '清理注销账号的点赞图标设置');
+  assert.ok(storage.has('postLikeIconMode:openid-peer'), '其他账号的点赞图标设置不误删');
   for (const key of ['userInfo', 'userOpenId', 'openid', 'github_access_token', 'github_temp_data', 'publish_working_draft_v1', 'publish_draft', 'discussion_drafts', 'collage_poem_draft']) {
     assert.ok(removedKeys.includes(key), `${key} 本地个人信息清除`);
   }

@@ -1,3 +1,19 @@
+// #ifdef H5 || APP-PLUS || APP-HARMONY
+import { shallowRef } from 'vue';
+
+// 仅在有按账号保存的显示偏好被使用时跟踪身份，匿名会话共用访客偏好。
+let activeAccount;
+function accountIdOf(state) {
+  if (!state.isLoggedIn) return '';
+  return state.openid || state.userInfo?._openid || state.userInfo?.openid || '';
+}
+
+export function getActiveAccountId() {
+  if (!activeAccount) activeAccount = shallowRef(accountIdOf(ensureState()));
+  return activeAccount.value;
+}
+// #endif
+
 const OPENID_KEYS = ['userOpenId', 'openid'];
 
 const DEFAULT_STATE = {
@@ -58,6 +74,9 @@ export function patchAppState(partial = {}) {
   Object.keys(partial).forEach((key) => {
     state[key] = partial[key];
   });
+  // #ifdef H5 || APP-PLUS || APP-HARMONY
+  if (activeAccount) activeAccount.value = accountIdOf(state);
+  // #endif
   return state;
 }
 

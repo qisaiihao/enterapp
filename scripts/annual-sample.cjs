@@ -28,6 +28,7 @@ function sample(count = 48) {
         const bg = colors[i % colors.length];
         const days = i < 12 ? i * 7 : i < 21 ? 86 + (i - 12) * 3 : 114 + Math.round((i - 21) * 8.9) % 244;
         return { _id: String(i), _openid: user._openid, isOriginal: true, isPoem: true,
+            votes: ({ 19: 19, 24: 15, 15: 14 })[i] || 1 + (i * 7) % 13,
             createTime: new Date(Date.UTC(2026, 11, 24 - days)), title: titles[i % titles.length].replace('_', ' '),
             backgroundColor: '#' + bg, textColor: parseInt(bg.slice(0, 2), 16) < 160 && !/^9[3][D]/.test(bg) ? '#FCF4E4' : '#281F19',
             content: verses[i % verses.length] + '\n\n' + verses[(i + 3) % verses.length] + '\n\n' + verses[(i + 7) % verses.length] };

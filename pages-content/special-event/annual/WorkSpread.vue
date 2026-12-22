@@ -46,17 +46,26 @@ export default {
         font() { return this.width * (this.columns > 1 ? 0.031 : 0.043); },
         track() { return timeline(this.cards, this.area, this.height, this.columns, this.font); },
         grid() {
-            let cols = this.cards.length <= 2 ? 1 : this.cards.length <= 10 ? 2 : 3;
+            if (this.cards.length <= 10) {
+                const cols = this.cards.length <= 3 ? 1 : 2;
+                const rows = Math.ceil(this.cards.length / cols);
+                const column = this.area / cols;
+                const pitch = Math.min(column * 1.25, this.height / rows);
+                return { cols, column, pitch, height: rows * pitch };
+            }
+            let cols = 3;
             while (cols < 6 && Math.ceil(this.cards.length / cols) * this.area / cols > this.height) cols++;
             const pitch = Math.min(this.area / cols, this.height / 2.3);
             const rows = Math.ceil(this.cards.length / cols);
-            return { cols, pitch, height: rows * pitch };
+            return { cols, column: pitch, pitch, height: rows * pitch };
         },
         pieces() {
-            const { pitch, cols } = this.grid;
-            const size = pitch * 0.947;
+            const { pitch, column, cols } = this.grid;
+            const width = column * .947;
+            const height = pitch * .947;
+            const size = Math.min(width, height * 1.35);
             const font = this.font;
-            const left = (this.area - pitch * cols) / 2;
+            const left = (this.area - column * cols) / 2;
             const trackOffset = this.trackLeft;
             const gridTop = Math.max(0, this.height - this.grid.height) * .42;
             const trackWidth = this.area / this.columns - font * 1.75 - trackOffset;
@@ -72,11 +81,11 @@ export default {
                 return {
                     day: pos.day, title: card.title, excerpt: card.lines.join('\n'),
                     track: place(pos.x + font * 1.2 + trackOffset, pos.y + this.trackTop, delay),
-                    grid: place(left + (i % cols) * pitch, gridTop + Math.floor(i / cols) * pitch, delay),
-                    tile: { backgroundColor: card.bg || '#f6f4ee', color: fg, width: size + 'px',
-                        height: size + 'px', fontSize: size * 0.061 + 'px', transitionDelay: delay + 'ms' },
-                    small: { width: (size * 0.85 / scale) + 'px', color: fg,
-                        transform: 'translate(' + (size * 0.08) + 'px,' + (size * 0.08) + 'px) scale(' + scale + ')' },
+                    grid: place(left + (i % cols) * column, gridTop + Math.floor(i / cols) * pitch, delay),
+                    tile: { backgroundColor: card.bg || '#f6f4ee', color: fg, width: width + 'px',
+                        height: height + 'px', fontSize: size * .061 + 'px', transitionDelay: delay + 'ms' },
+                    small: { width: (width * .85 / scale) + 'px', color: fg,
+                        transform: 'translate(' + (width * .08) + 'px,' + (height * .08) + 'px) scale(' + scale + ')' },
                     large: { width: trackWidth + 'px', transform: 'translate(0,1.04em) scale(1)' }
                 };
             });

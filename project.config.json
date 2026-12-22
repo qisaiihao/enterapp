@@ -4,6 +4,7 @@
     "ignore": [
       { "type": "folder", "value": "static/fonts" },
       { "type": "folder", "value": "static/sticker" },
+      { "type": "folder", "value": "static/images/like-groups" },
       { "type": "folder", "value": "static/.claude" },
       { "type": "file", "value": "static/images/tab-dark/road-dark.svg" },
       { "type": "file", "value": "static/images/tab-dark/market-dark.svg" },

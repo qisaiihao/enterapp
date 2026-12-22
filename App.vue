@@ -426,6 +426,14 @@ text {
     box-sizing: border-box;
 }
 
+/* #ifdef H5 || APP-PLUS || APP-HARMONY */
+/* 实心图标视觉上偏重，只缩小图案，保留点击范围和计数位置。 */
+.like-icon--grouped.like-icon--voted {
+    --like-icon-scale: 0.88;
+    transform: scale(var(--like-icon-scale));
+}
+/* #endif */
+
 /* 搜索关键词高亮：仅加粗提示，去掉 <mark> 浏览器默认黄色背景 */
 .search-highlight {
     background: transparent;

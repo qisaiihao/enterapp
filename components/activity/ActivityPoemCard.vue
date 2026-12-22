@@ -47,7 +47,7 @@
           <view class="actions-left"></view>
           <view class="button-group">
             <view class="like-icon-container" @tap.stop.prevent="onVote">
-              <image :class="['like-icon', getLikeIconVariantClass(item.likeIcon), item.isVoted ? 'like-icon--voted' : '']" :src="item.likeIcon || '/static/images/seed.png'" mode="aspectFit" />
+              <image :class="['like-icon', postLikeIcon.variant, item.isVoted ? 'like-icon--voted' : '']" :src="postLikeIcon.src" mode="aspectFit" />
             </view>
             <view class="comment-count" @tap.stop.prevent="onCommentClick">
               <image class="comment-icon" src="/static/images/newicons/comment.png" mode="aspectFit" />
@@ -121,7 +121,7 @@
         <view class="actions-left"></view>
         <view class="button-group">
           <view class="like-icon-container" @tap.stop.prevent="onVote">
-            <image :class="['like-icon', getLikeIconVariantClass(item.likeIcon), item.isVoted ? 'like-icon--voted' : '']" :src="item.likeIcon || '/static/images/seed.png'" mode="aspectFit" />
+            <image :class="['like-icon', postLikeIcon.variant, item.isVoted ? 'like-icon--voted' : '']" :src="postLikeIcon.src" mode="aspectFit" />
           </view>
           <view class="comment-count" @tap.stop.prevent="onCommentClick">
             <image class="comment-icon" src="/static/images/newicons/comment.png" mode="aspectFit" />
@@ -133,6 +133,7 @@
 </template>
 
 <script>
+import { getPostLikeIcon } from '@/utils/postLikeIcon.js';
 import {
   normalizePoemDisplayText,
   normalizePoemDisplayLines,
@@ -189,6 +190,7 @@ export default {
     // #endif
   },
   computed: {
+    postLikeIcon() { return getPostLikeIcon(this.item); },
     poemFontVars() { return getPoemFontVars(this.item, this.readFontVars); },
     safeBackgroundColor() {
       return this.item && this.item.backgroundColor ? this.item.backgroundColor : '#a4c4bd';
@@ -269,18 +271,6 @@ export default {
     }
   },
   methods: {
-    getLikeIconVariantClass(iconSrc) {
-      const src = String(iconSrc || '/static/images/seed.png').toLowerCase();
-      if (src.includes('seedplus.png')) return 'like-icon--seedplus';
-      if (src.includes('seed.png')) return 'like-icon--seed';
-      if (src.includes('leafplus.png')) return 'like-icon--leafplus';
-      if (src.includes('leaf.png')) return 'like-icon--leaf';
-      if (src.includes('flowerplus.png')) return 'like-icon--flowerplus';
-      if (src.includes('flower.png')) return 'like-icon--flower';
-      if (src.includes('peachplus.png')) return 'like-icon--peachplus';
-      if (src.includes('peach.png')) return 'like-icon--peach';
-      return '';
-    },
     onBuiltinFontLoaded(payload = {}) {
       const loadedFontFamily = payload && payload.fontFamily ? payload.fontFamily : '';
       if (loadedFontFamily && loadedFontFamily !== '汇文明朝') return;

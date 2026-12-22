@@ -156,8 +156,8 @@
                         <view class="button-group">
                             <view class="like-icon-container" :key="'like-' + voteMotionVersion" :class="{ 'app-vote-pop': voteMotionVersion > 0 }" @tap.stop.prevent="onVote" :data-postid="post && post._id ? post._id : ''">
                                 <image
-                                    :class="['like-icon', getLikeIconVariantClass(post && post.likeIcon), post && post.isVoted ? 'like-icon--voted' : '']"
-                                    :src="post.likeIcon || '/static/images/seed.png'"
+                                    :class="['like-icon', postLikeIcon.variant, post && post.isVoted ? 'like-icon--voted' : '']"
+                                    :src="postLikeIcon.src"
                                     mode="aspectFit"
                                 ></image>
                             </view>
@@ -359,6 +359,7 @@
 </template>
 
 <script>
+import { getPostLikeIcon } from '@/utils/postLikeIcon.js';
 import cloudTipModal from '@/components/cloudTipModal/index';
 import folderSelector from '@/components/folder-selector/folder-selector';
 import portfolioSelector from '@/components/portfolio-selector/portfolio-selector';
@@ -527,6 +528,7 @@ export default {
         }
     },
     computed: {
+        postLikeIcon() { return getPostLikeIcon(this.post); },
         favoriteMarked() {
             return favoriteActive(this.post?._id, this.isFavorited || this.post?.isFavorited);
         },
@@ -885,18 +887,6 @@ export default {
                 .finally(() => {
                     uni.hideLoading();
                 });
-        },
-        getLikeIconVariantClass(iconSrc) {
-            const src = String(iconSrc || '/static/images/seed.png').toLowerCase();
-            if (src.includes('seedplus.png')) return 'like-icon--seedplus';
-            if (src.includes('seed.png')) return 'like-icon--seed';
-            if (src.includes('leafplus.png')) return 'like-icon--leafplus';
-            if (src.includes('leaf.png')) return 'like-icon--leaf';
-            if (src.includes('flowerplus.png')) return 'like-icon--flowerplus';
-            if (src.includes('flower.png')) return 'like-icon--flower';
-            if (src.includes('peachplus.png')) return 'like-icon--peachplus';
-            if (src.includes('peach.png')) return 'like-icon--peach';
-            return '';
         },
         createShareMeasureContext(logicalWidth = 750) {
             // #ifdef MP-WEIXIN

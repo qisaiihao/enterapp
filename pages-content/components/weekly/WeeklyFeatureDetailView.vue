@@ -77,7 +77,7 @@
 
     <WeeklyFeatureActionBar
       v-if="postItems.length"
-      :like-icon-src="selectedLikeIcon"
+      :like-icon="selectedLikeIcon"
       :is-voted="selectedIsVoted"
       :is-favorited="favoriteMarked"
       @like="handleVote"
@@ -194,6 +194,7 @@ import { getReadableTextColor, getThemedCardBackgroundColor } from '@/utils/uiHe
 import { getThemeMode, getThemeVars, THEME_CHANGED_EVENT } from '@/utils/theme.js';
 import { navigateToPostDetail, navigateToUserProfile } from '@/utils/navigation.js';
 import likeIcon from '@/utils/likeIcon.js';
+import { getPostLikeIcon } from '@/utils/postLikeIcon.js';
 import { togglePostLike } from '@/utils/likeService.js';
 import { getLatestLikeStatus, updateLikeStatus } from '@/utils/likeStatusSync.js';
 import { validateCommentInput } from '@/utils/commentUtils.js';
@@ -321,7 +322,7 @@ export default {
     },
 
     selectedLikeIcon() {
-      return this.selectedLike.likeIcon;
+      return getPostLikeIcon(this.selectedLike, this.selectedPostId);
     },
 
     selectedIsVoted() {

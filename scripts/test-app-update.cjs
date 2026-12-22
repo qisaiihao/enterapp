@@ -336,11 +336,17 @@ test('non-App environments do not request updates', async () => {
   assert.equal((await box.checkAndUpdate()).type, 'skip');
   assert.equal(calls.cloud.length, 0);
 });
+test('iOS explicitly disables IDFA and omits the tracking permission', () => {
+  const ios = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'))['app-plus'].distribute.ios;
+  // HBuilderX 5.07 在没有 idfa 字段时仍可能勾选“使用广告标识”。
+  assert.equal(ios.idfa, false);
+  assert.ok(!('NSUserTrackingUsageDescription' in (ios.privacyDescription || {})));
+});
 test('manifest and route use migrated client, old plugin is absent', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
   // 上方 local 仍固定 1.7.0 验证最低支持版本；正式包版本以当前 manifest 为准。
-  assert.equal(manifest.versionName, '1.8.7');
-  assert.equal(manifest.versionCode, 187);
+  assert.equal(manifest.versionName, '1.8.9');
+  assert.equal(manifest.versionCode, 189);
   assert.ok(manifest['app-plus'].distribute.android.permissions.some(value => value.includes('REQUEST_INSTALL_PACKAGES')));
   assert.ok(!fs.existsSync(path.join(root, 'uni_modules/uni-upgrade-center-app')));
   assert.ok(!fs.readFileSync(path.join(root, 'pages.json'), 'utf8').includes('uni-upgrade-center-app'));

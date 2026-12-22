@@ -32,16 +32,17 @@
         </view>
         <view class="samples">
             <view class="label">{{ report.year }}年{{ report.month }}月</view>
-            <view class="pairs">
-                <view class="pair" v-for="(index, i) in report.samples" :key="index"
-                    :style="{ animationDelay: (550 + i * 155) + 'ms' }">
-                    <view class="book">
-                        <text class="date">{{ report.cards[index].date.slice(-2) }}日</text>
-                        <text class="poem-name">{{ report.cards[index].title }}</text>
+            <scroll-view class="pairs" scroll-y>
+                <view class="month-works">
+                    <view class="pair" v-for="index in report.monthWorks" :key="index">
+                        <view class="book">
+                            <text class="date">{{ report.cards[index].date.slice(-2) }}日</text>
+                            <text class="poem-name">{{ report.cards[index].title }}</text>
+                        </view>
+                        <text class="fragment">{{ report.cards[index].lines.join('\n') }}</text>
                     </view>
-                    <text class="fragment">{{ report.cards[index].lines.join('\n') }}</text>
                 </view>
-            </view>
+            </scroll-view>
         </view>
     </view>
 </template>
@@ -61,7 +62,7 @@ export default {
 .matrix { display: grid; grid-template-rows: repeat(7, .39em); grid-auto-flow: column; gap: .071em; }
 .cell { border-radius: .065em; }
 .total { text-align: center; margin-top: 1.05em; font-size: 1.17em; }
-.peak { display: flex; align-items: center; justify-content: space-between; margin: 0 5.6%; }
+.peak { display: flex; align-items: center; justify-content: space-between; margin: .6em 5.6%; }
 .facts { font-size: .79em; line-height: 1.65; white-space: nowrap; }
 .calendar { width: 54%; box-sizing: border-box; padding: .45em; font-size: .43em; }
 .legend { text-align: center; margin-bottom: 1.2em; }
@@ -73,15 +74,22 @@ export default {
 .label, .book { font-family: var(--timeline-font, sans-serif); font-size: .72em; line-height: 1.5; }
 .label { padding: .65em 0 .35em 1.4em; color: #809076; position: relative; font-weight: 600; }
 .label::before { content: ''; position: absolute; left: 0; top: 1.4em; width: .75em; height: 1.6px; background: currentColor; }
-.pairs { flex: 1; display: flex; flex-direction: column; justify-content: space-evenly; padding-left: .9em; }
-.pair { display: flex; align-items: center; justify-content: space-between; min-height: 0; max-height: 32%; }
+.pairs { height: 0; flex: 1; min-height: 0;
+    -webkit-mask-image: linear-gradient(transparent, #000 .65em, #000 calc(100% - .65em), transparent);
+    mask-image: linear-gradient(transparent, #000 .65em, #000 calc(100% - .65em), transparent); }
+.month-works { display: flex; flex-direction: column; justify-content: space-evenly; min-height: 100%;
+    box-sizing: border-box; padding: .25em .35em .25em .9em; }
+.pair { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; min-height: 4.35em;
+    box-sizing: border-box; padding: .5em 0; word-break: break-all; }
 .book { display: flex; flex-direction: column; color: #333; width: 39%; }
 .date { font-size: .85em; color: #999; margin-bottom: .25em; }
-.fragment, .poem-name { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; word-break: break-all; }
-.fragment { width: 57%; white-space: pre-line; color: #766d69; font-size: .76em; line-height: 1.39; text-align: right; -webkit-line-clamp: 3; }
+.fragment { width: 57%; white-space: pre-line; color: #766d69; font-size: .76em; line-height: 1.39; text-align: right; }
 .playing .lit { animation: mark .44s ease backwards; }
-.playing .pair, .playing .peak { animation: quote .62s ease backwards; }
+.playing .pair:nth-child(-n+4), .playing .peak { animation: quote .62s ease backwards; }
 .playing .peak { animation-delay: .28s; }
+.playing .pair:first-child { animation-delay: .55s; }
+.playing .pair:nth-child(2) { animation-delay: .7s; }
+.playing .pair:nth-child(3), .playing .pair:nth-child(4) { animation-delay: .85s; }
 @keyframes mark { from { background: #e2e8d9; transform: scale(.75); } }
 @keyframes quote { from { opacity: 0; transform: translateY(10px); } }
 </style>

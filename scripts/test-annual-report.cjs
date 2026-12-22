@@ -14,16 +14,16 @@ const author = { _id: 'uid-a', _openid: 'owner', createTime: '2025-12-31T15:59:5
   bio: '一日一诗', signatureUrl: 'cloud://signature', password: 'sensitive' };
 const base = { _openid: author._openid, isPoem: true, isOriginal: true, title: '湖', content: '第一行\n\n第二行\n第三行\n第四行' };
 const posts = [
-  { ...base, _id: 'a', createTime: '2025-12-31T15:59:59Z', highlightSentence: '第二行' },
-  { ...base, _id: 'b', createTime: '2025-12-31T16:00:00Z', backgroundColor: '#aabBAA' },
+  { ...base, _id: 'a', createTime: '2025-12-31T15:59:59Z', highlightSentence: '第二行', votes: 100 },
+  { ...base, _id: 'b', createTime: '2025-12-31T16:00:00Z', backgroundColor: '#aabBAA', votes: 8 },
   { ...base, _id: 'c', createTime: '2026-01-01T15:59:59Z', isSeries: true,
     seriesBlocks: [{ content: '水面' }, { content: '天空', highlightLines: ['天空'] }] },
   { ...base, _id: 'd', schemaVersion: 2, publishMode: 'poem', createTime: CUTOFF - 1, highlightLines: ['高光'], backgroundColor: '#AABBAA' },
-  { ...base, _id: 'e', createTime: CUTOFF },
+  { ...base, _id: 'e', createTime: CUTOFF, votes: 100 },
   ...[{ visibility: 'self' }, { isAnonymous: true }, { isHidden: true }, { isDeleted: true }, { mergedToSeriesId: 'x' },
     { auditStatus: 'pending' }, { auditStatus: 'rejected' }, { isOriginal: false }, { publishMode: 'normal' },
     { visibility: 'society' }, { _openid: 'other' }, { createTime: 'bad' }].map((data, i) =>
-    ({ ...base, _id: 'x' + i, createTime: '2026-01-01', ...data }))
+    ({ ...base, _id: 'x' + i, createTime: '2026-01-01', votes: 100, ...data }))
 ].map(toPostView);
 const report = buildReport(author, posts);
 assert.equal(report.total, 3);
@@ -48,6 +48,16 @@ assert.deepEqual(report.first.lines, ['第二行']);
 assert.deepEqual(report.cards[0].lines, ['高光']);
 assert.deepEqual(report.cards[1].lines, ['天空']);
 assert.deepEqual(report.cards[2].lines, ['第一行','第二行','第三行']);
+assert.deepEqual(report.appreciation, { counts: { seed: 0, leaf: 0, flower: 1, peach: 0 }, top: [2] });
+assert.equal(JSON.stringify(report).includes('"votes"'), false);
+const liked = votes => buildReport(author, votes.map((value, i) => ({
+  ...base, _id: String(i), votes: value, createTime: CUTOFF - (i + 1) * 1000
+}))).appreciation;
+assert.deepEqual(liked([0, -1, null, undefined, NaN]), { counts: { seed: 0, leaf: 0, flower: 0, peach: 0 }, top: [] });
+assert.deepEqual(liked([0, 1, 3, 4, 7, 8, 15, 16, 15, 24]), {
+  counts: { seed: 2, leaf: 2, flower: 3, peach: 2 }, top: [9, 7, 6]
+});
+assert.deepEqual(liked([2, 0, 3]).top, [2, 0]);
 assert.equal(report.signature, author.signatureUrl);
 assert.equal(report.bio, author.bio);
 assert.equal(JSON.stringify(report).includes('sensitive'), false);
@@ -160,6 +170,6 @@ async function main() {
   let data = first.data;
   for (let part = 1; part < first.parts; part++) data += (await read({ ...request, part })).data;
   assert.deepEqual(JSON.parse(data), large);
-  console.log('Annual report tests passed: date boundaries, visibility, calendar, excerpts, word cloud, paging, read isolation, timer and duplicate runs.');
+  console.log('Annual report tests passed: date boundaries, visibility, calendar, excerpts, vote stages, favorites, word cloud, paging, read isolation, timer and duplicate runs.');
 }
 main().catch(e => { console.error(e); process.exitCode = 1; });

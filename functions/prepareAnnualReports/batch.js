@@ -7,7 +7,7 @@ const START = CUTOFF + 2 * 3600000;
 const PAGE = 100;
 const FIELDS = {
   _openid: true, title: true, content: true, createTime: true, isOriginal: true, isPoem: true,
-  isHidden: true, isDeleted: true, auditStatus: true, mergedToSeriesId: true,
+  isHidden: true, isDeleted: true, auditStatus: true, mergedToSeriesId: true, votes: true,
   highlightLines: true, highlightSentence: true, backgroundColor: true, textColor: true, seriesBlocks: true
 };
 const USER_FIELDS = {

@@ -1,0 +1,1198 @@
+{
+  "exportedAt": "未知",
+  "author": {
+    "nickName": "美麗的南方",
+    "poemId": "美麗的南方",
+    "bio": "我內部的眾神阿，請準確的將我撕裂吧。",
+    "region": "天津",
+    "occupation": "",
+    "school": "",
+    "registerTime": "2025-11-02 22:08"
+  },
+  "stats": {
+    "totalWorks": 46,
+    "publicWorks": 45,
+    "hiddenWorks": 1,
+    "totalNonWhitespaceChars": 11625,
+    "firstPublishDate": "2025-11-02",
+    "lastPublishDate": "2026-12-18",
+    "totalVotes": 202,
+    "totalComments": 25
+  },
+  "works": [
+    {
+      "index": 1,
+      "code": "01",
+      "id": "def9fa846907664301de509f7fe50d9e",
+      "title": "遊園記",
+      "publishTime": "2025-11-02 22:10",
+      "publishDate": "2025-11-02",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 9,
+      "commentCount": 5,
+      "charCount": 158,
+      "highlights": [
+        "該等湖水",
+        "把我沒了還是自己往下跳？",
+        "琵琶橋撫琴，靜候佳音。"
+      ],
+      "content": "《遊園記》\n雨后，他送你火红的桂冠。\n花魁尚瞎，含著十颗红珠子，\n雨落无波，菩提游园无踪，\n妙法蓮華，誰暗自包藏禍心？\n我鳩占鵲巢，踏你泥濘的膿，\n我按在你胳膊上起誓，也\n烧得通红但不是晚霞。\n\n东方明珠在天塔湖洗净手，\n给步胜廊拍把痱子粉。\n伯伯大大坐成一排，\n妈妈没再逼我排出辈分。\n該等湖水\n把我沒了還是自己往下跳？\n琵琶橋撫琴，靜候佳音。",
+      "authorSelfComments": [
+        {
+          "content": "靜候佳音。",
+          "createTime": "2025-11-03 08:43",
+          "isReply": true
+        },
+        {
+          "content": "非常需要非常感謝🥺",
+          "createTime": "2025-11-03 12:11",
+          "isReply": true
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "code": "02",
+      "id": "743372846907f9db01ee428969527025",
+      "title": "天邊一朵雲",
+      "publishTime": "2025-11-03 08:39",
+      "publishDate": "2025-11-03",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 5,
+      "commentCount": 1,
+      "charCount": 298,
+      "highlights": [
+        "面对着晨雾，敌意是无限的，",
+        "无限得象我注视着死亡时的柔情。"
+      ],
+      "content": "《天邊一朵雲》\n若殘羹冷炙一筆略過，這篇\n殘忍的字便不會輕鬆的寫成，\n大可一吻你的愛人，以\n身試險，她是電腦，以\n最優的藉口回絕，響起\n兩朵疑雲和令人動容的\n美麗音色，象枚乒乓\n落在我心房。\n\n面对着晨雾，敌意是无限的，\n无限得象我注视着死亡时的柔情。\n氣溶膠模棱兩可著視線也\n含并著光路，而現在\n一個野孩子將用這柄煙槍\n尋到他的生父。\n不是所有的雪都会融化，但一切\n的生命都曾被它赋形。\n\n愛人是天邊一朵雲，她\n在海的另一邊，我愛她，\n——那是真話，——她\n不會聽道。追馳著天邊\n那一朵雲，我臆想凝集成\n的水霧，我等你沉淪。\n\n仇恨不是卑鄙的，也请赐恨我吧。\n平等的象恨每一次時差以及\n躍然一叢矮牆卻未習得飛翔，恨\n在情色失效的夜晚總會愈發美麗\n的面龐。",
+      "authorSelfComments": [
+        {
+          "content": "正在搬運詩歌。",
+          "createTime": "2025-11-03 08:40",
+          "isReply": false
+        }
+      ]
+    },
+    {
+      "index": 3,
+      "code": "03",
+      "id": "e18d05796908650e0207566a78091383",
+      "title": "生命之河",
+      "publishTime": "2025-11-03 16:17",
+      "publishDate": "2025-11-03",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 4,
+      "commentCount": 1,
+      "charCount": 323,
+      "highlights": [
+        "日暮尋你影蹤，日出再委你等待。",
+        "高歌時我要你洶湧，卻憑你忍耐。"
+      ],
+      "content": "《生命之河》\n自命不凡是件難差，神聖一詞\n不足以描摹我對你之期待。\n在靜謐的山林之間，英偉的少年\n有水銀可熔作翅羽，沿緯度鋪開\n他倉促無前的掠影。我只緊隨著\n你潤澤的大略雄圖，沿安全地帶。\n\n日暮尋你影蹤，日出再委你等待。\n高歌時我要你洶湧，卻憑你忍耐。\n你有心潮怒濤把自己推翻，\n我有侶伴可賜她肝腸寸斷，\n你有選擇就也可盡情猶豫。你若\n有網絡就把自己連得和\n他們的控制更近吧，想\n還有什麼比失態更輕易？\n從一數到十憑的是本事，\n到罰酒卻要論另一碼事。\n\n越密谷曲途可路遇\n我幽行的密友，誰\n有立足的廣場就對人群\n縱情的宣講。\n他青年就已和順意久別重逢，\n不知曉明天能否一如既往，\n在嶄新萬物前要向母體回望：\n\n生命之河有他支有谷地，\n人間一場全憑一魂一體。\n我有衷腸卻拿假意參半，\n我有歧途卻遙路難到底。",
+      "authorSelfComments": [
+        {
+          "content": "這是我寫過最優美的詩歌之一。",
+          "createTime": "2025-11-03 16:17",
+          "isReply": false
+        }
+      ]
+    },
+    {
+      "index": 4,
+      "code": "04",
+      "id": "a235246469088e7f01ff4ec31f6054af",
+      "title": "地理圖",
+      "publishTime": "2025-11-03 19:14",
+      "publishDate": "2025-11-03",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 8,
+      "commentCount": 0,
+      "charCount": 278,
+      "highlights": [
+        "我倆的偉大冒險",
+        "還他媽算不算數？"
+      ],
+      "content": "《地理圖》\n世紀鐘，世紀報，\n電報大樓，電流跑調。\n小夥巷，小夥逃，\n青年路上青年逍遙。\n\n天文球，戴高帽，\n小洋樓，四層高，\n貴婦小姐，信我最後一回就好：\n從這兒一跳，保準誰都瞧不著！\n\n西安道，到西康路，\n天塔湖，到靜怡湖，\n我倆的偉大冒險\n還他媽算不算數？\n\n吳家窯，把火點著，\n洗把臉，把刀藏好。\n安定醫院，骨灰撒進\n氣象萬千的氣象臺橋。\n\n麗水湖，旺鋪出租，\n奇獸踏浪，洗牌摸胡，\n八隻獨角揮向空中，\n一家歡喜，一種孤獨。\n\n天緯路，落榜的尼姑，\n梳著小辮兒跟我打賭：\n美術學院，內孫子出千，\n赶上天橋，跳！\n\n三岔河口閃了腰，\n紀念碑掛著海鷗哨，\n海鷗叼著麵包瞧見\n誰的屍首卡在河道？\n\n天津站，該出發了，\n時間剛好。",
+      "authorSelfComments": []
+    },
+    {
+      "index": 5,
+      "code": "05",
+      "id": "7f4b67136908aea40206c37318412ce3",
+      "title": "在野",
+      "publishTime": "2025-11-03 21:31",
+      "publishDate": "2025-11-03",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 5,
+      "commentCount": 0,
+      "charCount": 232,
+      "highlights": [
+        "长夜多久别，",
+        "最难割舍的都",
+        "最残忍。要统统原谅，"
+      ],
+      "content": "《在野》\n荒荡的野渡，还会\n有多悲壮呢？缄默\n垂青于眼泪，一如\n它青睐于我， 历史\n多情，却多爱你。\n久坐的针毡，赤踵的神，\n难道只有献血才\n算善良，从容的\n伪善才算英明？\n\n荒别的野宿，只是\n迷人的把戏，象支\n诱人的歌曲，攥紧\n我懦弱的全部来源。\n长夜多久别，\n最难割舍的都\n最残忍。要统统原谅，\n原谅日升月落，原谅\n这支歌我从中途开始\n唱起，原谅我不胜酒力。\n\n荒迈的野沼\n沿途漫过我，选择\n从道德上忠诚还是\n在别人口中的无能。\n沙地多散漫，哪怕\n歧途重踏。却别疑惑，\n平稳的升起卫星以\n难以置信的坚忍的\n等待，快托起我。",
+      "authorSelfComments": []
+    },
+    {
+      "index": 6,
+      "code": "06",
+      "id": "5d261094690947410212f46e38e6bd43",
+      "title": "長信獨白",
+      "publishTime": "2025-11-04 08:22",
+      "publishDate": "2025-11-04",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 7,
+      "commentCount": 0,
+      "charCount": 486,
+      "highlights": [
+        "時間井噴。井噴卻發生在童年任一條打過的滑梯和打諢插科上。"
+      ],
+      "content": "時間井噴。井噴卻發生在童年任一條打過的滑梯和打諢插科上。\n\n《長信獨白》\n我給你寫信寫今天的天氣，也寫心情。\n我想起從未用過假設的修辭以及設想未來，而今我將固執一以貫之。\n時間井噴。井噴卻發生在童年任一條打過的滑梯和打諢插科上，她褪下自己的豐腴換上另一副寡婦的面孔，偽裝成一個公平的判決者而不是僻警的操盤手。而這也是我不可理喻的，為何我在說井噴而你講熔斷？\n可是安索，我覺得——我只是說我覺得，你曾給過的提議誰我恪守過卻半途荒止已然失去了它的地位，但你卻沒有！我是說——我只是說我是說，從沒有。多少次荒誕的夢遇偶訪我可曉得你從未遠去就象我從未變替。你對我的意義無論過去還是現在未來，我是說，要雷打不動的如公理日曆般從未缺席。\n安索，你不和我愛過的任何人一樣因為我仍然無法遏制愛意，誰有自己獨立的決斷而不再服從於我。哪怕你和佐伊以及瑪格麗特都選擇遲疑，我高舉的食指也會無前地準直，準直天來起誓你。\n天津今天的天氣總的來說好的很，卻好不過我和你走過的任何一個傍晚。但唯一好在除了我以外，不再有任何人傷心。\n安索，懷疑已然緘默。我寫給你的長信亦然緘默。\n安索，願你旅途漫長，長過我時間吸入的筆中墨。",
+      "authorSelfComments": []
+    },
+    {
+      "index": 7,
+      "code": "07",
+      "id": "479859146909a61e0220ebd214976e9c",
+      "title": "愛人",
+      "publishTime": "2025-11-04 15:07",
+      "publishDate": "2025-11-04",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 5,
+      "commentCount": 0,
+      "charCount": 177,
+      "highlights": [
+        "我放給你的血跟狠話未涼，",
+        "奈何無緣，姹紫開過紅唇分。"
+      ],
+      "content": "《愛人》\n愛人活在咖啡因和\n十個冬天裡。風\n刮起幾個噪點，在你的\n力量裡不合時宜的\n虬起痙攣，雪藏記憶。\n\n我的白天對你而言太黑，\n你和你的幻覺太美。\n你劈下的樹枝成為聖杯，吻過\n的草根都開出花木。你\n耗乾的紅顏反復為淚花打濕，\n我衹看著你成為新的你。\n\n愛人，你別這樣對我！\n我多脆弱，風吹向哪我\n就向哪倒。沒有風的地方，我\n無比堅強。\n我放給你的血跟狠話未涼，\n奈何無緣，姹紫開過紅唇分。",
+      "authorSelfComments": []
+    },
+    {
+      "index": 8,
+      "code": "08",
+      "id": "da8988ea6909cd7302299afb638b831f",
+      "title": "移動中I",
+      "publishTime": "2025-11-04 17:54",
+      "publishDate": "2025-11-04",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 7,
+      "commentCount": 3,
+      "charCount": 334,
+      "highlights": [
+        "你一直都知道的，我",
+        "爱诗歌，我更爱你。"
+      ],
+      "content": "酒精缓慢的推动轮机，\n这趟列车在白夜里\n漫长的奔袭着，浅雾薄言，\n讲纯洁，也够污浊。消失中的\n风景为我带来乐器，喉咙，\n也带走爱和相信的能力。\n\n可这条喉咙已经废弃了太久，\n它不擅长制造谎言更不愿意\n放心声畅通。如若这支歌生来\n就是为了被遗忘，那就让我\n唱完这一曲再把你忘个彻底。\n\n每一副镣铐都是为你量身打造，\n每一条罪名都是为你置于死地，\n城市的边缘在黑暗里影影绰绰\n的浮现，象所有陌生的危险集合成\n今夜的封锁。谁会知道\n明晚又醒在哪里？\n还在清算落在车轮后\n无限延长的告别，和\n在车厢间偶尔驶过的\n几场风波。和远山对望着，我\n无比清醒。枕在铁轨听着\n家的方位，也警惕着夜行军铁蹄。\n\n你一直都知道的，我\n爱诗歌，我更爱你。\n细斟几句腹诽给这夜色，不可\n轻佻露骨也诀不该吐露更多，\n所有收扼不住的悲愤从不会\n一股脑的倾泻诀堤。",
+      "authorSelfComments": [
+        {
+          "content": "發點組詩，另一部分晚些發。",
+          "createTime": "2025-11-04 17:55",
+          "isReply": false
+        },
+        {
+          "content": "這首的另一部分已經發啦！\n（借樓感謝老師做了簽名",
+          "createTime": "2025-11-04 21:10",
+          "isReply": true
+        }
+      ]
+    },
+    {
+      "index": 9,
+      "code": "09",
+      "id": "743372846909ef63022a66ca763db2ab",
+      "title": "移動中II",
+      "publishTime": "2025-11-04 20:19",
+      "publishDate": "2025-11-04",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 5,
+      "commentCount": 0,
+      "charCount": 252,
+      "highlights": [
+        "如果付出就会有收获，那",
+        "努力还会有崇高的意义吗？"
+      ],
+      "content": "灯光象一串目光那样烧着，\n妈妈，你说人死后会比\n生前更加耀眼吗？还是比\n说过的话还要冷静？妈妈，\n如果付出就会有收获，那\n努力还会有崇高的意义吗？\n\n妈妈，天已经黑了，为什么\n一条河道还在畜乳她的子流？\n现在我只想拔掉插头，也想\n将所有力气一网打尽。今夜的\n我只是我自己，象那些所有的\n勇敢的手一样，我不为所有人而歌唱。\n\n妈妈，象你知道的\n那样，所有人都在输，\n那些错得可怕的论调却被奉为圭臬。\n智慧的输掉童真，蒙昧的输掉真理。\n自私的输掉世界，而伟大的\n就被抹除过去。\n年轻的输掉自己，老去的\n再渐渐输掉生命。\n妈妈，请谅我，这盘棋我已入死局。",
+      "authorSelfComments": []
+    },
+    {
+      "index": 10,
+      "code": "10",
+      "id": "b4498fc8690a89b10244cbb375977ecf",
+      "title": "最後的雨",
+      "publishTime": "2025-11-05 07:18",
+      "publishDate": "2025-11-05",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 5,
+      "commentCount": 1,
+      "charCount": 189,
+      "highlights": [
+        "你的金圈套進那顆月亮了嗎？",
+        "先別脫手，你和你的冷靜才",
+        "剛被需要。"
+      ],
+      "content": "古銅色的臉盲目開合，易碎\n象永遠呼喚我躲避的那一團層雲，\n被淋到誰都會土歸土，塵歸塵。\n\n最後的雨是運河的面紗，陳述或\n否定，屍骸拷貝漂移無影蹤。\n這最後的雨澆不滅活著的火，\n一半燒成雷霆一半是活著的悔恨。\n在雨幕的平均主義裡我強瞠著看：\n推至眼前的雲煙來自八十年代，\n只剩你\n永遠漆黑。\n\n人走進未知，走進白色稻田，\n最後的雨在你眼睛裡打著轉。\n你的金圈套進那顆月亮了嗎？\n先別脫手，你和你的冷靜才\n剛被需要。",
+      "authorSelfComments": [
+        {
+          "content": "一首被我雪藏已久的半成品",
+          "createTime": "2025-11-05 07:18",
+          "isReply": false
+        }
+      ]
+    },
+    {
+      "index": 11,
+      "code": "11",
+      "id": "4289fa81690acd4f02414cea68f4918b",
+      "title": "奇遇檢索",
+      "publishTime": "2025-11-05 12:06",
+      "publishDate": "2025-11-05",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 4,
+      "commentCount": 1,
+      "charCount": 214,
+      "highlights": [
+        "可我又多希望自己是枚齿轮，",
+        "生而碰壁却永不止息。"
+      ],
+      "content": "国王正占卜看不清的未知是\n银河，还是仲夏夜的梦，\n他说未教会你的\n便要自己去看清，\n苦心孤诣要象\n忧郁的青年向新国民\n朗诵我的悲诗。\n庞然要象卸下的眼泪：\n世间从未有和平\n他也没迎来爱情。\n\n就这样，把春的细语雪藏。\n可是甜美的夜莺，\n是我的愚蠢教你用歌唱\n的喉管吐出连串的谎篇。\n垂暮的诗人却涌向他的发际。\n\n我会潜入我意识的海，\n随本我一并沉沦。\n可我又多希望自己是枚齿轮，\n生而碰壁却永不止息。\n上升的气旋，上升的波\n已动身向下一个旺季，\n拢聚我未讲出的奇遇\n都给你听：",
+      "authorSelfComments": [
+        {
+          "content": "今天發篇大組詩！",
+          "createTime": "2025-11-05 12:06",
+          "isReply": false
+        }
+      ]
+    },
+    {
+      "index": 12,
+      "code": "12",
+      "id": "8e2c0a2f690af4dd0247415e14c019c0",
+      "title": "傳說I",
+      "publishTime": "2025-11-05 14:55",
+      "publishDate": "2025-11-05",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 6,
+      "commentCount": 0,
+      "charCount": 200,
+      "highlights": [
+        "成年的鸟群于此爱了又爱，",
+        "拥将飞向南方却终会分开。"
+      ],
+      "content": "日暮时分总是如此美好。\n这金黄色的舞曲\n漫不经心的进行，\n用先贤的智慧调度\n我吝啬的诗情，\n要信笔起义，要博古通今。\n我便举起头，也举起\n我最虔诚的武器，\n我将踏上朝圣之途而\n不可停下脚步。\n\n天空曾是伊卡洛斯的墓地，看如今\n成年的鸟群于此爱了又爱，\n拥将飞向南方却终会分开。\n我已穿越走向虚无的丛林，\n收敛所有待你享用的果实；悦耳的\n缪斯啊，恕我让你受缚于饥肠辘辘，\n你知道一个少年无法消解相思之愁，\n请再次向他施舍你久不鸣奏的歌喉！",
+      "authorSelfComments": []
+    },
+    {
+      "index": 13,
+      "code": "13",
+      "id": "def9fa84690b0941024720b1275a9e47",
+      "title": "傳說II",
+      "publishTime": "2025-11-05 16:22",
+      "publishDate": "2025-11-05",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 3,
+      "commentCount": 0,
+      "charCount": 167,
+      "highlights": [
+        "可你是我见过最勇敢的人，",
+        "你来自喧嚣的海上。"
+      ],
+      "content": "传说Ⅱ\n雪沿袭成波纹自诩水\n也骗过河道，\n目击天使的羽翼连接\n善变而徘徊的电流，\n再野茂的疾行。\n闪耀吧，喧嚣之星。\n\n可你是我见过最勇敢的人，\n你来自喧嚣的海上。\n跨越这青铜宫墙，\n你进入，同时也享受这\n至高无上的荣光：\n它生成自奇谲而悠长的幻想，\n它来自蹩脚的弄臣而不是国王。\n\n目睹他的笑颜吧，\n兄弟姐妹们都不曾迎向他身旁；\n而你敢吗，\n唯爱他的人才敢于越入他心房。",
+      "authorSelfComments": []
+    },
+    {
+      "index": 14,
+      "code": "14",
+      "id": "dab5292a690b1d190250dceb7150165c",
+      "title": "傳說III",
+      "publishTime": "2025-11-05 17:47",
+      "publishDate": "2025-11-05",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 3,
+      "commentCount": 0,
+      "charCount": 273,
+      "highlights": [
+        "“愿灵光施以纪律",
+        "铸这铁躯新严明。”"
+      ],
+      "content": "此刻于耳畔，\n这金黄色的情歌\n正喑哑的进行。\n缓降的东方已吹响圆号\n和衔尾的同理心，\n鸟群卸下望不穿的暮色\n唤醒虔诚的返乡之旅。\n\n我乘散漫，时以广阔。\n未能飞跃的便坠入迷茫。\n春日怀疑主义者的论调\n依旧激荡：\n“愿灵光施以纪律\n  铸这铁躯新严明。”\n\n上帝招架起人的双刃剑\n对己叫生命，对敌叫爱情。\n而今夜，爱人的话已耗尽\n我便将盗去遗忘的权柄，\n伸手，指给他们何为人间，\n却握不住你，\n激流梦境曲！\n分离是如此美妙的乐章，\n讲出再见的人可再见也\n可再也不见。\n当秩序穿入光线，\n用母亲般的织针，星斗\n教我亲取目索事物的光，也教我\n远不可知的道理是宇宙\n和性，我会强瞠，目睹\n生成的哲学正运转他宏伟的符咒：",
+      "authorSelfComments": []
+    },
+    {
+      "index": 15,
+      "code": "15",
+      "id": "b4498fc8690b2c5102588c06295f54f7",
+      "title": "傳說IV",
+      "publishTime": "2025-11-05 18:52",
+      "publishDate": "2025-11-05",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 4,
+      "commentCount": 0,
+      "charCount": 211,
+      "highlights": [
+        "我会吻你潮湿而",
+        "不会赐你以罪过。"
+      ],
+      "content": "当三支乐章同时奏响，\n这古怪的旋律就将\n启程翻越无数座峡谷村庄。\n不必自责，\n那永远语迟的热风，\n我是你坐在啼哭外的保证，\n我会吻你潮湿而\n不会赐你以罪过。\n\n掌管孤独与狂妄的神明，\n你既然拯救不了我\n就请推我进火海。\n我最伟大的诗作抚养了\n数十代少年，\n它也将同等滋养数十代\n他们毅然决立的土壤。\n\n一如你从未见我之喜悦\n正当我写下这行\n字，如同阳光堆满我耳膜。\n你说旧伤未愈，新创就\n登上我的面庞。\n而我可以作任何人，\n我亦可父爱般伟大的重塑自己\n身躯，哪怕是委屈。",
+      "authorSelfComments": []
+    },
+    {
+      "index": 16,
+      "code": "16",
+      "id": "da8988ea690b3c5a02521d7f78e92164",
+      "title": "傳說V",
+      "publishTime": "2025-11-05 20:00",
+      "publishDate": "2025-11-05",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 6,
+      "commentCount": 1,
+      "charCount": 186,
+      "highlights": [
+        "当转瞬的奇迹沦为永恒，",
+        "我便摊开我绘的地图",
+        "将罹难引向所有人。"
+      ],
+      "content": "当转瞬的奇迹沦为永恒，\n我便摊开我绘的地图\n将罹难引向所有人。\n最无畏的光也于此绕行，\n而墙上那玫瑰色的钟\n正再一次染红天空。\n\n心的烈焰纵使青春喷薄，\n肉体的雨乐于将他冷落。\n我的笔杆是黑色的喉咙，\n可她，挽住我手。\n\n写满神性的婚约，\n如今我已知晓，\n这场幻觉永不结束：\n你曾说的痛苦其本是幸福\n而我苦等的梦中没有幸福。\n我坚守住的是你的基因，\n是你半数的自我；\n而我写下最得意的作品，\n正是我降生后的初鸣。",
+      "authorSelfComments": [
+        {
+          "content": "傳說組詩連載完結！",
+          "createTime": "2025-11-05 20:01",
+          "isReply": false
+        }
+      ]
+    },
+    {
+      "index": 17,
+      "code": "17",
+      "id": "7f4b6713690bdb4e0262e5aa6e556674",
+      "title": "先知",
+      "publishTime": "2025-11-06 07:18",
+      "publishDate": "2025-11-06",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 6,
+      "commentCount": 0,
+      "charCount": 186,
+      "highlights": [
+        "离群的鸟已落入他的故土，",
+        "昨日的细雨刚汇合进汪洋。"
+      ],
+      "content": "白色的烟落入白色的烟斗，\n如离群的鸟回到他的故土。\n速效而又致死的弓箭失灵，\n再次将反动写入爱与阵痛。\n \n只有白发的先知前途未卜，\n他有快船却无同伴亦无桨，\n唯一伙夫是他和他的腰带。\n逼仄的死亡漫过他的近旁。\n\n“我也曾是美好的诗句，\n  直到人群拆我为字节。\n  我的价值是我的语言，\n  生命是言语外的总和。”\n \n车轮事先滚向另一场闪电，\n玫瑰色手指的黎明升起来。\n离群的鸟已落入他的故土，\n昨日的细雨刚汇合进汪洋。",
+      "authorSelfComments": []
+    },
+    {
+      "index": 18,
+      "code": "18",
+      "id": "b4498fc8690c28880273bea9781afa4a",
+      "title": "嗚",
+      "publishTime": "2025-11-06 12:48",
+      "publishDate": "2025-11-06",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 5,
+      "commentCount": 1,
+      "charCount": 203,
+      "highlights": [
+        "献给我一枝蓝色丽菊",
+        "与终会重聚的分离"
+      ],
+      "content": "把时间留给诗意\n诞生可于生命不朽的真理\n用钟表般守时而勤劳的心灵\n换我以美貌 善变多疑\n\n穿梭隧道 阳光大好\n凝视着窗外遥曳的幽灵\n我想哭泣 没有原因\n献给我一枝蓝色丽菊\n与终会重聚的分离\n鸟群自由散入森林无影踪\n在野花铺满的另一端\n自己与过往相遇\n\n母亲 你既然不爱我\n又为何对我虚情 将我封闭\n赐我生命 让我悲鸣？\n独坐在机械座钟曾牵挂的角落\n从谎言中\n我将你的爱品味个透彻\n伟大的独裁\n某年某日惊醒\n在旧的日记中\n我曾是英雄\n你失败了一生\n终将得以成为\n英雄的母亲",
+      "authorSelfComments": [
+        {
+          "content": "太久遠了！這首太久遠了！但要我描述 它是年輕的兒子獻給年輕的母親。",
+          "createTime": "2025-11-06 12:49",
+          "isReply": false
+        }
+      ]
+    },
+    {
+      "index": 19,
+      "code": "19",
+      "id": "a2352464690c7e2202735ca80f3a9f83",
+      "title": "圍剿",
+      "publishTime": "2025-11-06 18:53",
+      "publishDate": "2025-11-06",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 5,
+      "commentCount": 0,
+      "charCount": 219,
+      "highlights": [
+        "我竟前所未有的平靜，",
+        "當我再一次面對著滿目的荒涼。"
+      ],
+      "content": "我竟前所未有的平靜，\n當我再一次面對著滿目的荒涼。\n料想怒目的金黃終有一日背叛\n養育他的土壤，\n這同根的豐饒熬成麪包，又將\n斟滿誰的酒窖？\n\n神話是謎，傳統是謎，\n辭職是謎，走調是謎，\n阻塞的洪流是謎，運轉的行星是謎。\n日出日落是謎，從容是謎，\n平坦是謎，碎語是謎，\n乏味的鋪排是謎，解詞是謎。\n揭穿一個謎題是謎，寫下一句謎語也是謎。\n英雄是謎，不朽是謎，\n失眠是謎，暮年是謎，\n決裂是謎，寬容的饒恕也是謎。\n\n攻佔我並\n宣佈，我腦海裏爭鳴的是偏見，\n還是所有謎團組織的包圍圈？",
+      "authorSelfComments": []
+    },
+    {
+      "index": 20,
+      "code": "20",
+      "id": "4289fa81690cb46d027a0df74589b7b2",
+      "title": "雨夜紀實",
+      "publishTime": "2025-11-06 22:45",
+      "publishDate": "2025-11-06",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 5,
+      "commentCount": 0,
+      "charCount": 66,
+      "highlights": [
+        "赋予我勇气，",
+        "直视你剎那间美丽",
+        "是闪电，还是人类的光？"
+      ],
+      "content": "让画家的眼波\n充作笔下的急先锋，\n敦促金钱\n给灵感指路。\n\n心潮乍起，\n扔一枚石块\n问寂静汪洋：\n\n赋予我勇气，\n直视你剎那间美丽\n是闪电，还是人类的光？",
+      "authorSelfComments": []
+    },
+    {
+      "index": 21,
+      "code": "21",
+      "id": "b4498fc8690d48f20292a21b508295ee",
+      "title": "活水",
+      "publishTime": "2025-11-07 09:18",
+      "publishDate": "2025-11-07",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 2,
+      "commentCount": 0,
+      "charCount": 257,
+      "highlights": [
+        "看风弓起了她的桅杆，象",
+        "鼓起一场决斗的勇气。"
+      ],
+      "content": "天气或是有阴，但从未有过阴\n而又雨的惆怅。数语寥寥也诵\n几句经文，倒在一次劫后余生。\n直到你被赋格的神性，超越了\n十二平均律，请准许它饮用你\n思想的泉眼。也让自然的奇迹\n自行说出他的奥秘，让酗酒的\n老年，片刻追回他往日的荣光。\n\n看风弓起了她的桅杆，象\n鼓起一场决斗的勇气。\n可任你是挥起刀去砍\n又或是抽出锁链来栓，\n那喜乐之子应有的活络如影\n随形，把我抵在你低战的琴弓，\n你不安的律动我从此了然于胸。\n\n又枉然的念想象导引森林的活水\n的泪泵入过我的血管，所谓密友\n也是来了又走。\n可总归要有一种更加严厉的喜悦\n驱散折磨。除了\n闪电，还有谁能这般短暂而美丽？",
+      "authorSelfComments": []
+    },
+    {
+      "index": 22,
+      "code": "22",
+      "id": "74337284690d9436028f38391e6dc871",
+      "title": "賭",
+      "publishTime": "2025-11-07 14:39",
+      "publishDate": "2025-11-07",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 3,
+      "commentCount": 0,
+      "charCount": 231,
+      "highlights": [
+        "漂泊半生的赌徒，你",
+        "摇曳了还是摇曳，可时间在变。"
+      ],
+      "content": "有些症结正烧成一只鸽子，矫然入瓮，\n含住朽索、军队，将我包围。\n有些幸运坚忍且钝，被时光雕成旧仇，\n懒散涂抹在贞洁边缘。\n漂泊半生的赌徒，你\n摇曳了还是摇曳，可时间在变。\n妖冶的精灵，七嘴八舌的潦草了\n一面镜子。在这种时候，沉默或是\n一种更伟大的演讲。\n\n天忽而怒目著，动荡的东方，动荡\n的时局。我想说些什么，或者不能。\n拼死一搏的赌徒，我\n是你。暖空气里，草末与纸灰\n缠紧坟头，一条火舌。\n所有的松针是波的延长，\n几株枯草尚在高处\n疯长，已近人高，\n站在林海的铁窗后对望，\n尘埃落定，红旗在风中飘。",
+      "authorSelfComments": []
+    },
+    {
+      "index": 23,
+      "code": "23",
+      "id": "8656c024690e1668029f9ca40c4d05a4",
+      "title": "在這豐收的田野上…",
+      "publishTime": "2025-11-07 23:55",
+      "publishDate": "2025-11-07",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 3,
+      "commentCount": 0,
+      "charCount": 430,
+      "highlights": [
+        "裹挾在如游動般的雙魚宮下，",
+        "願所有路徑都會找到它的方向。"
+      ],
+      "content": "在這豐收的田野上\n又一次爬滿了叢生的野望。\n風在田邊，有撂倒喜悅與\n賊鼠惡寇的銀鐮，\n走進我齊腰的宮殿，未\n翻覆的土是童年，曾踏過\n闊別羔羊與牧牛的人，\n來复去，去复還。\n\n正有年輕且稚嫩的小鬼們，在\n縱容錯誤的野外實踐場上\n掌握了用閱歷給發條\n和彈弓上弦的奇技淫巧，就象\n我怎樣覈准我的小節，\n用雁群的磁場和風向。\n\n再續漫談的孤魂野鬼，他\n摘下菸斗的手從面前抽回，\n象道路在眼前分歧。他說：\n“年度的除顫撼動了長眠的夥伴。\n  聊完童年，我們就聊何為永別。”\n可眠去的詩人終得於秋日復活，\n而我不行，我尚沒有熟透的\n詩句來豐收。沒有待行的理論，\n沒有滿載的幻景來將麻繩綴連，\n我總落得個兩手空空，哪怕是\n孤擲了食力和金幣的碩果箴言。\n\n月光洩散了紛擾的電波。\n所有電燈熄滅了，在一瞬間，\n連同懷疑和驚慌。\n港灣裏泊滿了火種和商船，\n採花的使者有他獨門的熏香\n他告訴我這促狹的同族\n告訴我你們將夢向何方。\n在這寬容悲劇生長的田野上有\n爬滿希望的被床，有吃飽了草\n的馬打著盹。而我只可\n裹挾在如游動般的雙魚宮下，\n願所有路徑都會找到它的方向。",
+      "authorSelfComments": []
+    },
+    {
+      "index": 24,
+      "code": "24",
+      "id": "8e2c0a2f690f174f02b8a9d317eab0d4",
+      "title": "今夜",
+      "publishTime": "2025-11-08 18:11",
+      "publishDate": "2025-11-08",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 4,
+      "commentCount": 0,
+      "charCount": 282,
+      "highlights": [
+        "夜的迪斯科場裡沒有階級，",
+        "成熟或退行的狐步整齊劃一。"
+      ],
+      "content": "啤酒是一串鑰匙，通向\n待你進入的夜晚和嗅覺奇觀。\n夜的迪斯科場裡沒有階級，\n成熟或退行的狐步整齊劃一。\n榮耀羞恥的外衣悉數褪去，\n赤膊上陣的你沒多的機會，\n這次可別再站錯隊。\n\n看暑夜裡所有的枝椏披上\n雪頂，裝作夏日已逝。\n你知道這裡是平原，是最\n低窪的平原；你也知道我多\n愛你，我是永遠不變的愛你。\n在每一個這樣的夜裡，\n我想那些最偉岸的事\n最讓人覺著不堪。那我想，\n今夜本該是一塊麵包，被\n一雙偉大的手揉成他所想要。\n\n今夜是一潭湖水，你就站在\n痛苦的中央，與那樣優美的\n荷花一道痛苦，想必你也\n優美的並且懦弱的不象樣子。\n今夜是一池野塘，千萬株星星\n低低的長在池底。一個\n不長眼的擦肩，所有的出走被\n一筆勾銷。",
+      "authorSelfComments": []
+    },
+    {
+      "index": 25,
+      "code": "25",
+      "id": "8656c024690fe47602cb9cd54ac6e11d",
+      "title": "黎明號首席",
+      "publishTime": "2025-11-09 08:46",
+      "publishDate": "2025-11-09",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 3,
+      "commentCount": 0,
+      "charCount": 305,
+      "highlights": [
+        "你独立甲板拥抱",
+        "一些虚假的黎明，",
+        "抑或此刻黄昏的遗孀？"
+      ],
+      "content": "七十余载航游无望，\n你追逐宝藏的倒影\n还是一些沉没的光？\n你独立甲板拥抱\n一些虚假的黎明，\n抑或此刻黄昏的遗孀？\n\n“并非咱向来一意孤行，\n而是美从不成双结对。\n船员们悉数离去，\n有人利己，\n有人偏执的利己。\n他们不肯相信\n若你不断取索，\n必然终将扼得\n一切答案的谜团。\n\n想起琼斯为我舞的那支\n美感与情绪共存的别离，\n\n她说，\n‘善良 宽容以及敏感\n只会让你愈发孤单。'”\n\n你薄鄙，薄情又薄命的\n粉红宝石谜团，\n已安于夜空闪烁。\n\n年轻的人老去，\n老去的却未曾少年。\n你们相互告别，\n你们却一定会再会。\n\n“敢问世间哪种伟大进行时\n不被诅咒？ 于是\n我伪装，我雄辩\n我一尘不变；\n我消逝，我谢幕\n我从不结束。”\n\n风暴会逼得你的思绪\n盘旋而上，翻飞疾转，\n你会将作为人的一切\n抛在脑后，俨然复生。",
+      "authorSelfComments": []
+    },
+    {
+      "index": 26,
+      "code": "26",
+      "id": "dab5292a69128f2603124370173c7fcd",
+      "title": "懷古",
+      "publishTime": "2025-11-11 09:19",
+      "publishDate": "2025-11-11",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 5,
+      "commentCount": 0,
+      "charCount": 245,
+      "highlights": [
+        "我多想親口講給你你多美麗，你",
+        "是那世界上的一千萬個蠢貨之一。"
+      ],
+      "content": "林海迎著光，把綠色肆意\n託付給江河。荷葉多洩氣——\n你想想也能明白，當你坐擁\n的那些都不曾屬於你。\n\n不絕的夢纏繞野梁，荒蕪\n一座亂葬崗。每座山坡上\n都寫滿了懷古，招引所有\n酸腐的文人。最堅決的\n自由貿易者，你的航線\n卻總是寫滿了陳規。那些\n不會說話的都已做了古，可\n風吹來的時候，一整面墻上\n駐紮的血管都將流動。\n\n為什麼總有些事我們不再提及？\n我最捨不得還是我們的偉大\n冒險，那些是庸碌，是轉瞬\n即逝的甜蜜。\n我多想親口講給你你多美麗，你\n是那世界上的一千萬個蠢貨之一。\n我在床上哭到痙攣，哭到淚都\n乾涸，為我蓋上的被單滑到腳邊。",
+      "authorSelfComments": []
+    },
+    {
+      "index": 27,
+      "code": "27",
+      "id": "e18d05796913f8a90340cd007ce89b97",
+      "title": "石山",
+      "publishTime": "2025-11-12 11:02",
+      "publishDate": "2025-11-12",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 3,
+      "commentCount": 0,
+      "charCount": 103,
+      "highlights": [
+        "山迁就人",
+        "左右的路沿光稍息",
+        "任由摆平。"
+      ],
+      "content": "狼藉的雾散架，\n破碎的终于此圆满。\n泪出滚烫，\n漫过在眼角残喘的\n八零年代，楼宇生发\n土方压平山脉。\n风都坦白，是\n他将盲目引入茫然。\n\n人造就山\n并发挥安全的感官\n自觉命名，\n\n山迁就人\n左右的路沿光稍息\n任由摆平。\n\n弥齿合隙\n吞水吐泥。",
+      "authorSelfComments": []
+    },
+    {
+      "index": 28,
+      "code": "28",
+      "id": "8e2c0a2f6913fa2a0331c63150fdbbbd",
+      "title": "賴安德（暫定名）",
+      "publishTime": "2025-11-12 11:08",
+      "publishDate": "2025-11-12",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 5,
+      "commentCount": 1,
+      "charCount": 157,
+      "highlights": [],
+      "content": "賴安德出發\n叢林洶湧\n宛如潮汐 宛如\n喜悅的豐收\n賴安德雖難免猶豫\n卻從不停留\n她知道相較烈酒\n或於各種巧合神遊\n魚兒更擅長用河流\n放倒整個世界\n\n相信把戲必會報以把戲\n那是什麼在壓迫你呼吸\n那就必如月光般輕盈\n賴安德藉助夜晚\n沿襲同伴的軌跡\n從北到南\n直到賴安德又獨自一人\n將僅存的絲毫勇氣動員\n\n在大街盡頭一角\n我將這情愫淺嘗輒止\n如同我叼下\n香甜麪包的一角",
+      "authorSelfComments": [
+        {
+          "content": "天呐 我都想不起來這篇是甚麼時候寫的了！",
+          "createTime": "2025-11-12 11:08",
+          "isReply": false
+        }
+      ]
+    },
+    {
+      "index": 29,
+      "code": "29",
+      "id": "4289fa81692c080a05a8f6b850138ba0",
+      "title": "《地理圖》（註釋版）",
+      "publishTime": "2025-11-30 17:02",
+      "publishDate": "2025-11-30",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 1,
+      "commentCount": 2,
+      "charCount": 1060,
+      "highlights": [
+        "奇獸踏浪，洗牌摸胡，",
+        "一家歡喜，一種孤獨。"
+      ],
+      "content": "《地理圖》（註釋版）\n世紀鐘[1]，世紀報，\n電報大樓[2]，電流跑調。\n小夥巷[3]，小夥逃，\n青年路[4]上青年逍遙。\n[1] 世紀鐘，位於天津市河北區海河東路世紀鐘廣場，毗鄰天津站。象徵新世紀之到來。\n[2] 電報大樓，位於天津市和平區南京路229號。如今僅剩報時作用。\n[3] 小夥巷，位於天津市老城廂外西北角一帶，東西走向、穿南運河。夥，人群聚集處。\n[4] 青年路，位於天津市南開區、紅橋區移行處。\n\n天文球[5]，戴高帽，\n小洋樓[6]，四層高，\n貴婦小姐，信我最後一回就好：\n從這兒一跳，保準誰都瞧不著！\n[5] 天文球，指天津市和平區耀華中學天文館上的天文球。\n[6] 小洋樓，指M LABO麵包店（無廣告），毗鄰天津市耀華中學。\n\n西安道[7]，到西康路[8]，\n天塔湖[9]，到靜怡湖[10]，\n我倆的偉大冒險\n還甜蜜算不算數？\n[7] 西安道，位於天津市和平區，其上坐落有天津市第一中學。\n[8] 西康路，位於天津市和平區，其上坐落有天津市醫科大學。\n[9] 天塔湖，位於天津市河西區，天塔全稱“天津市廣播電視塔”。\n[10] 靜怡湖，位於天津市醫科大學（氣象臺路校區）內。\n\n吳家窯[11]，把火點著，\n洗把臉，把刀藏好。\n安定醫院[12]，骨灰撒進\n氣象萬千的氣象臺橋[13]。\n[11] 吳家窯，位於天津市河西區。窯，原為磚窯。\n[12] 安定醫院，始建於1946年，名為私立瘋癲醫院。1978年4月合併重組，定名為天津市精神病院，院址吳家窯大街和李樓院址。1989年更名為天津市安定醫院。2009年遷址。\n[13] 氣象臺橋,坐落於氣象臺路，跨津河。\n\n麗水湖[14]，旺鋪出租，\n奇獸踏浪，洗牌摸胡，\n八隻獨角揮向空中，\n一家歡喜，一種孤獨。\n[14] 麗水湖，麗水湖溫泉酒店，位於天津市河北區金緯路166號，始建於1999年。\n\n天緯路[15]，落榜的尼姑，\n梳著小辮兒跟我打賭：\n美術學院[16]，內孫子出千，\n趕上天橋，跳！\n[15] 天緯路，位於天津市河北區，其上坐落有大悲禪院、天津美術學院。\n[16] 美術學院，即天津美術學院，八大美院之一。\n\n三岔河口[17]閃了腰，\n紀念碑[18]掛著海鷗哨，\n海鷗叼著麵包瞧見\n誰的屍首卡在河道？\n[17] 三岔河口，為子牙河、衛水、潞水的三河交匯處，系天津最早的居民點、最早的水旱碼頭、最早的商品集散地。\n[18] 紀念碑，指引灤入津工程紀念碑，位於天津市紅橋區三岔河口處，建於1983年。為約6米的漢白玉“盼水母子”雕塑，題有“引灤入津，造福人民”。\n\n天津站[19]，該出發了，\n時間剛好。\n[19]天津站，即天津東站，位於天津市河北區與河東區交界的海河北岸，北方交通重要樞紐。",
+      "authorSelfComments": [
+        {
+          "content": "天津是百分之百的好地方！",
+          "createTime": "2025-11-30 22:28",
+          "isReply": true
+        }
+      ]
+    },
+    {
+      "index": 30,
+      "code": "30",
+      "id": "a2352464692c56a205a7fb917ba01da0",
+      "title": "情詩節選",
+      "publishTime": "2025-11-30 22:37",
+      "publishDate": "2025-11-30",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "已隐藏",
+      "isHidden": true,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 3,
+      "commentCount": 0,
+      "charCount": 89,
+      "highlights": [
+        "我還要婆娑起自己，冬日",
+        "正來臨，得流幾滴眼淚",
+        "潤濕你手背。"
+      ],
+      "content": "我搬出你耳蜗。用\n白堊紀的黑魚頭骨生火，\n別吝嗇汗，你吃正酣。\n我還要婆娑起自己，冬日\n正來臨，得流幾滴眼淚\n潤濕你手背。\n再多嚼幾次，那延胡索的\n紅，是了——\n我還得狠心潤喉，\n用你的逝水流年！",
+      "authorSelfComments": []
+    },
+    {
+      "index": 31,
+      "code": "31",
+      "id": "cd349d8f692c808605b4701518f81e4a",
+      "title": "樂土",
+      "publishTime": "2025-12-01 01:36",
+      "publishDate": "2025-12-01",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 4,
+      "commentCount": 1,
+      "charCount": 188,
+      "highlights": [
+        "愚人金，我的樂土，正微笑。他",
+        "會不會有夢？夢",
+        "雀躍的銀杏，歡欣鼓舞的熱湯。"
+      ],
+      "content": "《樂土》\n天色不早，我象腸鏡下入富康路匝道。\n殺手叫囂，他早不想活也殺了不少。\n“我的驕傲，容不得任何人從容撬動，\n開閘放血，統統湧出癌巢。”利齊尼，\n他如是說道。\n\n我操著遙控器，把電視臺重新洗牌，\n變電弓卡我腰上，騷痒誰的觀世音\n徘徊犀地，鑽入牛欄山、紅塔山？\n\n千面手、千年蟲，統統伏身於我\n弹盡粮绝的執拗，未竟的登革熱潮。\n愚人金，我的樂土，正微笑。他\n會不會有夢？夢\n雀躍的銀杏，歡欣鼓舞的熱湯。",
+      "authorSelfComments": [
+        {
+          "content": "此詩為一新小說項目試水。",
+          "createTime": "2025-12-01 01:36",
+          "isReply": false
+        }
+      ]
+    },
+    {
+      "index": 32,
+      "code": "32",
+      "id": "def9fa84692d14a005bd045b46c8e91d",
+      "title": "十二",
+      "publishTime": "2025-12-01 12:08",
+      "publishDate": "2025-12-01",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 4,
+      "commentCount": 0,
+      "charCount": 227,
+      "highlights": [
+        "所有的荣辱之间，",
+        "凌驾于智慧的，是虚荣",
+        "还是另一种智慧？"
+      ],
+      "content": "十二点钟，在这第\n十二个月份。垂长的时针\n指向十二宫。盘旋着的\n水面结了冰，一筹莫展，\n为树叶行将落空，和\n所有希望一样。坠落在\n所有的对错之间，或在\n所有的荣辱之间，\n凌驾于智慧的，是虚荣\n还是另一种智慧？\n\n可是妈妈，风\n在刮着。你说我的意志一定\n是如此这般，被弯曲成\n一座紫峰。\n你的语言习自这支小调，\n却别固执的回答我，用\n同一条乐句，教我星宿，\n指循着这片遮蔽的天空。\n我还是会侧耳偏头，假装\n还在席间，并不在意\n这一场聊天。请允许我\n用星星占卜你的去留，\n在这第十二局轮盘扯响的\n第十二枪。",
+      "authorSelfComments": []
+    },
+    {
+      "index": 33,
+      "code": "33",
+      "id": "d84694f2692e336805e4c0ca32994aca",
+      "title": "情詩（未定稿）",
+      "publishTime": "2025-12-02 08:31",
+      "publishDate": "2025-12-02",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 3,
+      "commentCount": 0,
+      "charCount": 173,
+      "highlights": [
+        "我還得狠心潤喉，",
+        "用你的逝水流年！"
+      ],
+      "content": "復興的餘波碾過北寧，整個\n秋天摇摇欲墜，除了你的美麗。\n你把柿子撫爛，齲齒掛在嘴邊，\n你的手有點顫抖，是因為我？\n\n我搬出你耳蜗，鬆綁\n這繾綣。用白堊紀的\n黑魚頭骨生火，\n我穿過人群，我\n也碳化它，雷擊木\n的韶華，多麼憤怒——\n別吝惜汗，你吃正酣。\n\n我還要婆娑起自己，冬日\n正來臨，得流幾滴眼淚\n潤濕你手背。\n再多嚼幾次，那延胡索的\n紅，是了——\n我還得狠心潤喉，\n用你的逝水流年！",
+      "authorSelfComments": []
+    },
+    {
+      "index": 34,
+      "code": "34",
+      "id": "74337284692ede9005f226b82a315461",
+      "title": "不為誰而作",
+      "publishTime": "2025-12-02 20:41",
+      "publishDate": "2025-12-02",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 6,
+      "commentCount": 1,
+      "charCount": 268,
+      "highlights": [
+        "您聽這詩不為任何人而作，除了我！"
+      ],
+      "content": "時代數碼廣場，我\n抱著吉它，從二十九樓跳下。\n“得了吧！你死得太膚淺，\n瞧好這五位威武標兵，這\n標槍該穿過你，他們\n活著都比你偉大！”\n\n你是説她？那隻蠢鳥，\n電線枝頭上叫——\n那被天使吻過的嗓子，\n用來唱讚歌再合適不過了！\n\n還有那個酒鬼，操過\n天使的酒瓶子，哪天也\n落得給我剔剔牙？\n做旗杆了！盛著黑水寫著\n黑話，地上躺著根一邊黑的媽！\n\n剩下三位還未現身，我的皇后。\n但那個膽小鬼，我認得他！\n風涼話說了不少，登堂入室\n我看算了；海裡來的回海裡去！\n\n詩的結尾我再奏您一曲搖滾樂，\n我的十六分五度音將露骨地解構我，\n最後的即興樂句別替我剋制地抒情，\n您聽這詩不為任何人而作，除了我！",
+      "authorSelfComments": [
+        {
+          "content": "一首發洩的詩，不為任何人而作。請原諒我！",
+          "createTime": "2025-12-02 20:43",
+          "isReply": false
+        }
+      ]
+    },
+    {
+      "index": 35,
+      "code": "35",
+      "id": "4289fa8169315135063c268342ce8c87",
+      "title": "紅塵同路",
+      "publishTime": "2025-12-04 17:15",
+      "publishDate": "2025-12-04",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 4,
+      "commentCount": 2,
+      "charCount": 116,
+      "highlights": [
+        "如果有什麼將要被奪去，我想是時候了。",
+        "——推她，把她推下去！"
+      ],
+      "content": "如果有什麼事正在路上，我想是時候了。\n——吻她，一直吻下去！\n如果有什麼事將要繼續，我想是時候了。\n——愛她，永遠愛下去！\n如果有什麼將要被奪去，我想是時候了。\n——推她，把她推下去！\n如果有什麼將紅塵同路，我想是時候了。\n——吃她，把她咽下去！",
+      "authorSelfComments": [
+        {
+          "content": "時間不多，理想不多！",
+          "createTime": "2025-12-04 19:44",
+          "isReply": true
+        }
+      ]
+    },
+    {
+      "index": 36,
+      "code": "36",
+      "id": "5d26109469322e19064e90dc1be2b976",
+      "title": "遺忘的力量",
+      "publishTime": "2025-12-05 08:58",
+      "publishDate": "2025-12-05",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 4,
+      "commentCount": 0,
+      "charCount": 575,
+      "highlights": [
+        "而我要让你领略",
+        "时间，强权，群众：",
+        "这遗忘的力量！”"
+      ],
+      "content": "“奥秘之事切不可\n  被两语三言提及\n  这只让奥秘更加神秘。\n  决定之前亦不该\n  再熟虑深灼利弊\n  犹豫就将要搭伙恐惧。”\n\n“咱从你眼中寻得抗拒，\n  可如若你化作秋日\n  我即是那迟迟不肯散去的愿景\n  咱俩永不分离。”\n\n“那你可别嘲笑咱滥情，\n  谁还不曾迷恋过两副以上面孔？”\n\n“咱魔鬼虽善于欺诈却从不乐于\n  谁不想改写结局，正大而光明。\n  可女人这东西，唉，\n  越是猜忌，越是对你死心塌地！\n  若你呼之即来，挥之即去\n  这样的爱才称不上永久哩！\n  你若真追寻这真正的爱\n  那魔鬼算是你的父辈\n  ——你可知并非所有人，\n  都可被冠以父之名\n  要通晓这途径\n  你必先恭敬。”\n\n“我若追逐，她却逃避\n  不贴和人们如胶如漆\n  这怎可叫作或爱或蜜？”\n\n“那种爱情太过老套\n  若是你所向往，必先遁入古典中去\n  当今人间疲于期待，无心恋爱，\n  小丑都不肯拿它打趣\n  因为悲剧它太过无趣！\n  上帝或许对你慈爱\n  却也不过一副姿态，\n  抛开仪表和嘴皮子\n  要帮忙还得靠我们，\n  这些机灵可靠的角\n  不辞辛劳为您效劳！”\n\n“那我必然瞧好！”\n\n“咱魔鬼会在必要时\n  自行将谎言拆穿\n  自甘沦为真与善的佣人！\n  你高傲的额头终于低下，\n  要弯曲的就象\n  我面前这碗凉的通心粉\n  除了你自己，\n  没人在乎你的任何余温。\n  可有些人并不在意\n  往嘴里送进什么\n  就像他们从不在意\n  自己为何而来。\n  他们会称赞一切，\n  当那些出现在他们面前\n  不顾是光赋予人们微笑\n  还是他让微笑被发掘。\n  既然爱与愤恨\n  需同等谨慎，诗人\n  失语是死亡的常态。\n  而我要让你领略\n  时间，强权，群众：\n  这遗忘的力量！”",
+      "authorSelfComments": []
+    },
+    {
+      "index": 37,
+      "code": "37",
+      "id": "cc84495d6933ed7d067a16902c7f0f78",
+      "title": "咖啡因",
+      "publishTime": "2025-12-06 16:46",
+      "publishDate": "2025-12-06",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 5,
+      "commentCount": 0,
+      "charCount": 408,
+      "highlights": [
+        "妳偷的多就不怕挨打。而妳有妳如此",
+        "钟情的大衣，那会是谁所赠与妳，",
+        "连同那可选择生存抑或毁灭的权利？"
+      ],
+      "content": "湖被熬成一锅热汤，炫耀著她好些\n慵懒乘客，却冷静著诗意与片面的\n切迹。影子把路拉长，片刻而后\n傍晚静悄悄，我吻上妳，记得妳\n说：“愿者上钩。”但又背对我坦白，\n妳是黑夜的女儿，妳是反叛的童子军。\n\n我从没想过任何可能性来独占妳。\n可妳出身低贱，妳从赤道乘船，伸进\n每一只口袋——我知道他们逃不过\n你的法眼。让他们碰一鼻子灰吧，在\n妳的魔力面前！让他们明白夜夜欢情的\n代价，让他们付出性命乃至金钱。\n\n妳偷的多就不怕挨打。而妳有妳如此\n钟情的大衣，那会是谁所赠与妳，\n连同那可选择生存抑或毁灭的权利？\n妳抱我越紧我越可怜。不必自责，\n大多数的爱也不过一条蟒蛇，缢死\n你的视线里也是我心甘情愿。原谅我\n用“妳”行文，因我早已离不开妳！\n\n绕过白天的鹰犬，也提防黄昏的间谍，\n设想一种幽会，以见不得光的方式。\n心悸来的短暂而热烈，在某个瞬间，\n祇有我和妳。他们都爱过妳，但唯独\n妳我早已一体。我的缪斯，我的酒神，\n无论哪位神明都不能让我心甘情愿的\n讲出：速速远离我，我不需要妳！",
+      "authorSelfComments": []
+    },
+    {
+      "index": 38,
+      "code": "38",
+      "id": "dab5292a69367bcb06c1edfb472c9f3e",
+      "title": "相信的力量",
+      "publishTime": "2025-12-08 15:18",
+      "publishDate": "2025-12-08",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 3,
+      "commentCount": 0,
+      "charCount": 218,
+      "highlights": [
+        "看好了姑娘，我将摧毁我自己",
+        "为了驱逐你！"
+      ],
+      "content": "星移斗转，我预示\n给你远古的矿藏，\n惊扰了庞大而超视的触角，\n乍醒的夫人起身，\n轻抚铁轨以及他的爱人。\n“我会象等待丰收那样等待着你。\n  别回头，这是最后的告别。”\n\n相爱的人你们便\n再共舞一支吧，这号角是\n为你们吹响。\n相爱的人可以\n一曲接一曲的舞，从不必约束\n迈向彼此的脚步。\n\n相信是最无私的壮举\n让我们再试一次，\n远走，然后高飞。\n\n笃滚的缓石，你莫盗了我的火种！\n看看这个处于既定青春的种族，\n请竖耳倾听，这是什么样的歌\n向尾奏行进？\n看好了姑娘，我将摧毁我自己\n为了驱逐你！",
+      "authorSelfComments": []
+    },
+    {
+      "index": 39,
+      "code": "39",
+      "id": "a23524646937984b06dc8d6f250b6cdc",
+      "title": "冬天，是時候了",
+      "publishTime": "2025-12-09 11:32",
+      "publishDate": "2025-12-09",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 3,
+      "commentCount": 0,
+      "charCount": 305,
+      "highlights": [
+        "非風駛不得，非雨渡不去，",
+        "逆電中驚絃，手拎銀壺，",
+        "收繳黨蔘，清創葇荑沼。"
+      ],
+      "content": "《冬天，是時候了》（未定稿）\n冬天，我從你懷裡走來，白\n雪如癌。是倀鬼、是迷魂，還是\n人前顯聖？噢，女人\n——我差點忘了\n你是女人——\n非風駛不得，非雨渡不去，\n逆電中驚絃，手拎銀壺，\n收繳黨蔘，清創葇荑沼。\n\n零度的水飛向空中，疼成一度，\n再冷回零度。讓我參觀一場\n攝影的夢，參加一場餓殍的夢，\n就象我們寫一首詩，關於我們\n不是詩人的一首詩。這場夢裡，\n我是沉香玉，妻子的枕骨孔，\n也是鍘美案，兄弟的肩胛岡。\n\n如果有什麼事正在路上，我想是時候了。\n——吻她，一直吻下去！\n如果有什麼事將要繼續，我想是時候了。\n——愛她，永遠愛下去！\n如果有什麼將要被奪去，我想是時候了。\n——推她，把她推下去！\n如果有什麼將紅塵同路，我想是時候了。\n——吃她，把她咽下去！",
+      "authorSelfComments": []
+    },
+    {
+      "index": 40,
+      "code": "40",
+      "id": "ba046a62695c69350ad3e41f58319533",
+      "title": "新年獻詞",
+      "publishTime": "2026-01-06 09:45",
+      "publishDate": "2026-01-06",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 4,
+      "commentCount": 1,
+      "charCount": 327,
+      "highlights": [
+        "新年獻詞"
+      ],
+      "content": "新年獻詞\n親愛的，對於你說你要跨越新年一事我感到十分惋惜。上次給你去信時還是暮春，我能想像到其中各中遺憾和你於其中奔走，勸你放手也太殘忍，但你知道，今天沒有任何事會發生，你今天怎麼睡去明天就怎麼醒來。這趟開往新年的列車，沒把任何人丟下。\n但你敢相信嗎親愛的，我和父母和解了，我想這是我這麼久來唯一的長進——不過這也夠多了——不管咋樣，活在感受中吧，別做理智的奴隸。現在我在北京，這還是我第一次在異鄉步入新年，仿佛一切都是新的，一切蓄勢待發，一切無可救藥的走向輝煌。\n親愛的，你從未給我回信，是你沒收到嗎？那些感性的動亂的數據，那些獨裁的詩，都不再真誠了，因為我變了，當然你也是。你總說不願被改變，但改變發生在你不願改變的時候。\n親愛的，去日苦多啦，睡前笑一個吧。",
+      "authorSelfComments": [
+        {
+          "content": "其實是剛想起來賬號和密碼（",
+          "createTime": "2026-01-06 09:45",
+          "isReply": false
+        }
+      ]
+    },
+    {
+      "index": 41,
+      "code": "41",
+      "id": "cb82d098698f3d0a007929a758eb1095",
+      "title": "焦糖",
+      "publishTime": "2026-02-13 23:02",
+      "publishDate": "2026-02-13",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 4,
+      "commentCount": 1,
+      "charCount": 392,
+      "highlights": [
+        "他是媽媽的寶兒，乖——",
+        "不是誰的搖滾樂，却永無寧日。"
+      ],
+      "content": "回民街，攢動的魚頭和電，\n阿訇當新疆幡和年輕的切。\n下瓦房下蠱，發動車，對白演\n八點六分的文藝片，\n兩點十分，在動物園。\n數銀鹿，數銅翎，唸作\n午夜巋然的鐵，\n從南翠屏沆瀣。\n\n鬼門且弔唁一套，誰被邀請，誰\n把情調？顏與色的亂葬崗暴動，\n當每一種形象都無可媲美，\n每一塊煤炭都還在大地上，\n晶瑩的藍色脊椎，榫與卯的\n帕金森熬成嗜酸的Lewy焦糖。\n\n聼，她還在等下雨天，\n寡婦的門開著，鰥夫的燈亮著\n——她还在等，等\n鑽心的喙，絞肉的緣，她還要\n穿堂破肚，登房鉞脊，\n她要做一隻寒噤的蟬。\n\n體味和宿醉，掩著硫的昂貴，\n野心、毁容，她喘，她是\n痙攣的雀；他淬，他是\n燒紅的虐。翹首以盼\n像被命運烙上輪環。\n他是媽媽的寶兒，乖——\n不是誰的搖滾樂，却永無寧日。\n她是不被利用的百無一用，\n不被加減乘除的坐以待斃。\n\n止血鉗鍘著您的心肝兒，他的愛！\n屍橫遍野的公祭日裡乖著阿彌陀佛的她。\n電報大樓之上，她最後一次高潮，\n是噴薄而出的東方紅，\n血染折腰的氬光燈籠。",
+      "authorSelfComments": [
+        {
+          "content": "寫了一首有點黑的詩 祝你們情人節快樂",
+          "createTime": "2026-02-13 23:03",
+          "isReply": false
+        }
+      ]
+    },
+    {
+      "index": 42,
+      "code": "42",
+      "id": "c3459b2a69c110840141ec99504ced8c",
+      "title": "趵突泉",
+      "publishTime": "2026-03-23 18:05",
+      "publishDate": "2026-03-23",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 6,
+      "commentCount": 0,
+      "charCount": 236,
+      "highlights": [
+        "趵突的泉，玉蘭的刃，把我倆雕成",
+        "一人高的白玉觀音，無人倖免，",
+        "惟春風旖旎，直取她文腰間的靈犀。"
+      ],
+      "content": "《趵突泉》（未定稿）\n從黃昏到黎明，鬥過鷹眼，\n為何不去桃花堤，十畝田？誰\n遙想著一千公里，西湖三月天，\n千蟲萬蠹，都釘死在這個多毛的下午。\n\n抽深烘的唱片，寸斷的膛線，\n她耍過的處男，共枕眠的蠢職員。\n“不行！絕對不行！”同甘可以，別\n提錢，她搞過三十而立的大款，\n樂善好施，只苦了未成她良緣。\n\n她是無性的銅人，有鐵肺，有千金不換。\n於心不忍，忍無緣的戀人，忍島上雙親。\n二層的青年旅店，斷層直達的基底節。\n趵突的泉，玉蘭的刃，把我倆雕成\n一人高的白玉觀音，無人倖免，\n惟春風旖旎，直取她文腰間的靈犀。",
+      "authorSelfComments": []
+    },
+    {
+      "index": 43,
+      "code": "43",
+      "id": "621c231f6b215bf90058ec7d35c75ad6",
+      "title": "寫在秋天",
+      "publishTime": "2026-12-15 23:25",
+      "publishDate": "2026-12-15",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 3,
+      "commentCount": 1,
+      "charCount": 47,
+      "highlights": [],
+      "content": "我眼前升起惶然的飛蚊，善舞\n如水袖的參孫。矚目如秋天的瑪利亞，\n蘆花葦塘，再不坍塌就是无盡的彩色。",
+      "authorSelfComments": [
+        {
+          "content": "已是失蹤人口了，得在肉體背叛中延續生活的奔馳舞。",
+          "createTime": "2026-12-15 23:27",
+          "isReply": false
+        }
+      ]
+    },
+    {
+      "index": 44,
+      "code": "44",
+      "id": "86acdd216b2270660065d9fa280366ad",
+      "title": "草原一章",
+      "publishTime": "2026-12-16 19:05",
+      "publishDate": "2026-12-16",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 5,
+      "commentCount": 0,
+      "charCount": 73,
+      "highlights": [],
+      "content": "馬尾搔著坐骨，一望無際的是\n蠢蠢欲動，風暴銼著雲的韻腳。\n星空嶙峋如梭，一往無前的隕落，\n孵化，幾個世紀冰冷如砥，\n馬蹄踏出最小的湖泊，明天飛馳在廢墟裡。",
+      "authorSelfComments": []
+    },
+    {
+      "index": 45,
+      "code": "45",
+      "id": "15c8f00d6b238e5000a5a6c2256827d5",
+      "title": "搖滾詩一段",
+      "publishTime": "2026-12-17 15:25",
+      "publishDate": "2026-12-17",
+      "creationDate": null,
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 4,
+      "commentCount": 0,
+      "charCount": 97,
+      "highlights": [
+        "格魯吉亞，波西米亞，我們的",
+        "殘忍戀曲刻骨銘心成唱片，卻",
+        "唱不出她愛的拱廊火、脈衝星。"
+      ],
+      "content": "我們都嘗過，各種長吻和短吻，\n我們也唱過，各種大調和小調，\n夜晚的新娘，為何長吁再短嘆？\n莫非又想起，愛過的男人和女人？\n格魯吉亞，波西米亞，我們的\n殘忍戀曲刻骨銘心成唱片，卻\n唱不出她愛的拱廊火、脈衝星。",
+      "authorSelfComments": []
+    },
+    {
+      "index": 46,
+      "code": "46",
+      "id": "cbaa05a36b25276a00fd88d53c16ced8",
+      "title": "像這樣…",
+      "publishTime": "2026-12-18 20:30",
+      "publishDate": "2026-12-18",
+      "creationDate": "2024.10.16",
+      "creationLocation": null,
+      "status": "公开",
+      "isHidden": false,
+      "isOriginal": true,
+      "isPoem": true,
+      "votes": 1,
+      "commentCount": 1,
+      "charCount": 164,
+      "highlights": [
+        "這麼遙遠的訊息我從未答覆，",
+        "不管是來自你，還是來自另",
+        "一個星系。"
+      ],
+      "content": "《像這樣》\n這麼坦蕩的路我從未見過，卻\n領我兜圈，正如滋生樂趣的\n決非直來直往。你說前路只剩\n康莊，奈何今生胡亂淌河一條。\n\n這麼遙遠的訊息我從未答覆，\n不管是來自你，還是來自另\n一個星系。\n絃軌合轍，盤踞\n在時間的上昇樣螺旋，危險\n太多，線索太少。\n\n這麼安靜的你靠在黑色树幹，\n要我交出忠誠和一整個夜晚。\n我該選擇遵守還是服從？\n這麼喧囂的格命我從未見過。",
+      "authorSelfComments": [
+        {
+          "content": "沒想到這篇居然沒發過。高光句太精彩簡直是迴避型聖經有沒有人懂一下",
+          "createTime": "2026-12-18 20:31",
+          "isReply": false
+        }
+      ]
+    }
+  ]
+}

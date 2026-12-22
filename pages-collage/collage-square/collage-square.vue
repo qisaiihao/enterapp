@@ -68,7 +68,7 @@
         <!-- 互动区域 -->
         <view class="collage-actions">
           <view class="action-item" @tap.stop.prevent="onLike" :data-postid="currentCollage._id">
-            <image class="action-icon" :src="currentCollage.likeIcon || '/static/images/seed.png'" mode="aspectFit" />
+            <image class="action-icon" :class="[postLikeIcon.variant, currentCollage.isVoted ? 'like-icon--voted' : '']" :src="postLikeIcon.src" mode="aspectFit" />
             <text class="action-text">{{ currentCollage.votes || 0 }}</text>
           </view>
           <view class="action-item" @tap.stop.prevent="onComment" :data-postid="currentCollage._id">
@@ -91,6 +91,7 @@
 import { getCollageList } from '@/api-cache/collage.js';
 import { togglePostLike } from '../../utils/likeService.js';
 import likeIcon from '../../utils/likeIcon.js';
+import { getPostLikeIcon } from '@/utils/postLikeIcon.js';
 import { getLatestLikeStatus } from '@/utils/likeStatusSync.js';
 import { createCollageLogger } from '@/utils/collage/debug.js';
 import { getCollageNavStyle } from '@/utils/collage/nav.js';
@@ -99,6 +100,9 @@ const PAGE_SIZE = 10;
 const log = typeof createCollageLogger === 'function' ? createCollageLogger('square') : null;
 
 export default {
+  computed: {
+    postLikeIcon() { return getPostLikeIcon(this.currentCollage); }
+  },
   data() {
     return {
       collageList: [],

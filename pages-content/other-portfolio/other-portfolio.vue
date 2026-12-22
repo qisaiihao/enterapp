@@ -63,7 +63,7 @@
                   <view class="actions-left"></view>
                   <view class="button-group">
                     <view class="like-icon-container" @tap.stop.prevent="onVote" :data-postid="entry.item._id" :data-index="entry.index">
-                      <image :class="['like-icon', getLikeIconVariantClass(entry.item.likeIcon), entry.item.isVoted ? 'like-icon--voted' : '']" :src="entry.item.likeIcon || '/static/images/seed.png'" mode="aspectFit" @error="onLikeIconError" />
+                      <image :class="['like-icon', postLikeIcons[entry.index].variant, entry.item.isVoted ? 'like-icon--voted' : '']" :src="postLikeIcons[entry.index].src" mode="aspectFit" @error="onLikeIconError" />
                     </view>
                     <view class="comment-count" @tap.stop.prevent="onCommentClick" :data-postid="entry.item._id">
                       <image class="comment-icon" src="/static/images/newicons/comment.png" mode="aspectFit" />
@@ -117,7 +117,7 @@
                   <view class="actions-left"></view>
                   <view class="button-group">
                     <view class="like-icon-container" @tap.stop.prevent="onVote" :data-postid="entry.item._id" :data-index="entry.index">
-                      <image :class="['like-icon', getLikeIconVariantClass(entry.item.likeIcon), entry.item.isVoted ? 'like-icon--voted' : '']" :src="entry.item.likeIcon || '/static/images/seed.png'" mode="aspectFit" @error="onLikeIconError" />
+                      <image :class="['like-icon', postLikeIcons[entry.index].variant, entry.item.isVoted ? 'like-icon--voted' : '']" :src="postLikeIcons[entry.index].src" mode="aspectFit" @error="onLikeIconError" />
                     </view>
                     <view class="comment-count" @tap.stop.prevent="onCommentClick" :data-postid="entry.item._id">
                       <image class="comment-icon" src="/static/images/newicons/comment.png" mode="aspectFit" />
@@ -164,7 +164,7 @@
                 <view class="actions-left"><!-- 预留左侧空间 --></view>
                 <view class="button-group">
                   <view class="like-icon-container" @tap.stop.prevent="onVote" :data-postid="item._id" :data-index="index">
-                    <image :class="['like-icon', getLikeIconVariantClass(item.likeIcon), item.isVoted ? 'like-icon--voted' : '']" :src="item.likeIcon || '/static/images/seed.png'" mode="aspectFit" @error="onLikeIconError" />
+                    <image :class="['like-icon', postLikeIcons[index].variant, item.isVoted ? 'like-icon--voted' : '']" :src="postLikeIcons[index].src" mode="aspectFit" @error="onLikeIconError" />
                   </view>
                   <view class="comment-count" @tap.stop.prevent="onCommentClick" :data-postid="item._id">
                     <image class="comment-icon" src="/static/images/newicons/comment.png" mode="aspectFit" />
@@ -192,6 +192,7 @@
 </template>
 
 <script>
+import { getPostLikeIcon } from '@/utils/postLikeIcon.js';
 import dualActionTopBar from '@/components/dual-action-top-bar/dual-action-top-bar.vue';
 import { cloudCall } from '../../utils/cloudCall.js';
 import { formatRelativeTime } from '../../utils/time.js';
@@ -231,6 +232,9 @@ export default {
   },
 
   computed: {
+    postLikeIcons() {
+      return this.postList.map(post => getPostLikeIcon(post));
+    },
     useTwoColumnPoems() {
       return !!(this.appLayout && this.appLayout.poemColumns >= 2 && Array.isArray(this.postList) && this.postList.length > 1);
     },
@@ -371,18 +375,6 @@ export default {
             }
           });
       } catch (_) {}
-    },
-    getLikeIconVariantClass(iconSrc) {
-      const src = String(iconSrc || '/static/images/seed.png').toLowerCase();
-      if (src.includes('seedplus.png')) return 'like-icon--seedplus';
-      if (src.includes('seed.png')) return 'like-icon--seed';
-      if (src.includes('leafplus.png')) return 'like-icon--leafplus';
-      if (src.includes('leaf.png')) return 'like-icon--leaf';
-      if (src.includes('flowerplus.png')) return 'like-icon--flowerplus';
-      if (src.includes('flower.png')) return 'like-icon--flower';
-      if (src.includes('peachplus.png')) return 'like-icon--peachplus';
-      if (src.includes('peach.png')) return 'like-icon--peach';
-      return '';
     },
     // 统一云函数调用方法
     callCloudFunction(name, data = {}, extraOptions = {}) {

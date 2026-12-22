@@ -60,8 +60,8 @@
           <view class="button-group">
             <view class="like-icon-container" @tap.stop.prevent="emitVote">
               <image
-                :class="['like-icon', getLikeIconVariantClass(post.likeIcon), post.isVoted ? 'like-icon--voted' : '']"
-                :src="post.likeIcon || '/static/images/seed.png'"
+                :class="['like-icon', postLikeIcon.variant, post.isVoted ? 'like-icon--voted' : '']"
+                :src="postLikeIcon.src"
                 mode="aspectFit"
               ></image>
             </view>
@@ -146,8 +146,8 @@
         <view class="button-group">
           <view class="like-icon-container" @tap.stop.prevent="emitVote">
             <image
-              :class="['like-icon', getLikeIconVariantClass(post.likeIcon), post.isVoted ? 'like-icon--voted' : '']"
-              :src="post.likeIcon || '/static/images/seed.png'"
+              :class="['like-icon', postLikeIcon.variant, post.isVoted ? 'like-icon--voted' : '']"
+              :src="postLikeIcon.src"
               mode="aspectFit"
             ></image>
           </view>
@@ -161,6 +161,7 @@
 </template>
 
 <script>
+import { getPostLikeIcon } from '@/utils/postLikeIcon.js';
 import { getReadableTextColor, getThemedCardBackgroundColor } from '@/utils/uiHelpers.js';
 import PoemCreationMeta from './PoemCreationMeta.vue';
 import { getCreationLabel } from '@/utils/poemCreation.js';
@@ -266,6 +267,7 @@ export default {
     }
   },
   computed: {
+    postLikeIcon() { return getPostLikeIcon(this.post); },
     poemFontVars() { return getPoemFontVars(this.post, this.readFontVars); },
     showCreationMeta() {
       const expanded = this.isSeries ? this.seriesExpanded : !!this.post.isExpanded;
@@ -339,18 +341,6 @@ export default {
         signature: this.post.authorSignature || '',
         nativeEvent
       });
-    },
-    getLikeIconVariantClass(iconSrc) {
-      const src = String(iconSrc || '/static/images/seed.png').toLowerCase();
-      if (src.includes('seedplus.png')) return 'like-icon--seedplus';
-      if (src.includes('seed.png')) return 'like-icon--seed';
-      if (src.includes('leafplus.png')) return 'like-icon--leafplus';
-      if (src.includes('leaf.png')) return 'like-icon--leaf';
-      if (src.includes('flowerplus.png')) return 'like-icon--flowerplus';
-      if (src.includes('flower.png')) return 'like-icon--flower';
-      if (src.includes('peachplus.png')) return 'like-icon--peachplus';
-      if (src.includes('peach.png')) return 'like-icon--peach';
-      return '';
     }
   }
 };

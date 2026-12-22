@@ -1,12 +1,15 @@
 import fontManager from '@/utils/fontManager.js';
 import { exportShareCanvas } from '@/utils/shareCanvas.js';
-import { timeline, inkName, dateText, timelineFont } from './layout.js';
+import { timeline, dateText, timelineFont } from './layout.js';
 
 export const CANVAS_ID = 'annualPoster';
 export const WIDTH = 1242;
 export const HEIGHT = 1660;
 const BLACK = '#161414';
 const OLIVE = '#809076';
+const WORK_TOP = 14;
+const WORK_HEIGHT = HEIGHT - 40;
+const GRID_WIDTH = 310;
 
 function painter(ctx) {
     const family = fontManager.getRuntimeFontFamily('汇文明朝');
@@ -59,52 +62,111 @@ function painter(ctx) {
     return { rect, label, picture };
 }
 
+// Use the whole year when the printed grid or timeline cannot fit every work.
+function onPaper(cards, limit) {
+    if (cards.length <= limit) return cards;
+    return Array.from({ length: limit }, (_, i) => cards[Math.round(i * (cards.length - 1) / (limit - 1))]);
+}
+
+function drawCard(p, card, nickname, signature, x, y, width, height) {
+    const ink = card.fg || BLACK;
+    const size = Math.min(width, height * 1.42);
+    const inset = width * .075;
+    const spacing = Math.min(height * .115, width * .145);
+    const firstLine = height * .425 - spacing;
+    p.rect(x, y, width, height, card.bg || '#f5f3ec', Math.min(width, height) * .052);
+    p.label(card.title, x + inset, y + height * .14, size * .08, width * .86, ink);
+    card.lines.forEach((line, n) => p.label(line, x + inset, y + firstLine + n * spacing, size * .062, width * .85, ink));
+    if (signature) p.picture(signature, x + width * .67, y + height * .79, width * .26, height * .14);
+    else p.label(nickname, x + width * .92, y + height * .86, size * .068, width * .84, ink, 'right');
+}
+
+// Date the large cards directly. Short stacks leave space for the date above
+// each card, while longer stacks use a rail alongside the corresponding work.
+function drawFeatured(p, { cards, nickname, bio }, signature) {
+    const count = cards.length;
+    const above = count <= 3;
+    const multiline = bio?.includes('\n');
+    const available = above ? (multiline ? 1422 : 1480) : (multiline ? 1520 : WORK_HEIGHT);
+    const stride = Math.min(1200, available / count);
+    const top = above ? 90 + (available - stride * count) / 2 : WORK_TOP;
+    const width = above ? 706 : Math.min(524, stride * 1.65);
+    const rail = above ? 38 : width + 48;
+    const height = above ? stride - 92 : stride - 18;
+    p.rect(rail, top, 3, stride * count - (above ? 42 : 18), OLIVE);
+    cards.forEach((card, i) => {
+        const y = top + i * stride;
+        const tick = above ? y : y + height * .39;
+        p.rect(rail, tick, 22, 3, OLIVE);
+        if (above) {
+            p.label(dateText(card.date), 82, tick, count === 1 ? 38 : 32, 620, OLIVE, 'left', timelineFont, 600);
+        } else {
+            p.label(dateText(card.date), rail + 32, tick, 25, 808 - rail, OLIVE, 'left', timelineFont, 600);
+            p.label(card.title, rail + 32, tick + 50, 28, 808 - rail, '#333', 'left', timelineFont);
+        }
+        drawCard(p, card, nickname, signature, above ? 82 : 18, above ? y + 50 : y, width, height);
+    });
+}
+
 function drawWork(p, report, signature) {
     const { cards, nickname } = report;
-    const cols = cards.length < 6 ? 1 : cards.length < 21 ? 2 : Math.min(6, Math.max(3, Math.ceil(Math.sqrt(cards.length / 5.45))));
-    const pitch = 310 / cols;
-    const size = pitch * .956;
-    // Keep the full archive scrollable in the story. For extremely prolific
-    // authors spread representative cards across the whole year on paper.
-    const count = Math.min(cards.length, Math.floor(1646 / pitch) * cols);
-    const selection = Array.from({ length: count }, (_, i) => cards[Math.round(i * (cards.length - 1) / Math.max(1, count - 1))]);
+    if (cards.length <= 6) return drawFeatured(p, report, signature);
+    // With narrower columns we can fit proportionally more rows as well.
+    const singleColumnRows = Math.ceil(WORK_HEIGHT / GRID_WIDTH);
+    const cols = Math.min(6, Math.ceil(Math.sqrt(cards.length / singleColumnRows)));
+    const selection = onPaper(cards, singleColumnRows * cols * cols);
+    const minRows = Math.ceil(selection.length / cols);
+    // A single timeline column frees up more width for the two-column grid.
+    const gridWidth = cols === 2 ? Math.max(GRID_WIDTH, Math.min(534, WORK_HEIGHT * 1.86 / minRows)) : GRID_WIDTH;
+    const pitch = gridWidth / cols;
+    const gap = pitch * .044;
+    const width = pitch - gap;
+    // Fill down the left columns first, keeping the last one at least half full.
+    const preferredRows = Math.round(WORK_HEIGHT / (pitch * 1.2));
+    const rows = cols === 2 ? minRows : Math.max(minRows,
+        Math.min(preferredRows, Math.floor(selection.length / (cols - .5))));
+    const stride = Math.min(pitch * (cols === 2 ? 1.54 : 1.22), (WORK_HEIGHT + gap) / rows);
+    const height = stride - gap;
     selection.forEach((card, i) => {
-        const x = 10 + i % cols * pitch;
-        const y = 13 + Math.floor(i / cols) * pitch;
-        const ink = card.fg || BLACK;
-        p.rect(x, y, size, size, card.bg || '#f5f3ec', size * .052);
-        p.label(card.title, x + size * .075, y + size * .14, size * .08, size * .86, ink);
-        card.lines.forEach((line, n) => p.label(line, x + size * .075, y + size * (.31 + n * .115), size * .062, size * .85, ink));
-        if (signature) p.picture(signature, x + size * .67, y + size * .79, size * .26, size * .14);
-        else p.label(nickname, x + size * .92, y + size * .86, size * .068, size * .84, ink, 'right');
+        const x = 10 + Math.floor(i / rows) * pitch;
+        const y = WORK_TOP + (i % rows) * stride;
+        drawCard(p, card, nickname, signature, x, y, width, height);
     });
-    const list = cards.length <= 114 ? cards : selection.slice(0, 114);
+    drawTimeline(p, report, gridWidth + 42);
+}
+
+function drawTimeline(p, report, left) {
+    const list = onPaper(report.cards, 114);
     const columns = list.length < 21 ? 1 : 2;
-    let font = columns === 1 ? 25 : 18;
-    let track;
-    do {
-        track = timeline(list, 522, HEIGHT - 28, columns, font);
-        if (track.height <= HEIGHT - 28) break;
-        font -= .5;
-    } while (font > 6);
+    // Measure in ems so line spacing can absorb spare height without stretching the type.
+    const width = 874 - left;
+    const track = timeline(list, width, WORK_HEIGHT, columns, 1);
+    const bottom = columns === 1 && report.bio ? (report.bio.includes('\n') ? 1450 : 1530) : WORK_HEIGHT - 14;
+    const step = Math.min(columns === 1 ? 68 : 29, bottom / track.height);
+    const font = Math.min(columns === 1 ? 29 : 18, step);
+    // A long bio can reach into the bottom of the second column.
+    const rightEnd = track.headings[track.headings.length - 1].bottom;
+    const rightStep = report.bio ? Math.min(step, 1450 / rightEnd) : step;
+    const yAt = point => WORK_TOP + point.y * (point.x ? rightStep : step);
     track.headings.forEach(h => {
-        const x = h.x + 352;
-        const y = h.y + 14;
-        p.rect(x, y + font * .55, 2.1, h.bottom - h.y, OLIVE);
+        const x = h.x + left;
+        const y = yAt(h);
+        p.rect(x, y + font * .55, 2.1, (h.bottom - h.y) * (h.x ? rightStep : step), OLIVE);
         p.rect(x, y + font * .55, 13, 2.1, OLIVE);
         p.label(h.label, x + 24, y + font * .56, font, 225, OLIVE, 'left', timelineFont, 600);
     });
     track.positions.forEach((pos, i) => {
-        const x = pos.x + 379;
-        const w = 522 / columns - 47;
-        p.label(pos.day, x, 14 + pos.y + font * .38, font * .85, w, '#999', 'left', timelineFont);
-        p.label(list[i].title, x, 14 + pos.y + font * 1.62, font, w, '#333', 'left', timelineFont);
+        const x = pos.x + left + 27;
+        const w = width / columns - 47;
+        const y = yAt(pos);
+        p.label(pos.day, x, y + font * .38, font * .85, w, '#999', 'left', timelineFont);
+        p.label(list[i].title, x, y + font * 1.62, font, w, '#333', 'left', timelineFont);
     });
 }
 
 function drawSummary(p, ctx, report, media) {
     const right = (str, y, size = 34, width = 344) => p.label(str, 1208, y, size, width, BLACK, 'right');
-    const { total, year, month, days, color, cloud } = report;
+    const { total, year, month, days, color, swatch, cloud } = report;
     right(year + '年，', 149, 44);
     right('你一共写了' + total + '首诗', 241, total > 99 ? 32 : 35);
     right('坚持创作了' + days + '天', 332);
@@ -116,9 +178,16 @@ function drawSummary(p, ctx, report, media) {
     }
     if (color) {
         right('你的爱用色卡是', 843);
-        p.rect(1120, 896, 88, 40, '#deded8', 6);
-        p.rect(1122, 898, 84, 36, color, 5);
-        p.label(inkName(color), 1101, 917, 23, 236, BLACK, 'right');
+        if (swatch.line) {
+            right(swatch.name, 898, 26);
+            p.rect(864, 932, 344, 60, color, 10);
+            const size = Math.min(23, Math.floor(306 / swatch.line.length));
+            p.label(swatch.line, 880, 962, size, 312, swatch.textColor);
+        } else {
+            p.rect(1120, 896, 88, 40, '#deded8', 6);
+            p.rect(1122, 898, 84, 36, color, 5);
+            p.label(swatch.name, 1101, 917, 23, 236, BLACK, 'right');
+        }
     }
     right('很幸运', 1056, 26);
     right('我们能一起走过这一年，', 1094, 26);

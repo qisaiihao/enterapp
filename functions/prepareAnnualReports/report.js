@@ -81,6 +81,21 @@ function makeCalendar(cards) {
   };
 }
 
+// Match the stages in vote/index.js. Each poem belongs to just one stage.
+function makeAppreciation(annual) {
+  const counts = { seed: 0, leaf: 0, flower: 0, peach: 0 };
+  const liked = [];
+  annual.forEach(({ votes }, index) => {
+    if (!Number.isInteger(votes) || votes < 1) return;
+    const stage = votes >= 16 ? 'peach' : votes >= 8 ? 'flower' : votes >= 4 ? 'leaf' : 'seed';
+    counts[stage]++;
+    liked.push({ index, votes });
+  });
+  // Indices reference the same newest-first cards as the calendar samples.
+  liked.sort((a, b) => b.votes - a.votes || a.index - b.index);
+  return { counts, top: liked.slice(0, 3).map(item => item.index) };
+}
+
 // Input is the normalized, public, original work of exactly one author.
 function buildReport(user, posts) {
   const joined = joinedAt(user);
@@ -88,7 +103,8 @@ function buildReport(user, posts) {
   const all = posts.filter(post => post._openid === user._openid && isEligible(post))
     .sort((a, b) => timeOf(b.createTime) - timeOf(a.createTime) || String(a._id).localeCompare(String(b._id)));
   const first = all.length ? cardOf(all[all.length - 1]) : null;
-  const cards = all.filter(p => timeOf(p.createTime) >= Date.UTC(YEAR, 0, 1) - CN).map(cardOf);
+  const annual = all.filter(p => timeOf(p.createTime) >= Date.UTC(YEAR, 0, 1) - CN);
+  const cards = annual.map(cardOf);
   const calendar = makeCalendar(cards);
   return {
     version: 1, year: YEAR, asOf: dateKey(CUTOFF),
@@ -97,7 +113,8 @@ function buildReport(user, posts) {
     joined: hasJoined ? dateKey(joined) : '',
     together: hasJoined ? (CUTOFF + CN) / DAY - Math.floor((joined + CN) / DAY) + 1 : 0,
     first: first && { date: first.date, title: first.title, lines: first.lines },
-    total: cards.length, cards, ...calendar, cloud: wordCloud(cards, calendar.color)
+    total: cards.length, cards, ...calendar, appreciation: makeAppreciation(annual),
+    cloud: wordCloud(cards, calendar.color)
   };
 }
 

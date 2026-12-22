@@ -183,8 +183,8 @@
                     @tap.stop.prevent="onVote"
                 >
                     <image
-                        :class="['like-icon', getLikeIconVariantClass(item.likeIcon), item.isVoted ? 'like-icon--voted' : '']"
-                        :src="item.likeIcon || '/static/images/seed.png'"
+                        :class="['like-icon', postLikeIcon.variant, item.isVoted ? 'like-icon--voted' : '']"
+                        :src="postLikeIcon.src"
                         mode="aspectFit"
                         alt="点赞"
                         title="点赞"
@@ -200,6 +200,7 @@
 </template>
 
 <script>
+import { getPostLikeIcon } from '@/utils/postLikeIcon.js';
 import { resolvePostAuthorAvatar } from '@/utils/defaultAvatar.js';
 import PoemCreationMeta from '@/components/poem/PoemCreationMeta.vue';
 import { getPoemFontVars } from '@/utils/poemTypography.js';
@@ -297,6 +298,7 @@ export default {
         }
     },
     computed: {
+        postLikeIcon() { return getPostLikeIcon(this.item); },
         poemFontVars() { return getPoemFontVars(this.item, this.readFontVars); },
         voteMotionState() {
             return { id: this.item?._id, votes: this.item?.votes, voted: this.item?.isVoted };
@@ -689,18 +691,6 @@ export default {
             this.$emit('comment-click', {
                 postId: this.item._id
             });
-        },
-        getLikeIconVariantClass(iconSrc) {
-            const src = String(iconSrc || '/static/images/seed.png').toLowerCase();
-            if (src.includes('seedplus.png')) return 'like-icon--seedplus';
-            if (src.includes('seed.png')) return 'like-icon--seed';
-            if (src.includes('leafplus.png')) return 'like-icon--leafplus';
-            if (src.includes('leaf.png')) return 'like-icon--leaf';
-            if (src.includes('flowerplus.png')) return 'like-icon--flowerplus';
-            if (src.includes('flower.png')) return 'like-icon--flower';
-            if (src.includes('peachplus.png')) return 'like-icon--peachplus';
-            if (src.includes('peach.png')) return 'like-icon--peach';
-            return '';
         },
         // 点赞图标加载失败
         onLikeIconError(e) {
@@ -1136,6 +1126,13 @@ export default {
     filter: none;
     opacity: 1;
 }
+
+/* #ifdef H5 || APP-PLUS || APP-HARMONY */
+.like-icon--grouped {
+    width: 60rpx;
+    height: 60rpx;
+}
+/* #endif */
 
 .like-icon--seed {
     width: 60rpx;

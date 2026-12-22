@@ -5,10 +5,10 @@
         class="weekly-action-icon"
         :class="[
           'weekly-like-icon',
-          getLikeIconVariantClass(likeIconSrc),
+          likeIcon.variant,
           isVoted ? 'like-icon--voted' : ''
         ]"
-        :src="likeIconSrc"
+        :src="likeIcon.src"
         mode="aspectFit"
       ></image>
     </view>
@@ -45,9 +45,9 @@ export default {
   name: 'WeeklyFeatureActionBar',
   props: {
     isFavorited: { type: Boolean, default: false },
-    likeIconSrc: {
-      type: String,
-      default: '/static/images/seed.png'
+    likeIcon: {
+      type: Object,
+      required: true
     },
     isVoted: {
       type: Boolean,
@@ -67,18 +67,6 @@ export default {
     },
     emitComment() {
       this.$emit('comment');
-    },
-    getLikeIconVariantClass(iconSrc) {
-      const src = String(iconSrc || '/static/images/seed.png').toLowerCase();
-      if (src.includes('seedplus.png')) return 'like-icon--seedplus';
-      if (src.includes('seed.png')) return 'like-icon--seed';
-      if (src.includes('leafplus.png')) return 'like-icon--leafplus';
-      if (src.includes('leaf.png')) return 'like-icon--leaf';
-      if (src.includes('flowerplus.png')) return 'like-icon--flowerplus';
-      if (src.includes('flower.png')) return 'like-icon--flower';
-      if (src.includes('peachplus.png')) return 'like-icon--peachplus';
-      if (src.includes('peach.png')) return 'like-icon--peach';
-      return '';
     }
   }
 };
@@ -112,7 +100,7 @@ export default {
 }
 
 .weekly-action-item:active .weekly-action-icon {
-  transform: scale(0.92);
+  transform: scale(var(--like-icon-scale, 1)) scale(0.92);
   opacity: 0.9;
 }
 

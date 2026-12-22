@@ -28,6 +28,35 @@
         </view>
       </view>
 
+      <!-- #ifdef H5 || APP-PLUS || APP-HARMONY -->
+      <view class="settings-section">
+        <view class="settings-section-title">点赞图标</view>
+        <view class="settings-card">
+          <view class="settings-row" role="radiogroup" aria-label="点赞图标">
+            <view
+              v-for="option in likeIconOptions"
+              :key="option.value"
+              :class="['like-style', { active: activeLikeIconMode === option.value }]"
+              role="radio"
+              :aria-checked="activeLikeIconMode === option.value"
+              @tap="onLikeIconModeChange(option.value)"
+            >
+              <view class="like-style-preview" aria-hidden="true">
+                <image :class="{ 'classic-outline': option.value === 'classic' }" :src="option.before" mode="aspectFit" />
+                <text>→</text>
+                <image :class="option.value === 'random' ? 'like-icon--grouped like-icon--voted' : ''" :src="option.after" mode="aspectFit" />
+              </view>
+              <text>{{ option.label }}</text>
+              <text v-if="activeLikeIconMode === option.value" class="like-style-check">✓</text>
+            </view>
+          </view>
+          <text class="settings-row-desc">{{ activeLikeIconMode === 'random'
+            ? '每篇作品随机分到一组图标，点赞和取消只在组内切换。仅影响你看到的图标。'
+            : '随着赞数增加，种子会发芽、开花、结果。仅影响你看到的图标。' }}</text>
+        </view>
+      </view>
+      <!-- #endif -->
+
       <!-- #ifdef APP-PLUS -->
       <view class="settings-section">
         <view class="settings-card">
@@ -154,6 +183,9 @@ import { getUserInfo, invalidateUserInfo, invalidateUserPosts } from '@/api-cach
 import { resetAllCachesOnAccountChange } from '@/utils/accountCacheReset.js';
 import { clearCachedAdminFlag } from '@/utils/admin.js';
 import { clearUserSession, getAppState, getOpenid, patchAppState } from '@/utils/app-state.js';
+// #ifdef H5 || APP-PLUS || APP-HARMONY
+import { getLikeIconMode, likeIconStorageKey, setLikeIconMode } from '@/utils/postLikeIcon.js';
+// #endif
 import { getSystemInfoCompat } from '@/utils/system-info.js';
 import { removeFile as removeCollageFile } from '@/utils/collage/storage.js';
 import {
@@ -178,6 +210,12 @@ export default {
       cancelling: false,
       showNonOriginalPoems: false,
       savingProfileVisibility: false,
+      // #ifdef H5 || APP-PLUS || APP-HARMONY
+      likeIconOptions: [
+        { value: 'classic', label: '经典生长', before: '/static/images/leaf.png', after: '/static/images/leafplus.png' },
+        { value: 'random', label: '随机分组', before: '/static/images/like-groups/pupa.png', after: '/static/images/like-groups/butterfly.png' }
+      ],
+      // #endif
       activeFontSize: getReadFontSizeLevel(),
       fontSizeOptions: READ_FONT_LEVEL_NAMES.map(value => ({
         value,
@@ -185,6 +223,13 @@ export default {
       }))
     };
   },
+  // #ifdef H5 || APP-PLUS || APP-HARMONY
+  computed: {
+    activeLikeIconMode() {
+      return getLikeIconMode();
+    }
+  },
+  // #endif
   onLoad() {
     this.setupHeaderLayout();
     // #ifdef APP-PLUS
@@ -201,6 +246,13 @@ export default {
     }
   },
   methods: {
+    // #ifdef H5 || APP-PLUS || APP-HARMONY
+    onLikeIconModeChange(mode) {
+      if (!setLikeIconMode(mode)) {
+        uni.showToast({ title: '设置保存失败，请重试', icon: 'none' });
+      }
+    },
+    // #endif
     // #ifdef APP-PLUS
     openPoemWidget() {
       uni.navigateTo({ url: '/pages-user/poem-widget/poem-widget' });
@@ -385,6 +437,9 @@ export default {
         }
         removeStorage(workspaceKey);
         removeStorage(`profileShowGrowthStats:${accountId}`);
+        // #ifdef H5 || APP-PLUS || APP-HARMONY
+        removeStorage(likeIconStorageKey(accountId));
+        // #endif
       });
       [
         'userInfo', 'userOpenId', 'openid', 'github_access_token', 'github_temp_data',
@@ -612,4 +667,46 @@ export default {
   background: var(--app-control-accent-bg, #111111);
   color: var(--app-control-accent-text, #ffffff);
 }
+
+/* #ifdef H5 || APP-PLUS || APP-HARMONY */
+.like-style {
+  flex: 1;
+  position: relative;
+  border: 2rpx solid var(--app-border-color, #eeeeee);
+  border-radius: 14rpx;
+  padding: 22rpx 0 18rpx;
+  font-size: 26rpx;
+  text-align: center;
+}
+
+.like-style.active {
+  border-color: var(--app-control-accent-bg, #333333);
+  background: var(--app-subtle-surface-bg, #f7f7f7);
+}
+
+.like-style-check {
+  position: absolute;
+  right: 14rpx;
+  top: 8rpx;
+  font-weight: 600;
+}
+
+.like-style-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14rpx;
+  margin-bottom: 12rpx;
+  color: var(--app-muted-text, #999999);
+}
+
+.like-style-preview image {
+  width: 64rpx;
+  height: 64rpx;
+}
+
+.classic-outline {
+  filter: var(--app-post-action-icon-filter, none);
+}
+/* #endif */
 </style>

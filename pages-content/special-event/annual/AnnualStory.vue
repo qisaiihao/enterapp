@@ -41,11 +41,22 @@
                 <writing-days :report="report" :active="step === 4" />
             </view>
 
-            <view v-if="report.total" :class="['leaf','words',{ active: step === 5 }]">
+            <view v-if="favorites.length" :class="['leaf',{ active: step === 5 }]">
+                <poem-appreciation :counts="report.appreciation.counts" :favorites="favorites"
+                    :signature="signature" :nickname="report.nickname" :active="step === 5" @read="read" />
+            </view>
+
+            <view v-if="report.total" :class="['leaf','words',{ active: step === 6 }]">
                 <view class="word-lines">
                     <view v-if="report.cloud.length" class="enter">你的常用意象是{{ report.cloud[0].word }}</view>
                     <view v-if="report.color" class="swatch enter t1">
-                        你的爱用色卡是<view class="pigment" :style="{ backgroundColor: report.color }" /><text>{{ palette }}</text>
+                        <view class="swatch-name">
+                            你的爱用色卡是
+                            <view v-if="!report.swatch.line" class="pigment" :style="{ backgroundColor: report.color }" />
+                            <text>{{ report.swatch.name }}</text>
+                        </view>
+                        <view v-if="report.swatch.line" class="swatch-line"
+                            :style="{ backgroundColor: report.color, color: report.swatch.textColor }">{{ report.swatch.line }}</view>
                     </view>
                 </view>
                 <view class="orb">
@@ -55,7 +66,7 @@
                 </view>
             </view>
 
-            <view :class="['leaf','finale',{ active: step === 6 }]">
+            <view :class="['leaf','finale',{ active: step === 7 }]">
                 <image v-if="poster" class="print" :src="poster" mode="aspectFit" @tap.stop="previewPoster" />
                 <view v-else class="enter farewell">
                     <text v-if="!report.total">{{ year }}年，{{ '\n' }}</text>
@@ -88,10 +99,11 @@
 <script>
 import { markRaw } from 'vue';
 import { account, fetchSnapshot, preloadArt } from './source.js';
-import { dateText, inkName, timelineFont } from './layout.js';
+import { dateText, preparePlayback, timelineFont } from './layout.js';
 import { makePoster } from './poster.js';
 import WorkSpread from './WorkSpread.vue';
 import WritingDays from './WritingDays.vue';
+import PoemAppreciation from './PoemAppreciation.vue';
 import fontManager from '@/utils/fontManager.js';
 import { saveImageToAlbum } from '@/utils/shareImage.js';
 import { hasAcceptedPrivacyConsent } from '@/utils/privacyConsent.js';
@@ -102,14 +114,19 @@ const RETRY = '轻触重试';
 
 export default {
     options: { virtualHost: true },
-    components: { WorkSpread, WritingDays },
+    components: { WorkSpread, WritingDays, PoemAppreciation },
     props: { year: Number, step: Number, width: Number, height: Number },
     emits: ['turn','restart','next'],
     data: () => ({
         timelineFont, status: '', report: null, reading: null, signature: '', poster: '', posterFailed: false
     }),
     computed: {
-        palette() { return inkName(this.report?.color); },
+        favorites() {
+            return (this.report?.appreciation?.top || []).map(index => {
+                const { lines, title, bg, fg } = this.report.cards[index];
+                return { index, excerpt: lines.join('\n') || title, bg, fg };
+            });
+        },
         words() {
             const scale = this.width * .87 / 1000;
             return (this.report?.cloud || []).map((item, i) => ({
@@ -161,7 +178,7 @@ export default {
                 }
                 const [data] = await Promise.all([source, fontManager.ensureFontAvailable('汇文明朝').catch(() => null)]);
                 if (!this.current(run)) return this.checkOwner();
-                this.report = markRaw(data);
+                this.report = markRaw(preparePlayback(data));
                 this.status = OPEN;
                 const art = preloadArt(data).catch(() => ({}));
                 this.$nextTick(() => {
@@ -192,7 +209,7 @@ export default {
             }
         },
         advance() {
-            if (this.reading || this.step === 6) return;
+            if (this.reading || this.step === 7) return;
             if (!this.status) { this._queued = true; return; }
             if (this.status === LOGIN) { uni.navigateTo({ url: '/pages/login/login' }); return; }
             if (this.status === RETRY) { this.start(this._opts); return; }
@@ -207,14 +224,15 @@ export default {
         },
         move(direction) {
             const steps = this.report.total ? [0, 1, 2, 3, 4] : [0, 1];
-            if (this.report.total && (this.report.cloud.length || this.report.color)) steps.push(5);
-            steps.push(6);
+            if (this.favorites.length) steps.push(5);
+            if (this.report.total && (this.report.cloud.length || this.report.color)) steps.push(6);
+            steps.push(7);
             const target = steps[steps.indexOf(this.step) + direction];
             if (target === undefined) return;
             const rearrange = (this.step === 2 && target === 3) || (this.step === 3 && target === 2);
             this.$emit('turn', target, rearrange ? 850 : 480);
         },
-        read(i) { if (this.step === 3) this.reading = this.report.cards[i]; },
+        read(i) { if (this.step === 3 || this.step === 5) this.reading = this.report.cards[i]; },
         dismiss() {
             if (!this.reading) return false;
             this.reading = null;
@@ -254,11 +272,13 @@ export default {
 .enter { white-space: pre-line; }
 .active .enter, .paper { animation: appear .64s cubic-bezier(.21,.65,.31,1) backwards; }
 .active .t1 { animation-delay: .16s; }
-.active .t2 { animation-delay: .32s; }
-.active .t3 { animation-delay: .48s; }
-.active .t4 { animation-delay: .64s; }
-.active .t5 { animation-delay: .82s; }
-.active .t6 { animation-delay: 1.06s; }
+.hello.active .enter { animation-duration: .8s; }
+.hello.active .t1 { animation-delay: .27s; }
+.hello.active .t2 { animation-delay: .54s; }
+.hello.active .t3 { animation-delay: .81s; }
+.hello.active .t4 { animation-delay: 1.08s; }
+.hello.active .t5 { animation-delay: 1.36s; }
+.hello.active .t6 { animation-delay: 1.76s; }
 .masthead { position: relative; width: 100%; height: 26.73em; flex-shrink: 0; transform: translateY(-.6em); }
 .strip { position: absolute; width: 100%; overflow: hidden; }
 .original { display: block; width: 100%; height: 26.73em; }
@@ -283,9 +303,12 @@ export default {
 .portfolio { top: 2%; bottom: 2%; left: 2%; right: 2%; }
 .words { justify-content: space-evenly; }
 .word-lines { width: 84%; line-height: 1.5; font-size: 1.03em; }
-.swatch { display: flex; align-items: center; margin-top: 1.05em; }
-.pigment { width: 1.86em; height: .96em; margin: 0 .36em 0 .2em; border-radius: .1em; box-shadow: inset 0 0 0 1px rgba(0,0,0,.09); }
-.swatch text { font-size: .69em; }
+.swatch { margin-top: .92em; }
+.swatch-name { display: flex; align-items: baseline; gap: .42em; }
+.swatch-name text { font-size: .74em; }
+.swatch-line { margin-top: .7em; padding: .82em .9em; border-radius: .5em; font-size: .79em;
+    line-height: 1.4; box-shadow: 0 .15em .4em rgba(0,0,0,.1); }
+.pigment { width: 1.86em; height: .96em; align-self: center; border-radius: .1em; box-shadow: inset 0 0 0 1px rgba(0,0,0,.09); }
 .orb { width: 87%; height: 17.4em; position: relative; font-family: 'PingFang SC',sans-serif; }
 .word { position: absolute; white-space: nowrap; line-height: 1; }
 .word text { display: inline-block; }
