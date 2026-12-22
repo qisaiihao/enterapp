@@ -1,10 +1,10 @@
 <template>
     <view class="side-toolbar" :class="[toolbarClassName, { 'side-toolbar--dark': isDark, 'side-toolbar--poem': publishMode === 'poem' }]">
-        <view class="side-tool-btn" @tap.stop="$emit('toggle-tags')">
+        <view class="side-tool-btn guide-media" @tap.stop="$emit('toggle-tags')">
             <image class="side-tool-icon" src="/static/images/newicons/tag.png" mode="aspectFit" />
         </view>
 
-        <view class="side-tool-btn" @tap.stop="$emit('choose-image')">
+        <view class="side-tool-btn guide-media" @tap.stop="$emit('choose-image')">
             <image class="side-tool-icon" src="/static/images/newicons/image.png" mode="aspectFit" />
         </view>
 
@@ -24,7 +24,7 @@
             <image class="side-tool-icon" src="/static/images/zushi_new.png" mode="aspectFit" />
         </view>
 
-        <view v-if="publishMode === 'poem'" class="side-tool-btn" @tap.stop="$emit('toggle-highlight')">
+        <view v-if="publishMode === 'poem'" class="side-tool-btn guide-highlight" @tap.stop="$emit('toggle-highlight')">
             <image class="side-tool-icon" src="/static/images/newicons/highlight.png" mode="aspectFit" />
         </view>
 

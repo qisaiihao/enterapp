@@ -58,6 +58,7 @@ exports.main = async (event, context) => {
     } else {
       // 用户不存在，执行创建操作
       const createData = {
+        newUserGuide: 'community',
         _openid: openid,
         nickName: nickName,
         avatarUrl: avatarFileID,

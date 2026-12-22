@@ -3,6 +3,7 @@
     <AppActionSheet ref="sheet" :visible="show" title="选择配色" :is-dark="isDark"
         @cancel="$emit('close')" @select="$emit('select', $event)">
         <view class="color-picker">
+            <view v-if="practice" class="practice-skip" @tap.stop="$emit('skip')">跳过练习</view>
             <!-- 色卡选择界面 -->
             <view v-if="step === 'palette'" class="color-palette-step">
                 <view class="color-picker-title">选择色卡</view>
@@ -61,8 +62,9 @@ import AppActionSheet from '@/components/overlay/AppActionSheet.vue';
 export default {
     name: 'ColorPickerModal',
     components: { AppActionSheet },
-    emits: ['close', 'select'],
+    emits: ['close', 'select', 'skip'],
     props: {
+        practice: Boolean,
         show: {
             type: Boolean,
             default: false
@@ -168,6 +170,7 @@ export default {
 </script>
 
 <style scoped>
+.practice-skip { text-align: right; font-size: 14px; padding: 8px 14px; color: var(--app-primary-text, #333); }
 .color-picker {
     width: 100%;
     padding: 32rpx;

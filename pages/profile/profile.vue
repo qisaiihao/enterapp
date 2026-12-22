@@ -88,7 +88,7 @@
                         <!-- 宽屏分栏模式下，名片卡下方左置展开双列按钮，右置竖排三 Tab -->
                         <view v-if="isSplitDetailLayout && !isProfileSearchActive" class="profile-left-lower">
                             <view class="profile-left-menu-slot">
-                                <Sidebar
+                                <Sidebar ref="guideInline"
                                     inline
                                     :isVisible="isInlineMenuExpanded"
                                     :userInfo="userInfo"
@@ -253,7 +253,7 @@
         <!-- 这是一个<view class="container"> 添加的结束标签 -->
 
         <!-- 与底部导航同级，窄屏下以抽屉展示；宽屏分栏已由左卡下方内联面板取代 -->
-        <Sidebar
+        <Sidebar ref="guideMenu"
             v-if="!isSplitDetailLayout || isProfileSearchActive"
             :isVisible="isSidebarOpen"
             :userInfo="userInfo"
@@ -346,10 +346,13 @@
         <!-- #endif -->
     </view>
 
+    <GuideSpot v-if="communityStep" :step="communityStep" @next="advanceCommunity" @skip="dismissCommunity()" />
     <app-overlay-host />
 </template>
 
 <script>
+import GuideSpot from '@/components/GuideSpot.vue';
+import communityGuide from '@/mixins/communityGuide.js';
 // #ifndef MP-WEIXIN
 import AppTabBar from '@/custom-tab-bar/index.vue';
 // #endif
@@ -661,6 +664,7 @@ function createCanvas2DCompatContext(nativeCtx) {
 
 export default {
     components: {
+        GuideSpot,
         AppActionSheet,
         Sidebar,
         TimelineView,
@@ -675,7 +679,7 @@ export default {
         AppTabBar
         // #endif
     },
-    mixins: [postGalleryMixin, appBackgroundPageMixin],
+    mixins: [postGalleryMixin, appBackgroundPageMixin, communityGuide],
     data() {
         return {
             isLoading: true,

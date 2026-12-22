@@ -1,6 +1,7 @@
 <template>
     <!-- pages/add/add.wxml -->
     <view
+        v-show="!practicing"
         class="container"
         :class="{ 'container--series-compose': isSeriesComposeLayout, 'container--dark': appThemeMode === 'dark' }"
         :data-app-theme="appThemeMode"
@@ -274,10 +275,18 @@
         />
     </view>
     <!-- 这个 </view> 是用来闭合最外层的 <view class="container"> 的 -->
+    <WritingPractice v-if="practicing" ref="practice" :is-dark="appThemeMode === 'dark'" :style="appThemeVars" @done="practicing = false" />
+    <view v-if="practiceInvite" class="practice-invite">
+        <image src="/static/images/icons/activities.png" mode="aspectFit" />
+        <text @tap="openPractice">拿我的诗试试？</text>
+        <text class="practice-invite-close" @tap="practiceInvite = false">×</text>
+    </view>
     <app-overlay-host />
 </template>
 
 <script>
+import WritingPractice from './WritingPractice.vue';
+import { guideStage, advanceGuide } from '@/utils/guideProgress.js';
 // pages/add/add.js
 import { hydrateTempUrls } from '@/_utils/hydrate-temp-urls';
 import { emitPostUpdated, emitPostCreated } from '@/utils/events.js';
@@ -357,7 +366,10 @@ const WORKING_DRAFT_EXPIRE_MS = 7 * 24 * 60 * 60 * 1000;
 const WORKING_DRAFT_SAVE_DELAY = 500;
 
 export default {
+    // 写诗、练习和投稿的路由参数统一由 onLoad 读取。
+    inheritAttrs: false,
     components: {
+        WritingPractice,
         ModeSelectorModal,
         AppActionSheet,
         ColorPickerModal,
@@ -370,6 +382,8 @@ export default {
     },
     data() {
         return {
+            practicing: false,
+            practiceInvite: false,
             content: '',
             title: '', // 标题（在预览页面编辑）
             // 选择颜色
@@ -705,13 +719,21 @@ export default {
             });
             this.onModeSelect({ mode: 'poem', isOriginal: true });
         } else if (!isActivityMode && !(options.mode === 'edit' && options.postId) && !restoredDraft) {
-            this.setDefaultPublishMode();
+            if (options.practice === '1') this.onModeSelect({ mode: 'poem', isOriginal: true });
+            else this.setDefaultPublishMode();
         } else {
             this.updatePlaceholder();
             this.checkCanPublish();
         }
 
         this.preventPageScroll();
+        if (options.practice === '1') {
+            this.openPractice();
+            advanceGuide('practice');
+        } else if (!restoredDraft && !options.mode && !activityId && !joinActivityId && !societyCallId) {
+            this._canOfferPractice = true;
+            this.offerPractice();
+        }
     },
 
     onShow: function () {
@@ -738,7 +760,7 @@ export default {
         }
         
         // 只有真正退出发布页时提示保存草稿（已发布的不提示）
-        if (!this.isPublished && !this.discardWorkingDraftOnExit && this.hasContent()) {
+        if (!this.practicing && !this.isPublished && !this.discardWorkingDraftOnExit && this.hasContent()) {
             // 在onUnload中不调用exitWithOptionalSave，避免无限递归
             // 直接清除草稿即可
             try {
@@ -751,13 +773,17 @@ export default {
     onHide: function () {
         this.stopComposeKeyboardListener();
         // 其它情况不再提示，仅重置临时隐藏标志
-        if (!this.isPublished && !this.discardWorkingDraftOnExit) {
+        if (!this.practicing && !this.isPublished && !this.discardWorkingDraftOnExit) {
             this.flushWorkingDraft && this.flushWorkingDraft();
         }
         this.setData({ isTemporaryHide: false });
     },
     // App/H5：拦截物理返回，优先弹出草稿提示
     onBackPress: function (event = {}) {
+        if (this.practicing) {
+            this.practicing = false;
+            return true;
+        }
         // 已处理草稿选择的主动返回不能再被尚未卸载的弹窗拦截。
         if (event.from === 'navigateBack' && this.isNavigating) return false;
         if (event.appOverlayHandled || dismissCurrentOverlay()) return true;
@@ -771,6 +797,20 @@ export default {
         return false; // 允许默认返回行为
     },
     methods: {
+        openPractice() {
+            uni.hideKeyboard();
+            this.practiceInvite = false;
+            this.practicing = true;
+        },
+        async offerPractice() {
+            if (!this._canOfferPractice || this.publishMode !== 'poem' || !this.isOriginal) return;
+            this._canOfferPractice = false;
+            if (!['write', 'invite'].includes(guideStage())) return;
+            const stage = await advanceGuide('practice');
+            if (this.publishMode !== 'poem' || !this.isOriginal) return;
+            if (stage === 'write' && !this.hasContent()) this.openPractice();
+            else if (stage) this.practiceInvite = true;
+        },
         stopComposeKeyboardListener() {
             // #ifdef APP-PLUS
             if (!this._composeKeyboardListener) return;
@@ -1586,6 +1626,8 @@ export default {
                 this.setData({ content: firstContent ? firstContent.text || '' : '', poemTextStyles: firstContent ? firstContent.poemTextStyles || [] : [] });
             }
 
+            this.practiceInvite = false;
+            this.offerPractice();
             // 根据模式设置图片限制
             if (mode === 'poem') {
                 // 诗歌模式：最多1张图片
@@ -2647,6 +2689,13 @@ export default {
 };
 </script>
 <style>
+.practice-invite {
+    position: fixed; bottom: calc(102px + env(safe-area-inset-bottom)); left: 22px; padding: 7px 12px;
+    display: flex; align-items: center; gap: 10px; border-radius: 24px; z-index: 90; cursor: pointer;
+    color: #292920; background: #fffcf4; box-shadow: 0 4px 20px rgba(0,0,0,.16); font-size: 15px;
+}
+.practice-invite image { width: 40px; height: 34px; }
+.practice-invite-close { font-size: 20px; padding: 4px; }
 /* pages/add/add.wxss */
 page {
     height: 100vh;

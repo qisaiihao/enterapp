@@ -23,7 +23,7 @@ function getCurrentNativePage() {
     }
 }
 
-function getNativeTabBar(pageInstance) {
+export function getNativeTabBar(pageInstance) {
     const candidates = [
         pageInstance,
         pageInstance?.$scope,

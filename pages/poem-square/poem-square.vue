@@ -4,7 +4,7 @@
   <!-- #endif -->
   <view class="poem-square white-bg" :class="{ 'poem-square--wide-rail': hasLeftNavRail, 'poem-square--wide': isWideLayout }" :data-app-theme="appThemeMode" :style="[appThemeVars, readFontVars]" @touchstart="touchStart" @touchend="touchEnd">
     <!-- 顶部栏 -->
-    <top-bar @safe-area-ready="onSafeAreaReady">
+    <top-bar ref="topBar" @safe-area-ready="onSafeAreaReady">
       <template #center>
         <view class="poem-mode-tabs">
           <view
@@ -16,7 +16,7 @@
             <text class="poem-mode-tab-text">原创</text>
           </view>
           <view
-            class="poem-mode-tab"
+            class="poem-mode-tab guide-reading"
             :class="{ 'poem-mode-tab--active': isReadingMode }"
             aria-label="切换到读诗"
             @tap="setPoemMode('reading')"
@@ -28,7 +28,7 @@
       </template>
     </top-bar>
 
-    <view v-if="!isReadingMode && !showFollowingOnly" class="poem-filter-container" :style="poemFilterContainerStyle">
+    <view v-if="!isReadingMode && (!showFollowingOnly || communityStep)" class="poem-filter-container" :style="poemFilterContainerStyle">
       <view
         class="poem-filter-trigger"
         :class="{ 'poem-filter-trigger--active': showPoemFilterPanel || isRandomPoemOrder }"
@@ -66,10 +66,10 @@
 
     <view v-if="!isReadingMode" class="activity-entry-container" :style="activityEntryContainerStyle">
       <view class="activity-entry-btn">
-        <image class="activity-entry-icon" src="/static/images/icons/activities.png" mode="aspectFit" />
+        <image v-show="!communityStep" class="activity-entry-icon" src="/static/images/icons/activities.png" mode="aspectFit" />
       </view>
       <SquareSpeechBubble
-        v-if="!isReadingMode && !showFollowingOnly && showSquareBubble"
+        v-if="!communityStep && !isReadingMode && !showFollowingOnly && showSquareBubble"
         :text="squareBubble.text"
         @tap="openSquareBubble"
       />
@@ -112,7 +112,7 @@
         <view class="empty-subtext">{{ !isReadingMode && showFollowingOnly ? '去关注更多有趣的诗人吧！' : '去广场看看吧～' }}</view>
       </view>
 
-      <view :key="'poem-font-' + poemFontRenderTick" id="post-list-container">
+      <view :key="'poem-font-' + poemFontRenderTick" id="post-list-container" class="guide-poem">
         <view v-if="useTwoColumnPoems" class="app-masonry-columns poem-masonry">
           <view class="app-masonry-column">
             <block v-for="entry in leftColumnPoems" :key="entry.item && entry.item._id ? entry.item._id : entry.index">
@@ -185,11 +185,14 @@
     <app-tab-bar ref="customTabBar" />
     <!-- #endif -->
     <!-- 保持单根节点，页面可视区域观察器需要从页面根元素查询卡片。 -->
+    <GuideSpot v-if="communityStep" :step="communityStep" @next="advanceCommunity" @skip="dismissCommunity()" @later="dismissCommunity(true)" />
     <app-overlay-host />
   </view>
 </template>
 
 <script>
+import GuideSpot from '@/components/GuideSpot.vue';
+import communityGuide from '@/mixins/communityGuide.js';
 import AppMotion from '@/components/overlay/AppMotion.vue';
 // #ifndef MP-WEIXIN
 import AppTabBar from '@/custom-tab-bar/index.vue';
@@ -235,6 +238,7 @@ const PAGE_SIZE = ORIGINAL_POEMS_PAGE_SIZE;
 const SQUARE_BUBBLE_READ_KEY = 'squareBubble:lastRead';
 
 export default {
+  mixins: [communityGuide],
   mounted() {
     watchVisibleCommentPreviews(this,
       () => this.feedVisible && !this.isLoading && this.postList,
@@ -302,7 +306,7 @@ export default {
       }
     }
   },
-  components: { AppMotion,
+  components: { AppMotion, GuideSpot,
     skeleton,
     topBar,
     FollowingAvatarBar,

@@ -1,3 +1,4 @@
+.tab-bar-item.guide-dim { opacity: .3; pointer-events: none; }
 .tab-bar {
   --tab-outer-center: 222rpx;
   --tab-inner-center: 74rpx;

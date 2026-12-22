@@ -124,6 +124,7 @@ exports.main = async (event, context) => {
       console.log('🔍 [registerUser] 创建新用户');
       const now = new Date();
       const createData = {
+        newUserGuide: 'community',
         _openid: openid,
         poemId: poemId,
         password: password,

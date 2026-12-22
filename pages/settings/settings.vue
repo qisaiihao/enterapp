@@ -94,6 +94,18 @@
         </view>
       </view>
 
+      <view v-if="isLoggedIn" class="settings-section">
+        <view class="settings-section-title">新手引导</view>
+        <view class="settings-card">
+          <view class="settings-row guide-replay" role="button" @tap="replayCommunity">
+            <text class="settings-row-label">跟乌鸦逛社区</text><text class="settings-row-value">›</text>
+          </view>
+          <view class="settings-row guide-practice" role="button" @tap="practiceWriting">
+            <text class="settings-row-label">练习写诗</text><text class="settings-row-value">›</text>
+          </view>
+        </view>
+      </view>
+
       <view class="settings-section">
         <view class="settings-section-title">关于</view>
         <view class="settings-card">
@@ -171,6 +183,7 @@
 </template>
 
 <script>
+import { replayCommunity } from '@/mixins/communityGuide.js';
 import { versionName } from '@/manifest.json';
 import AppDialog from '@/components/overlay/AppDialog.vue';
 import { openPrivacyPolicy, openUserAgreement } from '@/utils/privacyConsent.js';
@@ -246,6 +259,10 @@ export default {
     }
   },
   methods: {
+    replayCommunity,
+    practiceWriting() {
+      uni.navigateTo({ url: '/pages-publish/add/add?practice=1' });
+    },
     // #ifdef H5 || APP-PLUS || APP-HARMONY
     onLikeIconModeChange(mode) {
       if (!setLikeIconMode(mode)) {

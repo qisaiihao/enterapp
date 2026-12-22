@@ -27,6 +27,7 @@
             <view
                 class="tab-bar-item"
                 :class="{
+                    ['guide-tab-' + index]: true,
                     'tab-bar-item--selected': selected === index,
                     'tab-bar-item--left': isLeftDock,
                     'tab-bar-item--sidebar': navMode === 'sidebar'

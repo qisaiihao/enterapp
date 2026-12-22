@@ -3,7 +3,7 @@
         <text class="poem-layout-label">卡片排版</text>
         <view class="poem-layout-options">
             <button class="poem-layout-option" :class="{ 'is-selected': !vertical }" :aria-pressed="!vertical" @tap.stop="$emit('change', false)">横排</button>
-            <button class="poem-layout-option" :class="{ 'is-selected': vertical }" :aria-pressed="vertical" @tap.stop="$emit('change', true)">竖排</button>
+            <button class="poem-layout-option guide-vertical" :class="{ 'is-selected': vertical }" :aria-pressed="vertical" @tap.stop="$emit('change', true)">竖排</button>
         </view>
     </view>
 </template>

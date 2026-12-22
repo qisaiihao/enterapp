@@ -1,6 +1,6 @@
 <view class="tab-bar" style="{{tabBarStyle}}">
   <view 
-    class="tab-bar-item"
+    class="tab-bar-item guide-tab-{{index}} {{guideTarget != null && guideTarget !== index ? 'guide-dim' : ''}}"
     wx:for="{{list}}"
     wx:key="index"
     data-index="{{index}}"

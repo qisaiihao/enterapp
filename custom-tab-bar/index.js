@@ -50,6 +50,7 @@ function readThemeState() {
 
 Component({
   data: {
+    guideTarget: null,
     selected: 0,
     hasNewActivity: false,
     lastTapTime: 0,

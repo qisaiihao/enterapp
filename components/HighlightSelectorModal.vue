@@ -13,6 +13,10 @@
                 <view class="highlight-modal-close" @tap="onClose">×</view>
             </view>
             
+            <view v-if="practice" class="practice-lines">
+                <text>我喜欢最后两行。你呢？选一到三行，再点底部确认。</text>
+                <text class="practice-skip" @tap.stop="$emit('skip')">跳过</text>
+            </view>
             <!-- 内容选择区域 -->
             <scroll-view class="highlight-content-wrapper" scroll-y="true" :show-scrollbar="false">
                 <view class="highlight-content-display">
@@ -43,8 +47,9 @@
 <script>
 export default {
     name: 'HighlightSelectorModal',
-    emits: ['close', 'update', 'confirm'],
+    emits: ['close', 'update', 'confirm', 'skip'],
     props: {
+        practice: Boolean,
         show: {
             type: Boolean,
             default: false
@@ -153,6 +158,8 @@ export default {
 </script>
 
 <style scoped>
+.practice-lines { display:flex; align-items:center; padding: 18px; gap: 12px; background:#fffcf4; color:#292920; font-size:15px; line-height:23px; }
+.practice-skip { flex-shrink:0; padding:8px; color:#765128; }
 /* 高光选择全屏弹窗样式 */
 .highlight-selection-modal {
     position: fixed;

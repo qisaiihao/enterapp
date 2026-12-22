@@ -229,10 +229,13 @@
         </view>
 
     </view>
+    <GuideSpot v-if="communityStep" :step="communityStep" @next="advanceCommunity" @skip="dismissCommunity()" />
     <app-overlay-host />
 </template>
 
 <script>
+import GuideSpot from '@/components/GuideSpot.vue';
+import communityGuide from '@/mixins/communityGuide.js';
 import AppMotion from '@/components/overlay/AppMotion.vue';
 // 组件导入
 import skeleton from '@/components/skeleton/skeleton';
@@ -296,7 +299,7 @@ function hydrateFeedImages(vm, key = 'postList', start = 0, count = PAGE_SIZE) {
 }
 
 export default {
-    components: { AppMotion,
+    components: { AppMotion, GuideSpot,
         skeleton,
         pageTabs,
         PostItem,
@@ -307,7 +310,7 @@ export default {
         AppTabBar
         // #endif
     },
-    mixins: [postGalleryMixin],
+    mixins: [postGalleryMixin, communityGuide],
     data() {
         let showNormalPostsOnly = false;
         try {

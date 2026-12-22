@@ -55,7 +55,7 @@
                 <view class="sidebar-item" @tap="navigateToPortfolio">
                     <text>作品集</text>
                 </view>
-                <view class="sidebar-item" @tap="navigateToDraftBox">
+                <view class="sidebar-item guide-menu-item" @tap="navigateToDraftBox">
                     <text>草稿箱</text>
                 </view>
                 <view class="sidebar-item" @tap="navigateToSettings">
@@ -67,7 +67,7 @@
                 <view class="sidebar-item" @tap="navigateToContact">
                     <text>联系我们</text>
                 </view>
-                <view class="sidebar-item" @tap="navigateToCollage">
+                <view class="sidebar-item guide-menu-item" @tap="navigateToCollage">
                     <text>拼贴诗</text>
                 </view>
                 <view class="sidebar-item" @tap="navigateToBlockedUsers">

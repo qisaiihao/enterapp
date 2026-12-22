@@ -169,7 +169,7 @@ async function wechatLogin(db, wxid) {
     const now = new Date();
     const user = { _openid: wxid, wechatOpenId: wxid, poemId, nickName: '微信用户', avatarUrl: '',
       signature: '', isPhoneVerified: false, phoneNumber: '', showGrowthStats: false,
-      profileCompleted: false, createdAt: now, updatedAt: now, bio: '', occupation: '',
+      profileCompleted: false, newUserGuide: 'community', createdAt: now, updatedAt: now, bio: '', occupation: '',
       region: '', followingCount: 0, fansCount: 0, likesCount: 0, postsCount: 0 };
     await userRef.set({ data: user });
     await linkRef.set({ data: { userId: newId, updatedAt: now } });

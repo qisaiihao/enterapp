@@ -9,6 +9,7 @@
       <activity-notice-carousel :notices="displayNoticeItems" :active="isPageActive" @select="openNotice" />
 
       <activity-category-bar
+        ref="categories"
         :categories="activityCategories"
         :active-value="activeCategory"
         @change="handleCategoryChange"
@@ -45,10 +46,13 @@
     <app-tab-bar ref="customTabBar" />
     <!-- #endif -->
   </view>
+    <GuideSpot v-if="communityStep" :step="communityStep" @next="advanceCommunity" @skip="dismissCommunity()" />
     <app-overlay-host />
 </template>
 
 <script>
+import GuideSpot from '@/components/GuideSpot.vue';
+import communityGuide from '@/mixins/communityGuide.js';
 // #ifndef MP-WEIXIN
 import AppTabBar from '@/custom-tab-bar/index.vue';
 // #endif
@@ -66,7 +70,9 @@ import { openActivityNoticeLink } from '@/utils/activityNoticeLink.js';
 const MARKET_PAGE = '/pages-content/market/market';
 
 export default {
+  mixins: [communityGuide],
   components: {
+    GuideSpot,
     // #ifndef MP-WEIXIN
     AppTabBar,
     // #endif

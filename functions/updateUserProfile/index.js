@@ -68,6 +68,19 @@ exports.main = async (event = {}, context = {}) => {
   if (event.action === 'getPasswordStatus' || event.action === 'updatePassword') {
     return handlePasswordAction(database, openid, event);
   }
+  if (event.action === 'advanceGuide') {
+    // 只有实际开始这一段的设备能领取，旧账号没有 newUserGuide 字段。
+    const users = database.collection('users');
+    const transitions = { start: { community: 'invite' }, later: { invite: 'write' }, practice: { invite: 'done', write: 'done' } };
+    const steps = transitions[event.step];
+    if (!steps) return { success: false };
+    for (const [from, to] of Object.entries(steps)) {
+      const result = await users.where({ _openid: openid, newUserGuide: from }).update({ data: { newUserGuide: to } });
+      if (result.stats?.updated || result.updated) return { success: true, from, stage: to };
+    }
+    const current = await users.where({ _openid: openid }).field({ newUserGuide: true }).limit(1).get();
+    return { success: true, stage: current.data[0]?.newUserGuide || 'done' };
+  }
   // 密码只能经专用流程写入，普通资料保存不能跳过原密码检查。
   if (['password', 'passwordHash', 'passwordSalt', 'newPassword', 'oldPassword'].some(key =>
     Object.prototype.hasOwnProperty.call(event, key))) {
