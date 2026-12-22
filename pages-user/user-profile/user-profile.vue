@@ -225,6 +225,9 @@
                     @navigate-to-post="navigateToPostDetail"
                     @retry="loadTimelineData"
                 />
+                <view v-if="timelineCursor && !timelineError" class="loading-tip" @tap="loadTimelineData">
+                    <text>{{ timelineLoading ? '正在加载…' : '查看更早的作品' }}</text>
+                </view>
             </view>
 
             <!-- 他人收藏 -->
@@ -375,7 +378,7 @@
 </template>
 
 <script>
-import { getUserProfileFirstPage, getUserPosts, getUserPortfolios, getUserFavorites, invalidateUserInfo, invalidateUserPosts, invalidateUserPortfolios, invalidateUserFavorites } from '@/api-cache/user-profile.js';
+import { getUserProfileFirstPage, getUserTimelinePage, getUserPosts, getUserPortfolios, getUserFavorites, invalidateUserInfo, invalidateUserPosts, invalidateUserPortfolios, invalidateUserFavorites } from '@/api-cache/user-profile.js';
 import { hydrateTempUrls, warmTempUrlsFromPosts } from '../../_utils/hydrate-temp-urls';
 import { groupPostsByMonth, processPostsForTimeline, formatMonthLabel, formatDateLabel, toggleMonthCollapse } from '@/utils/timeline.js';
 import { calcBookHeight, calcShelfLineWidth } from '@/utils/bookLayout.js';
@@ -533,6 +536,8 @@ export default {
             // 时间轴相关数据
             timelinePosts: [],
             timelineGroups: {},
+            timelineCursor: null,
+            timelineLoaded: false,
             timelineLoading: false,
             timelineError: false,
             collapsedMonths: {}, // 存储每个月份的折叠状态
@@ -652,6 +657,8 @@ export default {
             favoritesHasEverLoaded: false,
             timelinePosts: [],
             timelineGroups: {},
+            timelineCursor: null,
+            timelineLoaded: false,
             collapsedMonths: {},
             timelineError: false,
             growthStats: {
@@ -667,6 +674,9 @@ export default {
     },
     onReachBottom: function () {
         switch (this.currentTab) {
+            case 'portfolio':
+                if (this.timelineCursor && !this.timelineError) return this.loadTimelineData();
+                break;
             case 'posts':
                 if (!this.hasMore || this.isLoading) return;
                 this.loadUserPosts();
@@ -933,7 +943,7 @@ export default {
                         pending.push(this.loadUserPortfolios());
                     }
                     // 加载时间轴数据
-                    if (this.timelinePosts.length === 0 && !this.timelineLoading) {
+                    if (!this.timelineLoaded && !this.timelineLoading) {
                         pending.push(this.loadTimelineData());
                     }
                     break;
@@ -1324,64 +1334,30 @@ export default {
             });
         },
 
-        // 独立加载时间轴数据
-        loadTimelineData: function () {
+        async loadTimelineData() {
+            if (this.timelineLoading || (this.timelineLoaded && !this.timelineCursor)) return;
             const request = this.beginGuardedRequest('timelineLoadToken');
-            this.setData({
-                timelineLoading: true,
-                timelineError: false
-            });
-
-            const targetUserId = request.targetUserId;
-
-            if (!targetUserId) {
-                this.setData({
-                    timelineLoading: false,
-                    timelineError: true
+            this.setData({ timelineLoading: true, timelineError: false });
+            try {
+                const { posts, nextCursor } = await getUserTimelinePage({
+                    userId: request.targetUserId, cursor: this.timelineCursor, context: this
                 });
-                return;
+                if (!this.isGuardedRequestCurrent('timelineLoadToken', request)) return;
+                // 跨页的同一天只显示一个日期，合并月份时沿用用户的折叠状态。
+                const byId = new Map(this.timelinePosts.map(post => [post._id, post]));
+                for (const post of posts) byId.set(post._id, post);
+                const timelinePosts = processPostsForTimeline(Array.from(byId.values()));
+                this.setData({
+                    timelinePosts,
+                    timelineGroups: groupPostsByMonth(timelinePosts),
+                    timelineCursor: nextCursor,
+                    timelineLoaded: true,
+                    timelineLoading: false
+                });
+            } catch (error) {
+                if (!this.isGuardedRequestCurrent('timelineLoadToken', request)) return;
+                this.setData({ timelineLoading: false, timelineError: true });
             }
-
-            // 通过 API 层加载，页面不再解析 res.result 协议
-            return getUserPosts({
-                userId: targetUserId,
-                page: 0,
-                pageSize: 1000,
-                context: this
-            }).then((allPosts) => {
-                if (!this.isGuardedRequestCurrent('timelineLoadToken', request)) {
-                    return;
-                }
-                const posts = Array.isArray(allPosts) ? allPosts : [];
-
-                // 只筛选原创诗歌类型的帖子
-                const originalPoemPosts = posts.filter(post => post.isPoem === true && post.isOriginal === true);
-
-                // 格式化时间
-                originalPoemPosts.forEach(post => {
-                    if (post.createTime) {
-                        post.formattedCreateTime = this.formatTime(post.createTime);
-                    }
-                });
-
-                // 使用工具函数处理数据
-                const processedPosts = processPostsForTimeline(originalPoemPosts);
-
-                this.setData({
-                    timelinePosts: processedPosts,
-                    timelineGroups: groupPostsByMonth(processedPosts),
-                    timelineLoading: false,
-                    timelineError: false
-                });
-            }).catch((err) => {
-                if (!this.isGuardedRequestCurrent('timelineLoadToken', request)) {
-                    return;
-                }
-                this.setData({
-                    timelineLoading: false,
-                    timelineError: true
-                });
-            });
         },
 
         onImageError: function (e) {

@@ -60,6 +60,17 @@ export async function getUserPosts({ userId, page = 0, pageSize = 10, context },
   );
 }
 
+export async function getUserTimelinePage({ userId, cursor, context }) {
+  const result = await callCloudAndUnwrap(
+    'getUserProfile',
+    { userId, timeline: true, cursor },
+    { pageTag: 'user-profile:timeline', context, injectOpenId: true },
+    '获取创作时间轴失败'
+  );
+  if (!Array.isArray(result.posts) || result.nextCursor === undefined) throw new Error('时间轴数据不完整');
+  return result;
+}
+
 export function getUserProfileFirstPage({ userId, pageSize, context }) {
   // 帖子优先注册加载器。两份缓存都需更新时复用同一个响应，帖子命中时只补资料。
   const firstPage = {};
