@@ -60,12 +60,12 @@ function esModule(file, globals, names) {
 }
 
 (async () => {
-  const names = ['getPostList', 'getHotFeed', 'getFollowingPosts', 'getDiscussionPosts', 'getRecommendationFeed'];
+  const names = ['getPostList', 'getHotFeed', 'getFollowingPosts', 'getDiscussionPosts', 'getRecommendationFeed', 'searchPosts'];
   for (const name of names) {
     const b = backend(name);
     for (const rawImages of [undefined, true, false]) {
       const before = b.count();
-      const result = await b.run({ limit: 10, ...(rawImages === undefined ? {} : { rawImages }) }, {});
+      const result = await b.run({ limit: 10, ...(name === 'searchPosts' ? { keyword: 'test' } : {}), ...(rawImages === undefined ? {} : { rawImages }) }, {});
       assert.equal(result.success, true, `${name}: ${JSON.stringify(result)}`);
       assert.ok(result.posts.length, `${name} fixture reaches the image branch`);
       assert.equal(result.posts[0].authorAvatar, rawImages === true ? sourceId : 'https://server.example/image.png', name);
@@ -91,6 +91,10 @@ function esModule(file, globals, names) {
   await Promise.all([protocol.resolveCloudPostImages('getPostList', first), protocol.resolveCloudPostImages('getHotFeed', second)]);
   assert.equal(batches, 1);
   await hydrate.hydrateTempUrls(first.result.posts); assert.equal(batches, 1);
+  const searchResponse = { result: { success: true, posts: [image()] } };
+  await protocol.resolveCloudPostImages('searchPosts', searchResponse);
+  assert.equal(searchResponse.result.posts[0].authorAvatar, 'https://client.example/1/shared.png');
+  assert.equal(batches, 1, '搜索命中首页缓存后无需重新换链');
   assert.equal(first.result.posts[0].imageUrls[1], 'https://public.example/a.png');
   generation = 2; urls.invalidate(sourceId);
   const persisted = JSON.parse(JSON.stringify(first.result.posts));
@@ -102,6 +106,7 @@ function esModule(file, globals, names) {
   assert.equal(persisted[0].authorAvatar, 'https://new.example/avatar.png', 'changed images never revert to saved sources');
   await hydrate.hydrateTempUrls([null, {}, undefined]);
   const request = {}; protocol.prepareCloudPostImages('getPostList', request); assert.equal(request.rawImages, true);
+  const search = {}; protocol.prepareCloudPostImages('searchPosts', search); assert.equal(search.rawImages, true);
   const rollback = { rawImages: false }; protocol.prepareCloudPostImages('getPostList', rollback); assert.equal(rollback.rawImages, false);
   const unrelated = {}; protocol.prepareCloudPostImages('getFontFile', unrelated); assert.equal(unrelated.rawImages, undefined);
   const loginClientInfo = esModule('utils/loginClientInfo.js', {}, ['isLoginAuditRequest', 'collectLoginClientInfo']);
@@ -211,5 +216,5 @@ function esModule(file, globals, names) {
   assert.equal(previews.pop().current, 'https://backup.example/post_images/photo_original.jpg');
   assert.equal(media.mediaSource('https://other.example/user_avatars/example.jpg'), 'https://other.example/user_avatars/example.jpg');
   changeNetwork({ isConnected: false });
-  console.log('[test-post-image-links] PASS: five real endpoints, 1.7.0 HTTPS compatibility, raw opt-in, shared batches, reuse, renewal, cached profile original previews, lookup retry and clicked-image selection');
+  console.log('[test-post-image-links] PASS: six real endpoints, 1.7.0 HTTPS compatibility, raw opt-in, shared batches, reuse, renewal, cached profile original previews, lookup retry and clicked-image selection');
 })().catch(error => { console.error(error); process.exitCode = 1; });
