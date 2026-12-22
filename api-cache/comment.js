@@ -57,6 +57,8 @@ function submitComment(commentData, options = {}) {
   return callCloudAndUnwrap(
     'addComment',
     {
+      requestId: commentData.requestId,
+      retry: !!commentData.retry,
       postId,
       content: content ? content.trim() : '',
       imageUrls,

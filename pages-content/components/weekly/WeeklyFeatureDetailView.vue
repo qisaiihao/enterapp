@@ -1126,6 +1126,7 @@ export default {
       const localOrder = ++this.commentSequence;
       const draft = {
         _id: 'weekly-pending-' + localOrder,
+        requestId: 'weekly-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2),
         localOrder,
         postId,
         userId,
@@ -1165,7 +1166,7 @@ export default {
       let result;
       try {
         const [images, detail] = await Promise.all([
-          this.uploadCommentImages(draft),
+          draft.uploaded || this.uploadCommentImages(draft),
           post.isAnonymous == null ? getPostDetail(postId, { silent: true, pageTag: 'weekly-feature-detail' }) : null
         ]);
         if (post.isAnonymous == null) {
@@ -1173,7 +1174,10 @@ export default {
           isAnonymous = !!detail.post.isAnonymous;
         }
         if (userId !== getCurrentUserId(this)) return this.removeCommentDraft(_id);
+        const retry = !!draft.uploaded;
+        draft.uploaded = images;
         result = await submitComment({
+          requestId: draft.requestId, retry,
           postId, content, parentId, replyToAuthorName, isAnonymous, images
         }, { pageTag: 'weekly-feature-detail', silent: true });
         if (!result || result.success === false || result.reviewQueued) {

@@ -146,6 +146,34 @@ async function mediaAndReview() {
   assert.deepEqual(counts, []);
 }
 
+async function retryAfterLostResponse() {
+  const { vm, send, calls, uploads } = fixture();
+  const first = send('丢失响应', null, [{ originalPath: 'photo.jpg', previewUrl: 'photo.jpg' }]);
+  uploads[0].resolve('cloud://photo');
+  await drain();
+  const key = calls[0].data.requestId;
+  assert.ok(key);
+  calls[0].reject(new Error('lost response'));
+  await first;
+  const retry = vm.onSubmitComment();
+  await drain();
+  assert.equal(uploads.length, 1);
+  assert.equal(calls[1].data.requestId, key);
+  assert.equal(calls[1].data.retry, true);
+  calls[1].resolve({ success: true, replayed: true, comment: row('confirmed') });
+  await retry;
+  assert.equal(vm.commentCount, 3);
+  const second = send('相同内容');
+  await drain();
+  calls[2].reject(new Error('lost response'));
+  await second;
+  const edited = send('修改后重新提交');
+  await drain();
+  assert.notEqual(calls[2].data.requestId, calls[3].data.requestId);
+  calls[3].resolve({ success: true, comment: row('edited') });
+  await edited;
+}
+
 async function previewRace() {
   const { vm, calls, saved, remove, counts } = fixture({ initial: [row('a')], count: 5, partial: true });
   const old = vm.getComments('p');
@@ -222,7 +250,7 @@ async function lateFeedback() {
 }
 
 (async () => {
-  for (const test of [concurrent, nestedWrites, mediaAndReview, previewRace, isolation, lateFeedback]) {
+  for (const test of [concurrent, nestedWrites, mediaAndReview, retryAfterLostResponse, previewRace, isolation, lateFeedback]) {
     await test();
     console.log('PASS optimistic comments:', test.name);
   }
