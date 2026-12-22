@@ -91,13 +91,18 @@ async function feed() {
   const noVotes = await reads('getPostList', tables, 'votes_log.get').run({ ...args, limit: 5 });
   assert.equal(noVotes.posts[0].authorSignature, '/signature.png');
   assert.equal(noVotes.posts[0].isVoted, false);
-  const many = Array.from({ length: 1000 }, (_, i) => ({
-    _openid: 'viewer', type: 'post', postId: 'old-' + i, createTime: new Date(2028, 1, 1)
-  }));
-  const heavy = reads('getPostList', { ...tables, votes_log: [...many, ...tables.votes_log] });
-  const older = await heavy.run(args);
-  assert.equal(older.posts[0].isVoted, true, '超过 1000 条仍要读本页的真实点赞状态');
-  assert.deepEqual(heavy.calls.filter(c => c.name === 'votes_log').map(c => c.op), ['aggregate', 'get']);
+  for (const size of [1000, 3000]) {
+    const history = Array.from({ length: size }, (_, i) => ({
+      _openid: 'viewer', type: 'post', postId: 'old-' + i, createTime: new Date(2028, 1, 1)
+    }));
+    const heavy = reads('getPostList', { ...tables, votes_log: [...history, ...tables.votes_log] });
+    const older = await heavy.run(args);
+    assert.equal(older.posts[0].isVoted, true, '仍要保留历史第一条点赞的真实状态');
+    assert.deepEqual(heavy.calls.filter(c => c.name === 'votes_log').map(c => c.op),
+      size === 1000 ? ['aggregate'] : ['aggregate', 'get']);
+    const hot = heavy.calls.find(c => c.name === 'posts' && c.stages.some(([op, s]) => op === 'sort' && s.votes));
+    assert.equal(JSON.stringify(hot.stages).split('"old-42"').length, 2, '两种帖子结构共用一份排除列表');
+  }
 }
 
 async function followingBar() {
@@ -127,7 +132,7 @@ async function oldVotes() {
     _id: 't' + i, _openid: 'author', votes: 100 - i, createTime: new Date(2026, 9, 28 - i)
   }));
   const args = { homeRanking: true, homeMix: true, rawImages: true };
-  for (const n of [0, 1000, 1001, 2367]) {
+  for (const n of [0, 1000, 1001, 2367, 3000, 3001, 4200]) {
     const votes_log = Array.from({ length: n }, (_, i) => ({
       _openid: 'viewer', type: 'post', postId: i === 0 ? 't6' : i === 1 ? 't0' : 'past-' + i,
       createTime: new Date(2025, 0, 1, 0, i)
@@ -142,7 +147,7 @@ async function oldVotes() {
       if (n) assert.ok(!result.posts.some(post => post._id === 't6'), '历史点赞不得入选高赞或随机位');
     }
   }
-  const failed = await reads('getPostList', { ...tables, posts: pool, votes_log: Array.from({ length: 1001 }, (_, i) =>
+  const failed = await reads('getPostList', { ...tables, posts: pool, votes_log: Array.from({ length: 3001 }, (_, i) =>
     ({ _openid: 'viewer', type: 'post', postId: 'past-' + i })) }, 'votes_log.get').run(args);
   assert.deepEqual(Array.from(failed.posts, post => post._id), pool.slice(0, 10).map(post => post._id));
 }
@@ -343,6 +348,49 @@ async function eventBatch() {
   assert.equal(retry.ok, 1, '较短的重复浏览已被原记录覆盖');
 }
 
+async function legacyMedia() {
+  const scope = {
+    module: {}, setTimeout(fn, ms) { scope.fire = fn; scope.ms = ms; return 1; },
+    clearTimeout(id) { if (id) scope.fire = null; }
+  };
+  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../functions/_shared/posts/feed-media.js'), 'utf8'), scope);
+  const resolve = scope.module.exports;
+  const post = () => ({ authorAvatar: 'cloud://a', authorSignature: 'cloud://s',
+    imageUrls: ['cloud://p'], originalImageUrls: [], imageUrl: 'cloud://p' });
+  const success = { fileList: ['a', 's', 'p'].map(id => ({ fileID: 'cloud://' + id, status: 0, tempFileURL: 'https://' + id })) };
+  const ok = post();
+  await resolve({ getTempFileURL: async ({ fileList }) => {
+    assert.equal(fileList.length, 3);
+    return success;
+  } }, [ok], {}, 1000, true);
+  assert.deepEqual([ok.authorAvatar, ok.authorSignature, ok.imageUrls[0], ok.imageUrl], ['https://a', 'https://s', 'https://p', 'https://p']);
+  assert.equal(scope.ms, 800);
+  assert.equal(scope.fire, null);
+  const slow = post(), timing = {};
+  let finish;
+  const task = resolve({ getTempFileURL: () => new Promise(fn => { finish = fn; }) }, [slow], timing, 125, false);
+  assert.equal(scope.ms, 125);
+  scope.fire();
+  await task;
+  finish(success);
+  await tick();
+  assert.equal(timing.mediaTimeout, true);
+  assert.equal(slow.authorAvatar, '/static/images/avatar.png');
+  assert.equal(slow.authorSignature, '');
+  assert.equal(slow.imageUrl, 'cloud://p');
+  const late = post(), noTime = {};
+  let calls = 0;
+  await resolve({ getTempFileURL() { calls++; } }, [late], noTime, 0, false);
+  assert.equal(calls, 0);
+  assert.equal(noTime.mediaTimeout, true);
+  const failure = post(), error = {};
+  failure.authorAvatar = 'https://existing';
+  await resolve({ getTempFileURL: async () => { throw Error('offline'); } }, [failure], error, 800, true);
+  assert.equal(error.mediaFailed, true);
+  assert.equal(failure.authorAvatar, 'https://existing');
+  assert.equal(failure.imageUrls[0], 'cloud://p');
+}
+
 async function slowRead() {
   const waiting = new Set(), warnings = [];
   const scope = {
@@ -412,7 +460,7 @@ async function indexes() {
 }
 
 (async () => {
-  for (const test of [profileFields, feed, oldVotes, blockVisibility, following, followingPages, followingBar, messages, timeline, pageStats, search, eventBatch, slowRead, indexes]) {
+  for (const test of [profileFields, feed, oldVotes, blockVisibility, following, followingPages, followingBar, messages, timeline, pageStats, search, eventBatch, legacyMedia, slowRead, indexes]) {
     await test();
     console.log('PASS', test.name);
   }

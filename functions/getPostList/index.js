@@ -1,3 +1,6 @@
+const initStarted = Date.now();
+const resolveFeedMedia = require('./_lib/posts/feed-media');
+const watchRead = require('./_lib/posts/slow-read');
 const { createPostsDatabase, withPostResponse } = require('./_lib/posts');
 const { originalPoems, randomPoems } = require('./lib/poem-selection');
 const { rankedHomePosts, mixedHomePosts, randomHomePosts } = require('./lib/home-posts');
@@ -134,7 +137,7 @@ async function checkRateLimit(openid) {
 
 async function getLikedPostIds(db, openid) {
   // 多取一条判断历史是否完整。仅在完整时用这份记录标记本页点赞。
-  const limit = 1000;
+  const limit = 3000;
   try {
     const result = await db.collection('votes_log').aggregate()
       .match({ _openid: openid, type: 'post' })
@@ -179,12 +182,13 @@ async function readPageVotes(openid, posts) {
   }
 }
 
+const initMs = Date.now() - initStarted;
 let firstCall = true;
 exports.main = async (event, context) => {
   const start = Date.now();
   const { excludePostIds, previousPostIds } = event;
   const timings = {
-    first: firstCall, version: String(event.clientVersion || '').slice(0, 32),
+    first: firstCall, initMs: firstCall ? initMs : undefined, version: String(event.clientVersion || '').slice(0, 32),
     page: event.skip ? 'more' : previousPostIds && previousPostIds.length ? 'refresh' : 'first',
     rawImages: event.rawImages === true, ok: false
   };
@@ -248,7 +252,7 @@ exports.main = async (event, context) => {
     async function loadBlockedUsers() {
       const before = Date.now();
       const getBlockedUserIds = require('./_lib/get-blocked-user-ids');
-      blockedUserIds = await getBlockedUserIds(openid, db);
+      blockedUserIds = await watchRead('blocks.list', getBlockedUserIds(openid, db));
       timings.blocksMs = Date.now() - before;
       return blockedUserIds;
     }
@@ -375,12 +379,13 @@ exports.main = async (event, context) => {
       const selectHomePosts = event.homeRandom === true ? randomHomePosts : mixedHomePosts;
       const selectPoems = event.randomPoems === true ? randomPoems : originalPoems;
       const selectPosts = enableHomeMix ? selectHomePosts : selectPoems;
-      posts = await selectPosts(db, feedConditions, {
+      posts = await watchRead('posts.' + timings.mode, selectPosts(db, feedConditions, {
         skip, limit, excludePostIds: excludePostIds || [], previousPostIds,
         timings, loadBlockedUsers,
         async loadLikedPostIds() {
           const historyStart = Date.now();
-          const history = await getLikedPostIds(db, openid);
+          const history = await watchRead('votes.history', getLikedPostIds(db, openid));
+          timings.historySize = history.ids.length;
           timings.historyMs = Date.now() - historyStart;
           timings.history = history.failed ? 'failed' : history.complete ? 'complete' : 'partial';
           if (history.complete) knownVotes = new Set(history.ids);
@@ -389,7 +394,9 @@ exports.main = async (event, context) => {
         async verifyVotes(candidates) {
           const ids = [...new Set(candidates.map(post => post._id))].filter(id => !checkedIds.has(id));
           if (ids.length) {
-            const votes = await readPageVotes(openid, ids.map(_id => ({ _id })));
+            const checkStart = Date.now();
+            const votes = await watchRead('votes.candidates', readPageVotes(openid, ids.map(_id => ({ _id }))));
+            timings.checkMs = (timings.checkMs || 0) + Date.now() - checkStart;
             timings.checks = (timings.checks || 0) + 1;
             if (!votes) {
               timings.votesFailed = true;
@@ -400,7 +407,7 @@ exports.main = async (event, context) => {
           }
           return confirmedVotes;
         }
-      });
+      }));
     } else if (enableHomeRanking) {
       posts = await rankedHomePosts(query, { skip, limit });
     } else if (enableRandomMix) {
@@ -417,7 +424,7 @@ exports.main = async (event, context) => {
         .skip(skip)
         .limit(TIME_ORDERED_COUNT);
       
-      const timeOrderedRes = await timeOrderedQuery.end();
+      const timeOrderedRes = await watchRead('posts.time', timeOrderedQuery.end());
       timeOrderedPosts = timeOrderedRes.list || []; // 使用外层声明的变量
       
       // 2. 获取随机帖子（4个）
@@ -553,7 +560,7 @@ exports.main = async (event, context) => {
         .skip(skip)
         .limit(limit);
       
-      const timeOrderedRes = await timeOrderedQuery.end();
+      const timeOrderedRes = await watchRead('posts.filter', timeOrderedQuery.end());
       posts = timeOrderedRes.list || [];
     }
     
@@ -564,8 +571,8 @@ exports.main = async (event, context) => {
     const enrichStart = Date.now();
     const missingVotes = knownVotes ? [] : posts.filter(post => !checkedIds.has(post._id));
     const [authorSignatureMap, pageVotes] = await Promise.all([
-      readMissingSignatures(posts),
-      readPageVotes(openid, missingVotes)
+      watchRead('users.signatures', readMissingSignatures(posts)),
+      watchRead('votes.page', readPageVotes(openid, missingVotes))
     ]);
     const voterMap = knownVotes || confirmedVotes;
     if (pageVotes) pageVotes.forEach(id => voterMap.add(id));
@@ -623,62 +630,13 @@ exports.main = async (event, context) => {
     }
     
     // --- 优化图片URL转换逻辑 ---
-    const fileIDs = new Set(); // 使用 Set 避免重复 fileID
-    
-    processedPosts.forEach(post => {
-      // 保证 imageUrls、originalImageUrls 一定为数组
+    for (const post of processedPosts) {
       if (!Array.isArray(post.imageUrls)) post.imageUrls = post.imageUrls ? [post.imageUrls] : [];
       if (!Array.isArray(post.originalImageUrls)) post.originalImageUrls = post.originalImageUrls ? [post.originalImageUrls] : [];
-      if (event.rawImages === true) return;
-      
-      // 收集所有需要转换的 fileID
-      const urlsToCheck = [
-        ...post.imageUrls,
-        ...post.originalImageUrls,
-        post.imageUrl,
-        post.originalImageUrl,
-        post.authorAvatar,
-        post.authorSignature, // 添加签名URL
-        post.poemBgImage
-      ].filter(url => typeof url === 'string' && url.startsWith('cloud://'));
-      
-      urlsToCheck.forEach(url => fileIDs.add(url));
-    });
-
-    const mediaStart = Date.now();
-    if (event.rawImages !== true && fileIDs.size > 0) {
-      try {
-        const fileListResult = await cloud.getTempFileURL({ fileList: Array.from(fileIDs) });
-        const urlMap = new Map();
-        
-        fileListResult.fileList.forEach(item => {
-          if (item.status === 0) {
-            urlMap.set(item.fileID, item.tempFileURL);
-          }
-        });
-
-        // 批量转换所有帖子的图片URL
-        processedPosts.forEach(post => {
-          const convertUrl = (url) => urlMap.get(url) || url;
-          
-          if (post.imageUrl) post.imageUrl = convertUrl(post.imageUrl);
-          if (post.originalImageUrl) post.originalImageUrl = convertUrl(post.originalImageUrl);
-          if (post.authorAvatar) post.authorAvatar = convertUrl(post.authorAvatar);
-          if (post.authorSignature) post.authorSignature = convertUrl(post.authorSignature); // 转换签名URL
-          if (post.poemBgImage) post.poemBgImage = convertUrl(post.poemBgImage);
-          
-          if (Array.isArray(post.imageUrls)) {
-            post.imageUrls = post.imageUrls.map(convertUrl);
-          }
-          if (Array.isArray(post.originalImageUrls)) {
-            post.originalImageUrls = post.originalImageUrls.map(convertUrl);
-          }
-        });
-      } catch (fileError) {
-        timings.mediaFailed = true;
-      }
     }
 
+    const mediaStart = Date.now();
+    if (event.rawImages !== true) await resolveFeedMedia(cloud, processedPosts, timings, 800, true);
     timings.mediaMs = Date.now() - mediaStart;
     timings.posts = processedPosts.length;
     timings.ok = true;

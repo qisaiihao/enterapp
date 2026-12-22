@@ -1,9 +1,10 @@
 'use strict';
 
+const watchRead = require('../_lib/posts/slow-read');
 const NORMAL_POST_BOOST_MS = 24 * 60 * 60 * 1000;
 
 async function rankedHomePosts(query, { skip = 0, limit }) {
-  const result = await query.addFields({
+  const result = await watchRead('posts.rank', query.addFields({
     homeSortTime: {
       $add: [
         { $ifNull: ['$createTime', new Date(0)] },
@@ -17,7 +18,7 @@ async function rankedHomePosts(query, { skip = 0, limit }) {
         ] }
       ]
     }
-  }).sort({ homeSortTime: -1, createTime: -1, _id: -1 }).skip(skip).limit(limit).end();
+  }).sort({ homeSortTime: -1, createTime: -1, _id: -1 }).skip(skip).limit(limit).end());
   return (result.list || []).map(({ homeSortTime, ...post }) => post);
 }
 
@@ -26,7 +27,7 @@ function validPostIds(ids) {
 }
 
 async function sampleHomePosts(query, { limit }) {
-  const result = await query.sample({ size: limit }).end();
+  const result = await watchRead('posts.sample', query.sample({ size: limit }).end());
   return result.list || [];
 }
 
@@ -36,12 +37,14 @@ function homePostCandidates(db, baseFilter, { limit, excludePostIds, previousPos
   const previous = validPostIds(previousPostIds).slice(0, 10);
   const query = (repeatPreviousOnly = false, extraExcludeIds = []) => {
     const ids = [...new Set(repeatPreviousOnly ? used : [...used, ...previous, ...extraExcludeIds])];
-    const conditions = [baseFilter];
-    if (repeatPreviousOnly) conditions.push({ _id: db.command.in(previous) });
+    // 仅基础条件需要按两种帖子结构展开，排除列表在同一聚合内只发送一份。
+    const posts = db.collection('posts').aggregate().match(baseFilter);
+    const conditions = [];
+    if (repeatPreviousOnly) conditions.push({ _id: { $in: previous } });
     for (let index = 0; index < ids.length; index += 100) {
-      conditions.push({ _id: db.command.nin(ids.slice(index, index + 100)) });
+      conditions.push({ _id: { $nin: ids.slice(index, index + 100) } });
     }
-    return db.collection('posts').aggregate().match({ $and: conditions });
+    return conditions.length ? posts.match({ $and: conditions }) : posts;
   };
   const fillFromPrevious = async (posts, selectPosts) => {
     const missing = size - posts.length;
@@ -96,8 +99,8 @@ async function mixedHomePosts(db, baseFilter, options) {
     const hotSize = hot.length === groups ? 0 : verify ? groups * 4 : groups;
     const sampleSize = verify ? groups * 8 : groups * 4;
     const [ranked, drawn] = await Promise.all([
-      hotSize ? query(false, liked).match({ votes: db.command.gt(0) })
-        .sort({ votes: -1, createTime: -1, _id: -1 }).limit(hotSize).end()
+      hotSize ? watchRead('posts.hot', query(false, liked).match({ votes: db.command.gt(0) })
+        .sort({ votes: -1, createTime: -1, _id: -1 }).limit(hotSize).end())
         .then(result => result.list || [])
         .catch(() => { timings.hotFailed = true; return []; }) : [],
       sampleHomePosts(query(false, liked), { limit: sampleSize })

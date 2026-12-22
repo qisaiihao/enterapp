@@ -565,6 +565,7 @@ export default {
             },
     onHide() {
         this.feedVisible = false;
+        clearTimeout(this._followingPreloadTimer);
         this.showHomeFilterPanel = false;
         this.isInnerSwiperTouching = false;
         if (this._innerSwiperUnlockTimer) {
@@ -574,6 +575,7 @@ export default {
     },
     onUnload: function () {
         this.feedVisible = false;
+        clearTimeout(this._followingPreloadTimer);
         this._feedDisposed = true;
         this._publishedReads = null;
         this._homeFeedRequestId = (this._homeFeedRequestId || 0) + 1;
@@ -596,6 +598,17 @@ export default {
             this._homeReadable = true;
             this.$nextTick(() => {
                 console.log('[home] text-ready', { source, ms: Date.now() - this.pageLoadStartTime });
+                if (!this.feedVisible) return;
+                const viewer = getOpenid();
+                if (!viewer) return;
+                this._followingPreloadTimer = setTimeout(() => {
+                    if (!this.feedVisible || this.swiperCurrent !== 0 || viewer !== getOpenid() ||
+                        this.followingHasEverLoaded || this.followingIsLoading) return;
+                    getFollowingPosts({
+                        pageSize: PAGE_SIZE, context: this, preload: true,
+                        onSource: source => console.log('[following] preload', { source })
+                    }).catch(() => {});
+                }, 600);
             });
         },
         onHomeImageLoad(event) {
@@ -2347,8 +2360,11 @@ export default {
             });
 
             const requestPage = this.followingPage;
+            const startedAt = Date.now();
+            let source;
             getFollowingPosts({
                 page: requestPage,
+                onSource: value => { source = value; },
                 pageSize: PAGE_SIZE,
                 context: this,
                 forceRefresh: forceRefresh,
@@ -2381,6 +2397,11 @@ export default {
                         followingHasEverLoaded: true
                     });
                     hydrateFeedImages(this, 'followingPostList', currentList.length);
+                    if (isInitialLoad) this.$nextTick(() => {
+                        if (requestId === this._followingRequestId && this.swiperCurrent === 1) {
+                            console.log('[following] text-ready', { source, ms: Date.now() - startedAt });
+                        }
+                    });
 
                     console.log('关注页数据加载完成，帖子数量:', processedPosts.length, '累计:', newList.length);
 

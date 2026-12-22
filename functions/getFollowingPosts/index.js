@@ -1,3 +1,5 @@
+const initStarted = Date.now();
+const resolveFeedMedia = require('./_lib/posts/feed-media');
 const { createPostsDatabase, withPostResponse } = require('./_lib/posts');
 const watchRead = require('./_lib/posts/slow-read');
 const cloud = require('wx-server-sdk');
@@ -26,6 +28,7 @@ async function readPageVotes(openid, posts) {
 }
 
 const FOLLOW_BATCH = 100;
+const initMs = Date.now() - initStarted;
 let firstCall = true;
 
 async function readFollowing(openid, author, timing) {
@@ -64,9 +67,9 @@ exports.main = async (event, context) => {
   const limit = Math.max(1, Math.floor(Number(event.limit) || 10));
   const includeTotal = event.includeTotal !== false;
   const start = Date.now();
-  const timing = { first: firstCall, version: String(event.clientVersion || '').slice(0, 32),
+  const timing = { first: firstCall, initMs: firstCall ? initMs : undefined, version: String(event.clientVersion || '').slice(0, 32),
     mode: isPoem ? 'poems' : 'all', author: !!filterByUserId, page: skip ? 'more' : 'first',
-    includeTotal, followReads: 0, ok: false };
+    includeTotal, rawImages: event.rawImages === true, followReads: 0, ok: false };
   firstCall = false;
   async function timed(operation, request) {
     const begin = Date.now();
@@ -133,7 +136,11 @@ exports.main = async (event, context) => {
       };
     });
 
-    if (event.rawImages !== true) await timed('media.urls', enrichCloudUrls(posts));
+    if (event.rawImages !== true) {
+      // 3 秒执行上限内，给序列化和返回正文留出时间。
+      const remainingMs = 2400 - (Date.now() - start);
+      await timed('media.urls', resolveFeedMedia(cloud, posts, timing, remainingMs, false));
+    }
     timing.ok = true;
     timing.posts = posts.length;
     return { success: true, posts, hasMore, ...(includeTotal ? { total: count.total } : {}) };
@@ -144,46 +151,5 @@ exports.main = async (event, context) => {
     console.log('[getFollowingPosts]', JSON.stringify({ ...timing, ms: Date.now() - start }));
   }
 };
-
-// 处理头像URL和签名URL
-async function enrichCloudUrls(list) {
-  // 收集所有需要转换的 cloud:// URLs
-  const fileIDs = new Set();
-  
-  list.forEach(post => {
-    if (post.authorAvatar && post.authorAvatar.startsWith('cloud://')) {
-      fileIDs.add(post.authorAvatar);
-    }
-    if (post.authorSignature && post.authorSignature.startsWith('cloud://')) {
-      fileIDs.add(post.authorSignature);
-    }
-  });
-
-  if (fileIDs.size === 0) {
-    return;
-  }
-
-  try {
-    const tempUrls = await cloud.getTempFileURL({ fileList: Array.from(fileIDs) });
-    const urlMap = new Map();
-
-    tempUrls.fileList.forEach(file => {
-      if (file.status === 0) {
-        urlMap.set(file.fileID, file.tempFileURL);
-      }
-    });
-
-    list.forEach(post => {
-      if (post.authorAvatar && urlMap.has(post.authorAvatar)) {
-        post.authorAvatar = urlMap.get(post.authorAvatar);
-      }
-      if (post.authorSignature && urlMap.has(post.authorSignature)) {
-        post.authorSignature = urlMap.get(post.authorSignature);
-      }
-    });
-  } catch (error) {
-    console.error('处理云文件URL失败:', error);
-  }
-}
 
 exports.main = withPostResponse(exports.main);

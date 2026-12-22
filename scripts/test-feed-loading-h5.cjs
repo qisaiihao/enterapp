@@ -26,6 +26,10 @@ async function main() {
     await page.evaluateOnNewDocument(({ PRIVACY_CONSENT_STORAGE_KEY, PRIVACY_CONSENT_VERSION }) => {
       // 独立的本地测试会话，模拟已完成首次引导的访客。
       localStorage.setItem(PRIVACY_CONSENT_STORAGE_KEY, PRIVACY_CONSENT_VERSION);
+      if (location.search.includes('returning=1')) {
+        const now = Date.now;
+        Date.now = () => now() + 95000;
+      }
       const user = { _openid: 'reader', nickName: '读者', avatarUrl: '/static/images/seed.png' };
       const state = window.feedTest = { calls: [], links: [], ready: {}, discussions: 0 };
       window.__tcbAppInstance = {
@@ -87,6 +91,7 @@ async function main() {
     console.log({ poem, home });
     await page.waitForSelector('.post-item .post-image', { visible: true });
     await page.waitForFunction(() => document.querySelector('.post-image img')?.naturalWidth > 0);
+    assert.equal(await page.evaluate(() => feedTest.calls.includes('following')), false, '首次访问广场不预取关注');
     await page.click('.page-tabs-wrapper .tab-item:nth-child(2)');
     await page.waitForFunction(() => Array.from(document.querySelectorAll('uni-swiper-item')).some(item =>
       item.textContent.includes('关注正文9') && item.querySelector('.end-tip')));
@@ -114,6 +119,15 @@ async function main() {
     assert.equal(links.filter(id => id === 'cloud://signature-original').length, 1);
     assert.equal(links.includes('cloud://avatar-original') || links.includes('cloud://photo-original'), false);
     console.log('PASS H5: text before slow media, late images, retry after failure, no duplicate requests');
+    // 再次打开时，关注缓存和后台刷新窗口都已过期。
+    await page.goto(new URL('?returning=1#/pages/index/index', base).href, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page.waitForFunction(() => document.querySelector('.post-item')?.textContent.includes('home正文0'));
+    await page.waitForFunction(() => feedTest.calls.includes('following'));
+    await page.click('.page-tabs-wrapper .tab-item:nth-child(2)');
+    await page.waitForFunction(() => document.body.innerText.includes('关注正文9'));
+    assert.equal(await page.evaluate(() => feedTest.calls.filter(k => k === 'following').length), 1);
+    assert.deepEqual(errors, []);
+    console.log('PASS H5: returning reader reuses the prefetched following page');
   } catch (error) {
     console.error(errors, await page.evaluate(() => ({ hash: location.hash, state: window.feedTest, text: document.body.innerText.slice(0, 110) })));
     throw error;

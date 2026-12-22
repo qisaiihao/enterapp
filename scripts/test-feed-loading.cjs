@@ -143,6 +143,50 @@ async function testFollowingPagination() {
   }
 }
 
+async function testFollowingPreload() {
+  const { base, clock } = fixture();
+  const gate = deferred(), sources = [];
+  let viewer = 'reader', calls = 0;
+  const { getFollowingPosts } = load('api-cache/following.js', {
+    ...base, getOpenid: () => viewer,
+    async cloudCall() {
+      if (++calls === 2) await gate.promise;
+      return { result: { success: true, posts: [{ _id: 'item' + calls }], hasMore: false } };
+    }
+  }, ['getFollowingPosts']);
+  const preload = () => getFollowingPosts({ preload: true, onSource: source => sources.push(source) });
+  await preload();
+  assert.equal(calls, 0, '未访问过关注页不发请求');
+  await getFollowingPosts();
+  await preload();
+  assert.equal(calls, 1, '有效缓存不再取数');
+  await clock.tick(91000);
+  viewer = 'other';
+  await preload();
+  assert.equal(calls, 1, '不跨账号预取');
+  viewer = 'reader';
+  const pending = preload();
+  await drain();
+  const visible = getFollowingPosts({ onSource: source => sources.push(source) });
+  gate.resolve();
+  await pending;
+  assert.equal((await visible).posts[0]._id, 'item2');
+  assert.deepEqual(sources, ['cache', 'network', 'pending']);
+  assert.equal(calls, 2, '前台复用在途预取');
+  const instance = home({ ...base, getFollowingPosts });
+  Object.assign(instance, { pageLoadStartTime: clock.now(), postList: [{ _id: 'p' }], feedVisible: true,
+    $nextTick: fn => fn(), swiperCurrent: 0 });
+  await clock.tick(91000);
+  instance.markHomeReadable('request');
+  await clock.tick(599);
+  assert.equal(calls, 2);
+  await clock.tick(1);
+  assert.equal(calls, 3);
+  await clock.tick(7 * 86400000);
+  await preload();
+  assert.equal(calls, 3, '预取不延长最近使用记录');
+}
+
 async function testTimeoutAndRetry() {
   for (const [file, name] of [['home-posts', 'getHomePosts'], ['following', 'getFollowingPosts'],
     ['discussion', 'getDiscussionPosts'], ['poems', 'getFollowingPoems']]) {
@@ -181,7 +225,7 @@ async function testTimeoutAndRetry() {
   // 假时钟下悬挂的 Promise 不会保持 Node 进程存活，需要显式检测。
   const watchdog = setTimeout(() => { throw Error('信息流任务没有结算'); }, 10000);
   try {
-    for (const test of [testSelectiveStorage, testLateMedia, testLinkTimeout, testBlockInvalidation, testFollowingPagination, testTimeoutAndRetry]) {
+    for (const test of [testSelectiveStorage, testLateMedia, testLinkTimeout, testBlockInvalidation, testFollowingPagination, testFollowingPreload, testTimeoutAndRetry]) {
       await test();
       console.log('PASS ' + test.name);
     }

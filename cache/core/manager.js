@@ -304,6 +304,9 @@ class NamespaceHandle {
     const isStale = rec && rec.e > 0 && rec.e <= nowTs;
     const isInSWRWindow = isStale && swrMs > 0 && nowTs - rec.e <= swrMs;
 
+    if (opts?.onSource) {
+      opts.onSource(isFresh ? 'cache' : isInSWRWindow ? 'stale' : this._pending.has(key) ? 'pending' : 'network');
+    }
     if (isFresh) {
       rec.la = nowTs;
       return rec.v;

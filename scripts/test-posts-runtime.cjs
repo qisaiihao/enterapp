@@ -10,7 +10,7 @@ const root = path.resolve(__dirname, '..');
 
 // 隔离旧运行时能力，不能删除宿主 Object.fromEntries 来影响测试数据库或 SDK。
 function runtimeLoader(db) {
-  const context = vm.createContext({ Date, process: { env: {} }, console: { log() {}, warn() {}, error() {} } });
+  const context = vm.createContext({ Date, setTimeout, clearTimeout, process: { env: {} }, console: { log() {}, warn() {}, error() {} } });
   vm.runInContext('Object.fromEntries = undefined', context);
   const cache = new Map();
   function load(filename) {
