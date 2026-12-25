@@ -8,7 +8,7 @@
                 </view>
             </view>
             <view class="begin" :class="{ pending: !status }" @tap.stop="advance">
-                <text>{{ status || '···' }}</text>
+                <text>{{ status || (autoOpen ? '加载后自动开启' : '正在加载报告…') }}</text>
             </view>
         </view>
 
@@ -118,7 +118,7 @@ export default {
     props: { year: Number, step: Number, width: Number, height: Number },
     emits: ['turn','restart','next'],
     data: () => ({
-        timelineFont, status: '', report: null, reading: null, signature: '', poster: '', posterFailed: false
+        timelineFont, status: '', autoOpen: false, report: null, reading: null, signature: '', poster: '', posterFailed: false
     }),
     computed: {
         favorites() {
@@ -147,7 +147,7 @@ export default {
             this._run = null;
             this.report = this.reading = this._media = null;
             this.poster = this.status = this.signature = '';
-            this.posterFailed = this._drawing = this._queued = false;
+            this.posterFailed = this._drawing = this.autoOpen = false;
         },
         checkOwner() {
             if (this._run && !this._demo && (!this.current(this._run) || this.status === LOGIN && account())) {
@@ -177,17 +177,21 @@ export default {
                     if (!hasAcceptedPrivacyConsent()) { this.status = RETRY; return; }
                     source = fetchSnapshot(this, owner, this.year);
                 }
-                const [data] = await Promise.all([source, fontManager.ensureFontAvailable('汇文明朝').catch(() => null)]);
+                const font = fontManager.ensureFontAvailable('汇文明朝').catch(() => null);
+                const data = await source;
                 if (!this.current(run)) return this.checkOwner();
                 this.report = markRaw(preparePlayback(data));
                 this.status = OPEN;
-                const art = preloadArt(data).catch(() => ({}));
-                this.$nextTick(() => {
-                    if (this._queued) this.advance();
+                if (this.autoOpen) this.$nextTick(() => {
+                    if (this._run === run && this.autoOpen) this.advance();
                 });
+                const art = preloadArt(data).catch(() => ({}));
                 const media = await Promise.race([art, new Promise(resolve => setTimeout(() => resolve({}), 7500))]);
                 if (!this.current(run)) return;
                 this.signature = media.signature?.path || '';
+                // 文字和署名可先展示，Canvas 绘制仍等待当前页面的字体注册。
+                await font;
+                if (!this.current(run)) return;
                 this._media = media;
                 this._renderTimer = setTimeout(() => this.preparePoster(run), 120);
             } catch (e) {
@@ -213,7 +217,8 @@ export default {
         },
         advance() {
             if (this.reading || this.step === 7) return;
-            if (!this.status) { this._queued = true; return; }
+            if (!this.status) { this.autoOpen = true; return; }
+            this.autoOpen = false;
             if (this.status === LOGIN) {
                 if (hasSession()) return this.start(this._opts);
                 uni.navigateTo({ url: '/pages/login/login' });

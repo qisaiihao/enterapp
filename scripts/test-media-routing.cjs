@@ -36,6 +36,17 @@ function harness(t) {
   return { ...sandbox.api, batches, probes, uni, tick }
 }
 
+test('年度报告签名为空或尚未加载时使用昵称，不发起图片请求', async t => {
+  const m = harness(t)
+  for (const src of ['', undefined, null]) {
+    assert.equal(m.mediaSource(src, 'optional'), '')
+    assert.equal(m.mediaSource(src, 'avatar'), '/static/images/avatar.png')
+    assert.equal(m.mediaSource(src), placeholder)
+  }
+  await m.tick(2000)
+  assert.deepEqual(m.batches, [])
+})
+
 test('活动封面、公告、手写签名与中文诗人目录共用备用线路，保留原始对象名', async t => {
   const m = harness(t)
   const keys = ['activities/covers/1_123.jpg', 'activity-notices/2_456.jpg', 'user_signatures/3_789.png', 'poets/安妮·卡森/author_4.jpg']

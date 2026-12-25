@@ -209,7 +209,7 @@ export function shouldSkipMediaPreload() {
 
 export function mediaSource(src, kind, lazyOwner) {
     const url = primary(src);
-    const state = url && (active(url) || createState(url, storageKey(url)));
+    const state = url ? active(url) || createState(url, storageKey(url)) : null;
     if (state?.key) {
         listenForNetwork();
         if (!state.started && !state.loaded && !offline) {

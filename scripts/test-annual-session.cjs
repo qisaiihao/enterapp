@@ -4,24 +4,23 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { initPreContext, preJs } = require('@dcloudio/uni-cli-shared');
-const { load, deferred, drain } = require('./test-splash-startup.cjs');
+const { load, deferred, drain, fakeTime } = require('./test-splash-startup.cjs');
 
 const a = { _openid: 'a', _id: 'doc-a' };
 const b = { _openid: 'b', _id: 'doc-b' };
 const restored = { _openid: 'a' }; // 修复前 getUserProfile(onlyProfile) 缓存的身份字段
 const lookup = 'getBatchUserProfiles';
 const snapshot = 'getAnnualReport';
-initPreContext('app', {}, 'app-ios');
 
 function annualScript(file) {
   const text = fs.readFileSync(path.join(__dirname, '../pages-content/special-event/annual', file), 'utf8');
   const code = file.endsWith('.vue') ? text.match(/<script>([\s\S]*?)<\/script>/)[1] : text;
   return preJs(code, file).replace(/^import .*$/gm, '').replace('export default ', 'module.exports = ').replace(/^export /gm, '');
 }
-const source = annualScript('source.js');
-const story = annualScript('AnnualStory.vue');
 
 function runtime(initial, options = {}) {
+  initPreContext('app', {}, options.platform || 'app-ios');
+  const clock = fakeTime();
   const calls = [], routes = [], rendered = [];
   const app = { globalData: {} };
   const storage = new Map();
@@ -59,13 +58,16 @@ function runtime(initial, options = {}) {
     return { result: { success: true, part, parts: chunks.length, data: chunks[part] } };
   }
   const scope = vm.createContext({
-    ...state, uni, cloudCall, module: {}, clearTimeout, setTimeout: () => 0,
+    ...state, uni, cloudCall, module: {}, ...clock.globals,
+    ...load('utils/asyncTimeout.js', clock.globals, ['withTimeout']),
     WorkSpread: {}, WritingDays: {}, PoemAppreciation: {}, dateText: String, timelineFont: '',
-    hasAcceptedPrivacyConsent: () => options.consent !== false, fontManager: { ensureFontAvailable: async () => {} },
+    hasAcceptedPrivacyConsent: () => options.consent !== false,
+    fontManager: { ensureFontAvailable: async () => options.font?.promise },
+    makePoster: async () => 'annual.png',
     markRaw: value => value, preparePlayback(data) { rendered.push(data.nickname); return data; }
   });
-  vm.runInContext(source, scope, { filename: 'source.js' });
-  vm.runInContext(story, scope, { filename: 'AnnualStory.vue' });
+  vm.runInContext(annualScript('source.js'), scope, { filename: 'source.js' });
+  vm.runInContext(annualScript('AnnualStory.vue'), scope, { filename: 'AnnualStory.vue' });
   const component = scope.module.exports;
   const page = {
     ...component.data(), ...component.methods, year: 2026, step: 0,
@@ -73,7 +75,47 @@ function runtime(initial, options = {}) {
     $nextTick: fn => fn(),
     $emit(name, step) { this.step = name === 'turn' ? step : 0; }
   };
-  return { page, calls, routes, rendered, setUser, state };
+  return { page, calls, routes, rendered, setUser, state, clock };
+}
+
+async function testAndroidSlowFont() {
+  const font = deferred(), pending = deferred();
+  const { page, clock, calls } = runtime(restored, { platform: 'app-android', waitFor: snapshot, pending, font });
+  const loading = page.start();
+  await drain();
+  page.advance();
+  page.advance();
+  pending.resolve();
+  await clock.tick(500);
+  assert.equal(page.step, 1, '报告返回后立即打开一次，无需等待字体注册');
+  assert.equal(page.report.nickname, 'a');
+  assert.deepEqual(calls.map(([name]) => name), [lookup, snapshot]);
+  await page.preparePoster(page._run);
+  assert.equal(page.poster, '', '字体加载期间不提前绘制海报');
+  font.resolve();
+  await loading;
+  await clock.tick(200);
+  assert.equal(page.poster, 'annual.png');
+  assert.equal(page.step, 1);
+}
+
+async function testAndroidRequestTimeout() {
+  const options = { platform: 'app-android', waitFor: snapshot, pending: deferred() };
+  const { page, clock, calls, rendered } = runtime(a, options);
+  page.start();
+  page.advance();
+  await clock.tick(15000);
+  assert.equal(page.status, '轻触重试', '认证或云端请求没有回调时允许重试');
+  options.waitFor = null;
+  page.advance();
+  await drain();
+  assert.equal(page.status, '轻触开启');
+  page.advance();
+  assert.equal(page.step, 1);
+  options.pending.resolve();
+  await drain();
+  assert.deepEqual(rendered, ['a']);
+  assert.equal(calls.length, 2);
 }
 
 async function testRestoredSession() {
@@ -167,7 +209,8 @@ async function testLateResponses() {
 }
 
 (async () => {
-  for (const test of [testRestoredSession, testInvalidProfiles, testRetryAndGuest, testChangingSession, testLateResponses]) {
+  for (const test of [testRestoredSession, testInvalidProfiles, testRetryAndGuest, testChangingSession, testLateResponses,
+    testAndroidSlowFont, testAndroidRequestTimeout]) {
     await test();
     console.log('PASS', test.name);
   }

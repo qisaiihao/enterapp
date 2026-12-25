@@ -65,11 +65,12 @@
     </view>
 
     <view v-if="!isReadingMode" class="activity-entry-container" :style="activityEntryContainerStyle">
-      <view class="activity-entry-btn">
+      <view class="activity-entry-btn" :role="annualEntryVisible ? 'button' : null"
+        :aria-label="annualEntryVisible ? '打开年度报告' : null" @tap="annualEntryVisible && openSquareBubble()">
         <image v-show="!communityStep" class="activity-entry-icon" src="/static/images/icons/activities.png" mode="aspectFit" />
       </view>
       <SquareSpeechBubble
-        v-if="!communityStep && !isReadingMode && !showFollowingOnly && showSquareBubble"
+        v-if="entryBubbleVisible"
         :text="squareBubble.text"
         @tap="openSquareBubble"
       />
@@ -398,6 +399,12 @@ export default {
     },
     squareBubbleKey() {
       return JSON.stringify([this.squareBubble.text, this.squareBubble.target]);
+    },
+    entryBubbleVisible() {
+      return !this.communityStep && !this.isReadingMode && !this.showFollowingOnly && this.showSquareBubble;
+    },
+    annualEntryVisible() {
+      return this.entryBubbleVisible && this.squareBubble.target === ANNUAL_REPORT_TARGET;
     },
     showSquareBubble() {
       const bubble = this.squareBubble;

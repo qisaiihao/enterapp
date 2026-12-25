@@ -1,7 +1,10 @@
 import { cloudCall } from '@/utils/cloudCall.js';
+import { withTimeout } from '@/utils/asyncTimeout.js';
 import { getAppState, getOpenid } from '@/utils/app-state.js';
 import { prepareSignatureForCard } from '@/utils/shareCanvas.js';
 import fileUrls from '@/cache/core/file-url.js';
+
+const REQUEST_TIMEOUT_MS = 15000;
 
 // 资料与 openid 在启动或切换账号时可能暂时不一致，登录页也会识别已保存的会话。
 export function hasSession() {
@@ -28,9 +31,10 @@ export async function fetchSnapshot(context, owner, year) {
     };
     const call = async (name, data) => {
         checkOwner();
-        const response = await cloudCall(name, { ...data, openid: owner.openid }, {
-            pageTag: 'annual', context, silent: true, timeoutMs: 15000
-        });
+        // SDK 的请求超时不包含调用前等待 CloudBase 登录的时间。
+        const response = await withTimeout(cloudCall(name, { ...data, openid: owner.openid }, {
+            pageTag: 'annual', context, silent: true, timeoutMs: REQUEST_TIMEOUT_MS
+        }), REQUEST_TIMEOUT_MS);
         checkOwner();
         const result = response.result || response;
         if (!result.success) throw new Error(result.code);

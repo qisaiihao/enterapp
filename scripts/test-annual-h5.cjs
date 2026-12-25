@@ -18,6 +18,7 @@ async function run() {
     try {
         page.on('pageerror', err => { console.error(err.message); errors.push(err.message); });
         page.on('console', message => {
+            if (message.text().includes('Unhandled error during execution of render function')) errors.push(message.text());
             if (/^(\[Vue warn\]|.*canvas.*(?:fail|error))/i.test(message.text())) console.log(message.text().slice(0, 230));
         });
         await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
@@ -27,6 +28,7 @@ async function run() {
             if (url.origin === base.origin || ['data:', 'about:', 'blob:'].includes(url.protocol)) request.continue();
             else request.abort();
         });
+        const demo = sample();
         await page.evaluateOnNewDocument(report => {
             const user = { _openid: 'test-author', _id: 'account', nickName: '走河' };
             window.reportTest = { user, report, calls: [], bubbleCalls: [], ready: false,
@@ -62,7 +64,7 @@ async function run() {
                     return { result: { success: true, userInfo: user, posts: [], notices: [], activities: [] } };
                 }
             };
-        }, sample());
+        }, demo);
         await page.goto(base.href + '#/pages/splash/splash', { waitUntil: 'domcontentloaded', timeout: 60000 });
         await page.waitForFunction(() => typeof getCurrentPages === 'function' && getCurrentPages().at(-1)?.$vm?.showPrivacyConsent);
         await page.evaluate(async () => {
@@ -96,6 +98,9 @@ async function run() {
         await page.evaluate(() => uni.navigateBack());
         await page.waitForFunction(() => getCurrentPages().at(-1)?.$vm?.squareBubble?.annualReportReady === false);
         assert.equal(await page.$(bubble), null, '报告正在生成时隐藏气泡');
+        await page.tap('.activity-entry-icon');
+        await sleep(400);
+        assert.equal(await page.evaluate(() => getCurrentPages().at(-1).route), 'pages/poem-square/poem-square');
         await page.evaluate(async () => {
             reportTest.ready = true;
             (await import('/cache/core/manager.js')).default.namespace('square:bubble').delete('config');
@@ -141,6 +146,9 @@ async function run() {
         }
         await page.touchscreen.tap(365, 620);
         await screen(3, '04');
+        const signedCards = await page.$$eval('.colored .tile .sign.name', nodes => nodes.map(n => n.textContent));
+        assert.equal(signedCards.length, demo.total);
+        assert.ok(signedCards.every(name => name === demo.nickname), '没有手写签名时整面诗墙显示昵称');
         await page.tap('.colored .tile');
         await page.waitForSelector('.paper');
         await sleep(420);
@@ -149,7 +157,6 @@ async function run() {
         await page.waitForSelector('.paper', { hidden: true });
         await page.touchscreen.tap(354, 630);
         await screen(4, '05', 1550);
-        const demo = sample();
         const month = demo.cards.filter(card => Number(card.date.slice(5, 7)) === demo.month);
         assert.equal(month.length, demo.peak);
         assert.deepEqual(await page.$$eval('.pairs .poem-name', els => els.map(el => el.textContent)),
@@ -283,6 +290,13 @@ async function run() {
         await page.waitForFunction(() => getCurrentPages().at(-1)?.$vm?.$refs.story?.report?.total === 181);
         assert.equal(await page.evaluate(() => reportTest.calls.length), 5, '返回原创页后可再次看当前账号的报告');
         assert.equal(await page.evaluate(() => reportTest.bubbleCalls.length), configCalls.length, '重复进入复用气泡配置');
+        await page.tap('.event-page .close');
+        await page.waitForSelector(bubble, { visible: true });
+        await sleep(450);
+        await page.tap('.activity-entry-icon');
+        await page.waitForSelector('.cover.active');
+        await page.waitForFunction(() => document.querySelector('.begin')?.innerText.includes('轻触开启'));
+        assert.equal(await page.evaluate(() => reportTest.calls.length), 6, '年度气泡显示时，点击乌鸦也可开启报告');
         // Existing snapshots and poems with no likes both skip the page, in either direction.
         for (const n of [2, 3, 4]) {
             const fixture = sample(n);
