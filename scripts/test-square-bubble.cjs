@@ -56,10 +56,16 @@ async function checkReadState() {
     for (const specifier of node.specifiers) globals[specifier.local.name] = {};
     source = source.slice(0, node.start) + source.slice(node.end);
   }
-  globals.getSquareBubbleConfig = async () => ({ ...config });
+  const bubbleCalls = [];
+  globals.getSquareBubbleConfig = async (_ctx, opts) => {
+    bubbleCalls.push(opts || {});
+    return { ...config };
+  };
   globals.SQUARE_BUBBLE_TARGETS = SQUARE_BUBBLE_TARGETS;
   globals.ANNUAL_REPORT_TARGET = ANNUAL_REPORT_TARGET;
   globals.activityBadge = { markActivitySeen() { activityVisits++; } };
+  globals.invalidatePostList = () => {};
+  globals.invalidateFollowingPoems = () => {};
   vm.runInNewContext(source.replace('export default', 'module.exports ='), globals);
   const page = globals.module.exports;
   function newPage() {
@@ -71,7 +77,13 @@ async function checkReadState() {
   let instance = newPage();
   assert.equal(instance.showSquareBubble, false, '加载配置前不闪现气泡');
   await instance.loadSquareBubble();
+  assert.equal(bubbleCalls.at(-1).forceRefresh, false, '普通加载使用 5 分钟缓存');
   assert.equal(instance.showSquareBubble, true, '首次显示未读气泡');
+  instance.getIndexData = cb => cb && cb();
+  globals.uni.stopPullDownRefresh = () => {};
+  page.onPullDownRefresh.call(instance);
+  await Promise.resolve();
+  assert.equal(bubbleCalls.at(-1).forceRefresh, true, '下拉刷新强制跳过气泡缓存');
   instance.openSquareBubble();
   instance.openSquareBubble();
   assert.deepEqual(navigations, ['/pages-content/weekly-home/weekly-home'], '点击仍然跳转，连续点击不重复导航');
@@ -138,6 +150,32 @@ async function checkReadState() {
   instance.openSquareBubble();
   await instance.loadSquareBubble();
   assert.equal(instance.showSquareBubble, false, '存储异常不阻断跳转，本次会话仍保持隐藏');
+
+  // 管理员气泡页打开时必须跳过 5 分钟缓存拉取线上真实状态。
+  const adminCalls = [];
+  let adminSource = fs.readFileSync(path.join(root, 'pages-admin/square-bubble-management/square-bubble-management.vue'), 'utf8')
+    .match(/<script>([\s\S]*?)<\/script>/)[1];
+  const adminImports = parse(adminSource, { sourceType: 'module' }).program.body.filter(node => node.type === 'ImportDeclaration');
+  const adminGlobals = { module: { exports: {} }, console, uni: { showToast() {} } };
+  for (const node of adminImports.reverse()) {
+    for (const specifier of node.specifiers) adminGlobals[specifier.local.name] = {};
+    adminSource = adminSource.slice(0, node.start) + adminSource.slice(node.end);
+  }
+  adminGlobals.SQUARE_BUBBLE_TARGETS = SQUARE_BUBBLE_TARGETS;
+  adminGlobals.ANNUAL_REPORT_TARGET = ANNUAL_REPORT_TARGET;
+  adminGlobals.refreshAdminStatus = async () => true;
+  adminGlobals.getSquareBubbleConfig = async (_ctx, opts) => {
+    adminCalls.push(opts || {});
+    return { enabled: true, text: '线上最新气泡', target: ANNUAL_REPORT_TARGET };
+  };
+  vm.runInNewContext(adminSource.replace('export default', 'module.exports ='), adminGlobals);
+  const adminPage = adminGlobals.module.exports;
+  const adminVm = adminPage.data();
+  for (const [name, method] of Object.entries(adminPage.methods)) adminVm[name] = method.bind(adminVm);
+  await adminVm.loadConfig();
+  assert.equal(adminCalls.length, 1);
+  assert.equal(adminCalls[0].forceRefresh, true, '管理员打开气泡管理页必须强制拉取线上最新配置');
+  assert.equal(adminVm.form.text, '线上最新气泡');
 }
 
 (async () => {

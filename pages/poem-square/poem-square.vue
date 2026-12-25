@@ -504,7 +504,7 @@ export default {
   },
   onPullDownRefresh() {
     console.log('【poem-square】📱 下拉刷新，重新获取数据');
-    this.loadSquareBubble();
+    this.loadSquareBubble({ forceRefresh: true });
     if (!this.isRandomPoemOrder) {
       invalidatePostList({ isPoem: true, isOriginal: !this.isReadingMode, ...(this.isReadingMode ? { excludeAnonymous: true } : {}) });
     }
@@ -643,13 +643,15 @@ export default {
       this.selectedPoetName = poetName;
       this.getIndexData();
     },
-    async loadSquareBubble() {
+    async loadSquareBubble({ forceRefresh = false } = {}) {
+      const seq = (this._bubbleLoadSeq = (this._bubbleLoadSeq || 0) + 1);
       try {
         const readKey = uni.getStorageSync(SQUARE_BUBBLE_READ_KEY);
         if (typeof readKey === 'string' && readKey) this.squareBubbleReadKey = readKey;
       } catch (_) {}
       try {
-        this.squareBubble = await getSquareBubbleConfig(this);
+        const config = await getSquareBubbleConfig(this, { forceRefresh });
+        if (seq === this._bubbleLoadSeq && config) this.squareBubble = config;
       } catch (error) {
         console.warn('[poem-square] 气泡配置加载失败:', error);
       }

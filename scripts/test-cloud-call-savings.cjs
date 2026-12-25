@@ -182,6 +182,26 @@ async function testBubble() {
   fail = false;
   config = { ...config, text: 'retry' };
   assert.equal((await api.getSquareBubbleConfig()).text, 'retry', '失败不缓存，下次可重试');
+  // 5 分钟缓存期内，forceRefresh 跳过缓存并同步最新线上配置。
+  config = { ...config, text: 'live-update' };
+  assert.equal((await api.getSquareBubbleConfig()).text, 'retry', '常规读取继续命中 5 分钟缓存');
+  assert.equal((await api.getSquareBubbleConfig(null, { forceRefresh: true })).text, 'live-update', '强制刷新跳过本地缓存');
+  assert.equal((await api.getSquareBubbleConfig()).text, 'live-update', '强制刷新结果会更新本地缓存');
+  // 强制刷新失败不破坏已有缓存。
+  fail = true;
+  await assert.rejects(api.getSquareBubbleConfig(null, { forceRefresh: true }), /offline/);
+  fail = false;
+  assert.equal((await api.getSquareBubbleConfig()).text, 'live-update', '强制刷新失败不清空有效缓存');
+  // 迟到的强制刷新不能覆盖后续管理员保存。
+  const forceGate = deferred();
+  pending = forceGate.promise;
+  const staleForce = api.getSquareBubbleConfig(null, { forceRefresh: true });
+  await settle();
+  await api.saveSquareBubbleConfig({ enabled: true, text: 'saved-after-force', target: 'weekly' });
+  forceGate.resolve({ config: { enabled: false, text: 'stale-force', target: 'weekly' } });
+  await staleForce;
+  assert.equal((await api.getSquareBubbleConfig()).text, 'saved-after-force', '迟到的强制刷新不能覆盖管理员保存');
+  pending = null;
 }
 
 async function testMyPosts() {

@@ -56,8 +56,8 @@ export default {
       try {
         this.authorized = await refreshAdminStatus();
         if (!this.authorized) throw new Error('仅管理员可编辑，请确认登录账号后重试');
-        // 表单独立于原创页共用的缓存，预览和未保存的修改不影响当前气泡。
-        this.form = { ...await getSquareBubbleConfig(this) };
+        // 管理页始终跳过本地缓存拉取线上最新配置，避免展示 5 分钟内的旧状态。
+        this.form = { ...await getSquareBubbleConfig(this, { forceRefresh: true }) };
       } catch (error) { this.error = error.message || '加载失败'; }
       finally { this.loading = false; }
     },
