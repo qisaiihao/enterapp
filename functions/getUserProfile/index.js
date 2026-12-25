@@ -302,6 +302,8 @@ exports.main = async (event, context) => {
     return {
       success: true,
       userInfo: {
+        // App/H5 恢复会话时会用本人资料（含旧版不传 onlyProfile 的请求）替换登录资料，年度报告仍需校验账号文档 ID。
+        ...(isOwner ? { _id: userInfo._id } : {}),
         _openid: userInfo._openid,
         nickName: userInfo.nickName || '微信用户',
         avatarUrl: userInfo.avatarUrl || '',

@@ -3,24 +3,51 @@ import { getAppState, getOpenid } from '@/utils/app-state.js';
 import { prepareSignatureForCard } from '@/utils/shareCanvas.js';
 import fileUrls from '@/cache/core/file-url.js';
 
+// 资料与 openid 在启动或切换账号时可能暂时不一致，登录页也会识别已保存的会话。
+export function hasSession() {
+    const state = getAppState();
+    return !!(state.isLoggedIn || state.userInfo || uni.getStorageSync('userInfo'));
+}
+
 export function account() {
     const state = getAppState();
     const openid = getOpenid();
     const stored = uni.getStorageSync('userInfo');
     const user = state.userInfo || stored;
-    if (!openid || !user || (user._openid && user._openid !== openid)) return null;
+    const profileOpenid = user?._openid || user?.openid;
+    if (!openid || openid === '123456' || !user || (profileOpenid && profileOpenid !== openid)) return null;
     const matching = stored && (stored._openid || stored.openid) === openid;
     return { openid, userId: user._id || (matching && stored._id) || '' };
 }
 
 export async function fetchSnapshot(context, owner, year) {
-    const read = async part => {
-        if (!owner || owner.openid !== account()?.openid) throw new Error('AUTH_REQUIRED');
-        const response = await cloudCall('getAnnualReport', { year, part, userId: owner.userId }, {
+    if (!owner?.openid) throw new Error('AUTH_REQUIRED');
+    const checkOwner = () => {
+        const now = account();
+        if (now?.openid !== owner.openid || now?.userId !== owner.userId) throw new Error('AUTH_REQUIRED');
+    };
+    const call = async (name, data) => {
+        checkOwner();
+        const response = await cloudCall(name, { ...data, openid: owner.openid }, {
             pageTag: 'annual', context, silent: true, timeoutMs: 15000
         });
+        checkOwner();
         const result = response.result || response;
         if (!result.success) throw new Error(result.code);
+        return result;
+    };
+    let userId = owner.userId;
+    // #ifdef H5 || APP-PLUS || APP-HARMONY
+    // 旧版轻量资料没有文档 ID。仅为本次读取补齐，不改写登录态或其他账号的缓存。
+    if (!userId) {
+        const { userProfiles } = await call('getBatchUserProfiles', { userIds: [owner.openid], rawAvatar: true });
+        const user = Array.isArray(userProfiles) && userProfiles.length === 1 ? userProfiles[0] : null;
+        if (user?._openid !== owner.openid || typeof user._id !== 'string' || !user._id) throw new Error('AUTH_REQUIRED');
+        userId = user._id;
+    }
+    // #endif
+    const read = async part => {
+        const result = await call('getAnnualReport', { year, part, userId });
         if (result.part !== part || !Number.isInteger(result.parts) || result.parts < 1 || result.parts > 1000) {
             throw new Error('INVALID');
         }

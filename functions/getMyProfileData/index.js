@@ -150,6 +150,8 @@ exports.main = async (event, context) => {
 
     const result = profileData.list[0];
     let userInfo = {
+      _id: result._id,
+      _openid: openid,
       nickName: result.nickName,
       avatarUrl: result.avatarUrl,
       birthday: result.birthday,

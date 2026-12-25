@@ -98,7 +98,7 @@
 
 <script>
 import { markRaw } from 'vue';
-import { account, fetchSnapshot, preloadArt } from './source.js';
+import { account, hasSession, fetchSnapshot, preloadArt } from './source.js';
 import { dateText, preparePlayback, timelineFont } from './layout.js';
 import { makePoster } from './poster.js';
 import WorkSpread from './WorkSpread.vue';
@@ -173,7 +173,8 @@ export default {
                 }
                 // #endif
                 if (!source) {
-                    if (!hasAcceptedPrivacyConsent() || !owner) { this.status = LOGIN; return; }
+                    if (!owner) { this.status = hasSession() ? RETRY : LOGIN; return; }
+                    if (!hasAcceptedPrivacyConsent()) { this.status = RETRY; return; }
                     source = fetchSnapshot(this, owner, this.year);
                 }
                 const [data] = await Promise.all([source, fontManager.ensureFontAvailable('汇文明朝').catch(() => null)]);
@@ -191,7 +192,9 @@ export default {
                 this._renderTimer = setTimeout(() => this.preparePoster(run), 120);
             } catch (e) {
                 if (this._run !== run) return;
-                this.status = ({ AUTH_REQUIRED: LOGIN, NO_OPENID: LOGIN, NOT_READY: '12月25日见',
+                if (!this.current(run)) return this.checkOwner();
+                // A failed report check does not invalidate the App's existing login.
+                this.status = ({ NOT_READY: '12月25日见',
                     NO_REPORT: '暂无年度报告', INVALID: '暂无年度报告' })[e.message] || RETRY;
             }
         },
@@ -211,7 +214,11 @@ export default {
         advance() {
             if (this.reading || this.step === 7) return;
             if (!this.status) { this._queued = true; return; }
-            if (this.status === LOGIN) { uni.navigateTo({ url: '/pages/login/login' }); return; }
+            if (this.status === LOGIN) {
+                if (hasSession()) return this.start(this._opts);
+                uni.navigateTo({ url: '/pages/login/login' });
+                return;
+            }
             if (this.status === RETRY) { this.start(this._opts); return; }
             if (!this.report) return;
             if (!this.current(this._run)) return this.checkOwner();

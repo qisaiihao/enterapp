@@ -104,7 +104,7 @@ async function main() {
   const rows = new Map();
   const users = [author, wechatAuthor, { _id: 'late', _openid: 'joined-late', createdAt: new Date(CUTOFF) },
     ...Array.from({ length: 122 }, (_, i) => ({ _id: 'z' + (i + 1), _openid: 'empty' + (i + 1) }))];
-  const fixtures = { users, posts: [...posts, ...Array.from({ length: 120 }, (_, i) =>
+  const fixtures = { users, blocks: [], posts: [...posts, ...Array.from({ length: 120 }, (_, i) =>
     ({ ...posts[1], _id: 'z' + i, _openid: 'empty0' }))] };
   const db = {
     command: { gt: value => ({ gt: value }) },
@@ -130,7 +130,7 @@ async function main() {
     }
   };
   const wx = { OPENID: author._openid };
-  const mock = { init() {}, database: () => db, getWXContext: () => wx };
+  const mock = { init() {}, database: () => db, getWXContext: () => wx, getTempFileURL: async () => ({ fileList: [] }) };
   function handler(name) {
     const file = path.resolve('functions', name, 'index.js');
     const local = createRequire(file);
@@ -162,6 +162,30 @@ async function main() {
   wx.TCB_UUID = 'client';
   assert.equal((await read(request)).code, 'AUTH_REQUIRED');
   assert.equal((await read({ ...request, userId: author._id })).success, true);
+
+  // Installed App builds replace the saved session with this lightweight response on startup.
+  const profile = handler('getUserProfile');
+  author.avatarUrl = '/static/sticker/rat_enter.png';
+  const restore = { userId: author._openid, openid: author._openid, onlyProfile: true };
+  const { userInfo } = await profile(restore);
+  assert.equal(userInfo._id, author._id);
+  assert.equal(userInfo._openid, author._openid);
+  assert.equal('password' in userInfo, false);
+  assert.equal('_id' in (await profile({ ...restore, openid: 'different' })).userInfo, false);
+  const restored = { year: 2026, openid: userInfo._openid, userId: userInfo._id };
+  assert.deepEqual(JSON.parse((await read(restored)).data), report);
+  delete wx.TCB_UUID;
+  for (const context of [{ environment: { TCB_UUID: 'app' } },
+    { environment: '{"TCB_UUID":"app"}' }, { environ: 'TCB_ENV=test;TCB_UUID=app' }]) {
+    assert.deepEqual(JSON.parse((await read(restored, context)).data), report);
+    assert.equal((await read(request, context)).code, 'AUTH_REQUIRED');
+    assert.equal((await read({ ...restored, userId: 'z0' }, context)).code, 'AUTH_REQUIRED');
+    assert.equal((await read({ ...restored, openid: 'empty0' }, context)).code, 'AUTH_REQUIRED');
+  }
+  assert.equal((await read({ ...restored, TCB_UUID: 'fake', environment: { TCB_UUID: 'fake' } })).code, 'AUTH_REQUIRED');
+  assert.equal((await read(restored, { environment: { WX_OPENID: 'different', TCB_UUID: 'app' } })).code, 'AUTH_REQUIRED');
+  wx.OPENID = 'different';
+  assert.equal((await read(restored, { environ: 'TCB_UUID=app' })).code, 'AUTH_REQUIRED');
   wx.OPENID = author._openid;
   const large = { ...report, bio: '月🌙'.repeat(120000) };
   await saveSnapshot(db, author, large);

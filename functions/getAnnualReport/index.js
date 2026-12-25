@@ -7,6 +7,21 @@ const YEAR = 2026;
 const denied = { success: false, code: 'AUTH_REQUIRED' };
 const pending = { success: false, code: 'NOT_READY' };
 
+// CloudBase can supply the App session only in the invocation context.
+// Never read these fields from the client event.
+function runtimeEnv(value) {
+  if (typeof value !== 'string') return value || {};
+  try { return JSON.parse(value) || {}; }
+  catch (_) {
+    const env = {};
+    for (const entry of value.split(';')) {
+      const i = entry.indexOf('=');
+      if (i > 0) env[entry.slice(0, i)] = entry.slice(i + 1);
+    }
+    return env;
+  }
+}
+
 // Match the session selected by the app. A bound WeChat identity always takes
 // precedence. TCB anonymous client IDs are not WeChat openids.
 async function currentUser(event, wx) {
@@ -25,10 +40,17 @@ async function currentUser(event, wx) {
   return userId === user._id ? user : null;
 }
 
-exports.main = async (event = {}) => {
+exports.main = async (event = {}, context = {}) => {
   const { year, part = 0 } = event;
   if (year !== YEAR || !Number.isSafeInteger(part) || part < 0 || part > 999) return { success: false, code: 'INVALID' };
-  const user = await currentUser(event, cloud.getWXContext());
+  const wx = cloud.getWXContext() || {};
+  const env = runtimeEnv(context.environment);
+  const legacy = runtimeEnv(context.environ);
+  const user = await currentUser(event, {
+    OPENID: wx.OPENID || env.WX_OPENID || legacy.WX_OPENID,
+    TCB_UUID: wx.TCB_UUID || env.TCB_UUID || legacy.TCB_UUID,
+    CUSTOM_USER_ID: wx.CUSTOM_USER_ID
+  });
   if (!user) return denied;
   const reports = db.collection('annual_reports');
   const key = [YEAR, user._id, part].join('-');

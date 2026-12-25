@@ -42,10 +42,18 @@ uni.navigateTo({ url: '/pages-content/special-event/special-event?type=annual-re
 - getAnnualReport 只读取当前账号的成品。页面不接受指定用户的路由参数，不在本地持久化其他用户的报告。微信使用云端微信身份比对，App 和 H5 沿用现有登录状态及账号标识匹配。后两者未引入独立的签名登录凭证，不能对恶意伪造两个账号标识提供身份保证。
 - 读取失败时可以重试。未生成时不查原帖、不临时计算、不展示示例。翻页、放大诗卡和重播均在本地完成。发布新年度需一并检查年份、截止日期、任务名、读取版本以及触发器年份。
 
+## App 恢复登录与年度报告
+
+2026 年 12 月 25 日已更新线上 `getUserProfile`、`getMyProfileData` 和 `getAnnualReport`。已安装年度报告功能的 App 和 H5 联网冷启动时，会用本人资料（含旧版不传 `onlyProfile` 的请求）覆盖本地会话，访问「我」页时也会通过 `getMyProfileData` 同步本人资料。这两个接口对本人返回现在均保留 `_openid` 和账号文档 `_id`。旧缓存缺少 `_id` 时，完全关闭 App 再打开或在「我」页刷新即可补齐，无需退出账号。访问他人资料时返回字段保持不变。
+
+读取函数兼容 CloudBase 通过第二个参数的 `environment` 或 `environ` 提供的调用身份。微信身份优先，App 仍要核对两个账号标识。三个函数的 `sax` 依赖均固定为各自原有的 1.x 版本（`getMyProfileData` 为 Nodejs10.15 固定 `1.4.1`，`getUserProfile` 固定 `1.6.1`，`getAnnualReport` 固定 `1.6.2`），避免云端自动安装与现有 Node 运行时不兼容的 2.x 版本。
+
+新版客户端还会在打开报告时处理缺少编号的旧缓存。App 和 H5 只为当前账号补查一次公开资料，确认唯一匹配后才读取分片，切换账号时丢弃旧请求的结果。已有会话但读取失败时可在封面重试，访客才进入登录页。此项客户端保护随下次发版生效。
+
 ## 本地验证
 
 ```sh
-node scripts/test-annual-report.cjs
+npm run test:annual
 npm run dev:h5
 ```
 

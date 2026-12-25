@@ -153,15 +153,25 @@ async function oldVotes() {
 }
 
 async function profileFields() {
-  const sample = { _openid: 'viewer', nickName: '诗友', avatarUrl: '/a.png', password: 'old', passwordHash: 'hash', passwordSalt: 'salt' };
-  const { db, calls } = memoryDb({ users: [sample], posts: [] }, cloud.database().command);
+  const sample = { _id: 'user-doc-1', _openid: 'viewer', nickName: '诗友', avatarUrl: '/a.png', password: 'old', passwordHash: 'hash', passwordSalt: 'salt' };
+  const other = { _id: 'user-doc-2', _openid: 'other', nickName: '他者', avatarUrl: '/b.png', password: 'old' };
+  const { db, calls } = memoryDb({ users: [sample, other], posts: [] }, cloud.database().command);
   for (const onlyProfile of [true, false]) {
     const result = await load('getMyProfileData', db)({ onlyProfile });
     assert.equal(result.success, true, JSON.stringify(result));
+    assert.equal(result.userInfo._id, sample._id);
+    assert.equal(result.userInfo._openid, sample._openid);
     assert.equal(result.userInfo.nickName, sample.nickName);
     for (const k of ['password', 'passwordHash', 'passwordSalt']) assert.ok(!(k in result.userInfo));
     if (onlyProfile) assert.ok(!calls.some(c => c.stages?.some(([op]) => op === 'lookup')));
   }
+  const profile = load('getUserProfile', db);
+  const ownerFull = await profile({ userId: sample._openid });
+  assert.equal(ownerFull.success, true, JSON.stringify(ownerFull));
+  assert.equal(ownerFull.userInfo._id, sample._id);
+  const otherFull = await profile({ userId: other._openid });
+  assert.equal(otherFull.success, true, JSON.stringify(otherFull));
+  assert.equal('_id' in otherFull.userInfo, false);
 }
 
 async function following() {
