@@ -31,7 +31,7 @@ export async function getTagPosts({ tag, page = 0, pageSize = 10, context } = {}
       const res = await cloudCall(
         'getPostList',
         { skip: page * pageSize, limit: pageSize, tag },
-        { pageTag: `tag:${tag}`, context }
+        { pageTag: `tag:${tag}`, context, deferPostImages: true }
       );
       console.log('🔍 [tag-posts] 云函数返回 - success:', res?.result?.success, 'posts数量:', res?.result?.posts?.length);
       if (res && res.result && res.result.success) {

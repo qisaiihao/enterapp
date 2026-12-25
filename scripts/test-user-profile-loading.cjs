@@ -3,6 +3,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { parse } = require('@babel/parser');
+const { reactive } = require('vue');
+const { load } = require('./test-splash-startup.cjs');
 
 const source = fs.readFileSync(path.join(__dirname, '../pages-user/user-profile/user-profile.vue'), 'utf8')
   .match(/<script>([\s\S]*?)<\/script>/)[1];
@@ -27,11 +29,18 @@ function deferred() {
 function runtime(overrides = {}) {
   const calls = { timelines: [], info: [], posts: [], portfolios: [], urls: [], invalidations: [], writes: [], stopped: 0 };
   const services = {
+    viewerId: 'viewer',
     info: async () => user(), posts: async () => [post('first')],
     timeline: async () => ({ posts: [], nextCursor: null }), portfolios: async () => [], urls: async () => ({}),
     ...overrides
   };
   const invalidate = key => userId => calls.invalidations.push([key, userId]);
+  const fileUrlCache = { getTempUrls(ids) { calls.urls.push(ids); return services.urls(ids); } };
+  const { hydrateTempUrls } = load('cache/core/hydrate.js', { fileUrlCache }, ['hydrateTempUrls']);
+  const cacheManager = load('cache/core/manager.js');
+  const { captureFavoriteSession } = load('cache/favorites.js', {
+    cacheManager, getOpenid: () => services.viewerId
+  }, ['captureFavoriteSession']);
   const component = vm.runInNewContext(`(${source.slice(options.start, options.end)})`, {
     console: quiet, PAGE_SIZE: 5,
     skeleton: {}, TimelineView: {}, PortfolioBook: {}, PostItem: {}, postGalleryMixin: {}, favoriteRefresh: {}, followInteraction: {},
@@ -49,8 +58,7 @@ function runtime(overrides = {}) {
     getUserPosts(query) { calls.posts.push(query); return services.posts(query); },
     getUserPortfolios(userId, context) { calls.portfolios.push({ userId, context }); return services.portfolios(); },
     getUserFavorites: async () => [], captureFavoriteRead: () => () => true,
-    fileUrlCache: { getTempUrls(ids) { calls.urls.push(ids); return services.urls(ids); } },
-    hydrateTempUrls: async posts => posts, warmTempUrlsFromPosts() {},
+    fileUrlCache, hydrateTempUrls, captureFavoriteSession, warmTempUrlsFromPosts() {},
     normalizeAppBackgroundMode: value => value || '',
     extractGrowthStats: () => ({ seed: 0, leaf: 0, flower: 0, peach: 0 }),
     resolvePostAuthorAvatar: () => '/avatar.png', formatRelativeTime: () => '刚刚',
@@ -66,10 +74,99 @@ function runtime(overrides = {}) {
     prepareFollowStateWithCache() {}, prepareBlockState() {}, fetchFollowCounts() {},
     clearH5PageShellRecoveryTimers() {}
   };
-  return { page, calls, component, services };
+  return { page, calls, component, services, cacheManager };
 }
 
 async function main() {
+  {
+    const first = deferred(), next = deferred();
+    const cached = { ...post('first'), authorAvatar: 'cloud://old-avatar', imageUrls: ['https://ready', 'cloud://first'] };
+    const { page: rawPage, calls } = runtime({
+      posts: async ({ page }) => page === 0
+        ? [cached, post('2'), post('3'), post('4'), post('5')]
+        : [cached, { ...post('next'), imageUrls: ['cloud://next'] }],
+      urls: ids => ids.includes('cloud://first') ? first.promise : next.promise
+    });
+    const page = reactive(rawPage);
+    let finished = false;
+    page.loadUserProfile().then(() => { finished = true; });
+    await tick();
+    assert.equal(finished, true, 'first-screen completion does not wait for links');
+    assert.equal(page.isLoading, false, 'unresolved image links must not block the profile');
+    assert.equal(page.userInfo.nickName, user().nickName);
+    assert.equal(page.userPosts[0].content, cached.content);
+    assert.equal(page.userPosts[0].imageUrls[0], 'https://ready');
+    assert.equal(page.userPosts[0].authorAvatar, user().avatarUrl);
+    assert.deepEqual(Array.from(calls.urls[0]), ['cloud://first'], 'do not resolve an obsolete post avatar');
+    assert.equal(page.hasMore, true);
+    page.userPosts[0] = { ...page.userPosts[0], votes: 7, commentCount: 2 };
+    finished = false;
+    page.loadUserPosts().then(() => { finished = true; });
+    await tick();
+    assert.equal(finished, true, 'pagination completion does not wait for links');
+    assert.equal(page.userPosts.length, 6, 'append unique posts before the new links resolve');
+    assert.equal(page.hasMore, false);
+    assert.deepEqual(Array.from(calls.urls[1]), ['cloud://next'], 'only resolve newly appended posts');
+    assert.equal(calls.urls.length, 2);
+    next.resolve({ 'cloud://next': 'https://next' });
+    await tick();
+    assert.equal(page.userPosts[5].imageUrls[0], 'https://next');
+    first.resolve({ 'cloud://first': 'https://first' });
+    await tick();
+    assert.equal(page.userPosts[0].imageUrls[1], 'https://first');
+    assert.equal(page.userPosts[0].votes, 7);
+    assert.equal(page.userPosts[0].commentCount, 2);
+    assert.equal(page.userPosts[5].imageUrls[0], 'https://next');
+    assert.equal(cached.imageUrls[1], 'cloud://first', 'do not mutate the cache with display URLs');
+  }
+
+  for (const view of ['initial', 'more']) {
+    const pending = deferred();
+    const { page, calls, services } = runtime({ posts: () => pending.promise });
+    if (view === 'more') Object.assign(page, { page: 1, userPosts: [post('existing')] });
+    const previous = view === 'initial' ? page.loadUserProfile() : page.loadUserPosts();
+    services.viewerId = 'another-viewer';
+    pending.resolve([{ ...post('stale'), imageUrls: ['cloud://stale'] }]);
+    await previous;
+    assert.equal(page.userPosts.length, view === 'initial' ? 0 : 1);
+    assert.equal(calls.urls.length, 0, 'an old viewer response cannot start new image requests');
+    assert.equal(page.isLoading, false);
+  }
+
+  for (const action of ['refresh', 'unload', 'author', 'viewer', 'session', 'replace-image']) {
+    const urls = deferred();
+    const { page, component, services, cacheManager, calls } = runtime({
+      posts: async () => [{ ...post('same-id'), imageUrls: ['cloud://old'] }],
+      urls: () => urls.promise
+    });
+    await page.loadUserProfile();
+    if (action === 'refresh') {
+      services.urls = async () => ({});
+      await component.onPullDownRefresh.call(page);
+      assert.equal(calls.stopped, 1);
+    }
+    if (action === 'unload') component.onUnload.call(page);
+    if (action === 'author') page.targetUserId = 'another-author';
+    if (action === 'viewer') services.viewerId = 'another-viewer';
+    if (action === 'session') cacheManager.clearAll();
+    if (action === 'replace-image') page.userPosts[0].imageUrls = ['https://replacement'];
+    const before = page.userPosts[0].imageUrls[0];
+    urls.resolve({ 'cloud://old': 'https://obsolete' });
+    await tick();
+    assert.equal(page.userPosts[0].imageUrls[0], before, 'ignore obsolete image after ' + action);
+  }
+
+  {
+    const { page } = runtime({
+      posts: async () => [{ ...post('offline'), imageUrls: ['cloud://offline'] }],
+      urls: async () => { throw new Error('offline'); }
+    });
+    await page.loadUserProfile();
+    await tick();
+    assert.equal(page.userPosts[0]._id, 'offline', 'a link failure must not discard text');
+    assert.equal(page.isLoading, false);
+  }
+
   {
     const info = deferred(), posts = deferred(), portfolios = deferred(), urls = deferred(), timeline = deferred();
     const { page, calls } = runtime({
@@ -294,7 +391,7 @@ async function main() {
     component.onReachBottom.call(page);
     assert.equal(calls.timelines.length, 3);
   }
-  console.log('[test-user-profile-loading] PASS: lazy first screen, deferred covers, tab deduplication, empty reuse, retry, active-tab refresh and stale/unloaded data and callback protection');
+  console.log('[test-user-profile-loading] PASS: text before media, out-of-order pagination, session guards, lazy covers, tab deduplication, empty reuse, retry, refresh and unload');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

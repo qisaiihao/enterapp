@@ -827,18 +827,8 @@ async function deletePost(data) {
   
   try {
     // 删除帖子
-    await db.collection('posts').doc(postId).remove()
-    
-    // 删除相关评论
-    await db.collection('comments').where({
-      postId: postId
-    }).remove()
-    
-    // 删除相关收藏
-    await db.collection('favorites').where({
-      postId: postId
-    }).remove()
-    
+    await require('./_lib/post-cleanup').deletePost(db, postId, { admin: true })
+
     return {
       success: true,
       message: '帖子删除成功'

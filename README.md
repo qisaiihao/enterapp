@@ -150,7 +150,7 @@ tcb framework deploy
 │   ├── mountain/           # 读诗（山，诗人筛选）
 │   ├── profile/            # 我（湖，个人主页）
 │   ├── post-detail/        # 诗歌/帖子详情（含评论、分享卡片）
-│   ├── add/ · font-manager/# 发布入口残留页、字体管理
+│   ├── font-manager/       # 字体管理
 │   ├── login/register/auth # 登录/注册/OAuth 回调
 │   └── splash/             # 开屏
 │
@@ -177,11 +177,11 @@ tcb framework deploy
 │   └── password-recovery · notice-cropper
 ├── pages-debug/            # 分包：仅测试用调试页
 │
-├── components/             # 44 个业务组件
+├── components/             # 跨页面复用的业务组件
 │   ├── poem/PoemCard.vue   # 诗卡（广场/读诗/热榜通用）
-│   ├── weekly/*            # 周刊详情视图/操作栏/分享卡组件
 │   ├── activity/*          # 活动分类栏/公告轮播/活动卡片
-│   ├── top-bar/ · custom-tab-bar/ · skeleton/ · mp-html …
+│   └── top-bar/ · skeleton/ · overlay/ …
+├── custom-tab-bar/         # App、H5 和微信小程序的底部导航
 │
 ├── cache/                  # 统一缓存系统
 │   ├── core/               # manager(LRU+TTL+SWR) · file-url · hydrate
@@ -204,7 +204,7 @@ tcb framework deploy
 ├── pages.json              # 页面/分包/预加载/TabBar 配置
 ├── manifest.json           # 应用配置（App 打包、权限、scheme: poementer）
 ├── cloudbaserc.json        # 云函数清单与部署配置
-├── envList.js · index.html · vite.config.js · transform.js
+├── index.html · vite.config.js
 └── package.json            # npm scripts（dev/build 各平台 + 质量检查）
 ```
 

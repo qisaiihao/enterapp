@@ -345,8 +345,8 @@ test('iOS explicitly disables IDFA and omits the tracking permission', () => {
 test('manifest and route use migrated client, old plugin is absent', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
   // 上方 local 仍固定 1.7.0 验证最低支持版本；正式包版本以当前 manifest 为准。
-  assert.equal(manifest.versionName, '1.8.9');
-  assert.equal(manifest.versionCode, 189);
+  assert.equal(manifest.versionName, '1.9.0');
+  assert.equal(manifest.versionCode, 190);
   assert.ok(manifest['app-plus'].distribute.android.permissions.some(value => value.includes('REQUEST_INSTALL_PACKAGES')));
   assert.ok(!fs.existsSync(path.join(root, 'uni_modules/uni-upgrade-center-app')));
   assert.ok(!fs.readFileSync(path.join(root, 'pages.json'), 'utf8').includes('uni-upgrade-center-app'));

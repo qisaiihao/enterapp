@@ -75,6 +75,8 @@ SDK 依据：[微信云开发 getWXContext 类型定义](https://github.com/wech
 
 线上源码备份及部署哈希见 `outputs/login-audit-20261013/cloud-before`、`deployment-state.json`；隔离验证结果见 `live-verification.json`。回滚只需从对应源码备份恢复这六个函数的 `index.js`，审计模块可保留为未使用文件；不要删除已有的真实登录日志或将集合权限开放给客户端。
 
+在 `cloud-verification/` 中，六个函数的预检包与各自的更新前备份经 SHA-256 校验完全一致。每对仅保留 `*-before-update.zip`。
+
 ## 2026-10-14 注销后保留规则
 
 用户确认注销后仍保留备案登录日志。本地 `cancelAccount` 已将 `login_logs` 排除出注销清理，注销成功提示、设置页说明、隐私政策及相关文档同步明确该保留范围；隐私政策版本为 `2026-10-14`。日志中的账号快照、时间、客户端信息、IP 和源端口不因注销而删除、改写或匿名化。

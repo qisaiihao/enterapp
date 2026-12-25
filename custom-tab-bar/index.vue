@@ -94,6 +94,9 @@ import { switchTabSmooth } from '@/utils/appTabTransition.js';
 import activityBadge from '@/cache/stores/activity-badge.js';
 import unreadBadge from '@/cache/stores/unread-badge.js';
 import { prefetchMessages } from '@/api-cache/messages.js';
+import { prefetchMyProfile } from '@/api-cache/my.js';
+import { getRecentActivities } from '@/api-cache/activities.js';
+import { getActivityNotices } from '@/api-cache/activity-notices.js';
 
 const DARK_TAB_ICON_VERSION = '20260429-toned-white';
 
@@ -277,6 +280,13 @@ export default {
             this.updateSelected(index);
             try { uni.setStorageSync('currentTabIndex', index); } catch (_) {}
             const targetUrl = url.startsWith('/') ? url : `/${url}`;
+            const preload = () => {
+                if (index === 3) return prefetchMyProfile(this);
+                if (index === 2) {
+                    const options = { context: this, silent: true, timeoutMs: 8000 };
+                    return Promise.all([getRecentActivities(options), getActivityNotices(options)]);
+                }
+            };
             const restoreSelected = () => {
                 this._switchingTab = false;
                 this.updateSelected(previousIndex);
@@ -287,7 +297,7 @@ export default {
                     url: targetUrl,
                     success: () => { this._switchingTab = false; },
                     fail: restoreSelected
-                }) === false) restoreSelected();
+                }, preload) === false) restoreSelected();
             } catch (_) {
                 restoreSelected();
             }

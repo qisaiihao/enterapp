@@ -4,16 +4,18 @@ import { getCurrentUserId } from '@/utils/auth.js';
 import { requireLogin } from '@/utils/authHelper.js';
 import fileUrlCache from '@/cache/core/file-url.js';
 import { hydrateTempUrls } from '@/cache/core/hydrate.js';
+import cacheManager from '@/cache/core/manager.js';
 
-let loginPrompt = null;
+// 诗社和发布分包同时收到登录失效时，共用一个弹窗，只保留尚未完成的任务。
+const prompts = cacheManager.namespace('societies:prompts', { persistent: false });
 function promptLogin() {
-  if (!loginPrompt) {
-    loginPrompt = requireLogin({ content: '需要登录后才能使用诗社功能' }).then(
-      result => { loginPrompt = null; return result; },
-      error => { loginPrompt = null; throw error; }
-    );
-  }
-  return loginPrompt;
+  const pending = prompts.get('login');
+  if (pending) return pending;
+  const task = requireLogin({ content: '需要登录后才能使用诗社功能' }).finally(() => {
+    if (prompts.get('login') === task) prompts.delete('login');
+  });
+  prompts.set('login', task);
+  return task;
 }
 
 async function hydrate(result) {

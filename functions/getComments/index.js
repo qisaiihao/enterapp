@@ -6,7 +6,8 @@ const db = createPostsDatabase(cloud.database());
 const _ = db.command;
 const MAX_PREVIEW_POSTS = 3;
 const MAX_PREVIEW_COMMENTS = 3;
-const THREAD_LIMIT = 100; // 与原详情查询 get() 的默认上限一致
+const THREAD_LIMIT = 100; // 旧客户端及周刊保持原来的首批范围
+const MAX_PAGE_SIZE = 50;
 const DEFAULT_AVATAR = '/static/images/avatar.png';
 
 const postFields = {
@@ -50,14 +51,38 @@ async function loadPublicThreads(ids, preview, weekly) {
   return ids.map(id => byId.get(id)).filter(Boolean);
 }
 
-async function loadRestrictedThread(postId, openid) {
+// 游标指向最后一条已返回的原始记录，删除该记录后仍可继续翻页。
+function pageFilter(postId, cursor) {
+  if (cursor == null) return { postId };
+  if (cursor.postId !== postId || typeof cursor.id !== 'string' || !cursor.id.trim() || cursor.id.length > 128) return null;
+  let time = cursor.createTime;
+  if (typeof time === 'string') {
+    const date = new Date(time);
+    if (!Number.isFinite(+date) || date.toISOString() !== time) return null;
+    time = date;
+  } else if (!Number.isFinite(time)) return null;
+  return _.or([
+    { postId, createTime: _.gt(time) },
+    { postId, createTime: time, _id: _.gt(cursor.id) }
+  ]);
+}
+
+async function loadThread(postId, openid, page) {
   const result = await db.collection('posts').where({ _id: postId }).field(postFields).get();
   const post = result.data[0];
   if (!post || post.isDeleted) return { success: false, code: 'POST_NOT_FOUND', message: '帖子不存在' };
   if (!await canViewPost(db, post, openid, resolveOwner(post))) {
     return { success: false, code: 'POST_HIDDEN', message: '该内容已隐藏' };
   }
-  const { data } = await db.collection('comments').where({ postId }).orderBy('createTime', 'asc').get();
+  let query = db.collection('comments').where(page ? page.filter : { postId }).orderBy('createTime', 'asc');
+  if (page) query = query.orderBy('_id', 'asc').limit(page.size + 1);
+  const { data } = await query.get();
+  if (page && data.length > page.size) {
+    data.pop();
+    const last = data[data.length - 1];
+    page.nextCursor = { postId, id: last._id, createTime: typeof last.createTime === 'number'
+      ? last.createTime : new Date(last.createTime).toISOString() };
+  }
   return { success: true, post: { ...post, comments: data } };
 }
 
@@ -171,9 +196,17 @@ exports.main = withPostResponse(async (event = {}) => {
 
   try {
     const ids = [...new Set(requested)];
-    const visible = await loadPublicThreads(ids, preview, weekly);
+    let page;
+    if (!preview && (event.pageSize !== undefined || event.cursor !== undefined)) {
+      const filter = pageFilter(ids[0], event.cursor);
+      if (!filter || !Number.isInteger(event.pageSize) || event.pageSize < 1 || event.pageSize > MAX_PAGE_SIZE) {
+        return { success: false, code: 'INVALID_PAGE', message: '无效的评论分页参数' };
+      }
+      page = { filter, size: event.pageSize, nextCursor: null };
+    }
+    const visible = page ? [] : await loadPublicThreads(ids, preview, weekly);
     if (!preview && !visible.length) {
-      const result = await loadRestrictedThread(ids[0], openid);
+      const result = await loadThread(ids[0], openid, page);
       if (!result.success) return result;
       visible.push(result.post);
     }
@@ -193,6 +226,16 @@ exports.main = withPostResponse(async (event = {}) => {
       await Promise.all([attachAuthors(comments), attachViewerState(comments, openid)]);
     }
     if (!preview) {
+      if (page) {
+        const roots = threads(comments);
+        const idsOnPage = new Set(roots.map(row => row._id));
+        return {
+          success: true, comments: roots, postIsAnonymous: !!visible[0].isAnonymous,
+          detachedReplies: comments.filter(row => row.parentId && !idsOnPage.has(row.parentId)),
+          commentCount: totalComments(visible[0], comments),
+          hasMore: Boolean(page.nextCursor), nextCursor: page.nextCursor
+        };
+      }
       return {
         success: true, comments: threads(comments),
         commentCount: comments.length ? totalComments(visible[0], comments) : 0

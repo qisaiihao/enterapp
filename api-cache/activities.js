@@ -4,6 +4,7 @@ import fileUrlCache from '@/_utils/file-url-cache';
 import { hydrateTempUrls } from '@/cache/core/hydrate.js';
 import { cloudCall } from '@/utils/cloudCall.js';
 import likeStatusCache from '@/cache/stores/like-status.js';
+import { withTimeout } from '@/utils/asyncTimeout.js';
 
 const LIST_TTL_MS = 60 * 1000;
 const LIST_SWR_MS = 30 * 1000;
@@ -100,19 +101,21 @@ async function hydrateSingleActivityCover(activity) {
   return list[0] || activity;
 }
 
-async function fetchRecentActivitiesPage({ page, pageSize, scene, context, silent }) {
-  const res = await cloudCall(
+async function fetchRecentActivitiesPage({ page, pageSize, scene, context, silent, timeoutMs }) {
+  const request = cloudCall(
     'getRecentActivities',
     {
       skip: page * pageSize,
       limit: pageSize,
       scene
     },
-    { pageTag: 'activities:list', context, injectOpenId: true, silent }
+    { pageTag: 'activities:list', context, injectOpenId: true, silent, timeoutMs }
   );
 
+  const res = timeoutMs ? await withTimeout(request, timeoutMs) : await request;
   const result = getSuccessResult(res);
-  if (!result) return { activities: [], hasMore: false, total: 0 };
+  // 加载失败不能按正常空列表写入缓存，否则冷切换后会在整个有效期内显示为空。
+  if (!result || !Array.isArray(result.activities)) throw new Error('加载活动列表失败');
 
   const activities = await hydrateActivitiesCover(result.activities || []);
   return {
@@ -146,8 +149,8 @@ async function fetchActivityPostsPage({ activityId, page, pageSize, context }) {
     { pageTag: 'activities:posts', context, injectOpenId: true }
   );
   const result = getSuccessResult(res);
-  if (!result) return { posts: [], hasMore: false };
-  const posts = Array.isArray(result.posts) ? result.posts : [];
+  if (!result || !Array.isArray(result.posts)) throw new Error('加载活动作品失败');
+  const posts = result.posts;
   await hydrateTempUrls(posts);
   try {
     likeStatusCache.preloadFromPosts(posts);
@@ -160,6 +163,17 @@ async function fetchActivityPostsPage({ activityId, page, pageSize, context }) {
   };
 }
 
+function listKey(page, pageSize, scene) {
+  return `page:${page}:size:${pageSize}:scene:${scene}`;
+}
+
+// 红点使用相同的近期活动排序，只取首条。预览不能当作完整分页。
+export function peekRecentActivities(pageSize = 10) {
+  const cached = listNs.get(listKey(0, pageSize, 'recent'), { requireTtl: true });
+  const preview = cached || listNs.get(listKey(0, 1, 'recent'), { requireTtl: true });
+  return Array.isArray(preview?.activities) ? preview.activities : [];
+}
+
 export async function getRecentActivities({
   page = 0,
   pageSize = 10,
@@ -167,11 +181,12 @@ export async function getRecentActivities({
   context,
   forceRefresh = false,
   onBackgroundUpdate,
-  silent = false
+  silent = false,
+  timeoutMs
 } = {}) {
   const safeScene = scene === 'join' ? 'join' : 'recent';
-  const key = `page:${page}:size:${pageSize}:scene:${safeScene}`;
-  const fetcher = () => fetchRecentActivitiesPage({ page, pageSize, scene: safeScene, context, silent });
+  const key = listKey(page, pageSize, safeScene);
+  const fetcher = () => fetchRecentActivitiesPage({ page, pageSize, scene: safeScene, context, silent, timeoutMs });
 
   if (forceRefresh && page === 0) {
     listNs.delete(key);
@@ -260,7 +275,7 @@ export async function getActivityPosts({
 export function invalidateRecentActivities({ page, pageSize = 10, scene = 'recent' } = {}) {
   const safeScene = scene === 'join' ? 'join' : 'recent';
   if (typeof page === 'number') {
-    const key = `page:${page}:size:${pageSize}:scene:${safeScene}`;
+    const key = listKey(page, pageSize, safeScene);
     listNs.delete(key);
     return;
   }

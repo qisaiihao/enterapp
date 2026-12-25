@@ -249,7 +249,6 @@ import AppTabBar from '@/custom-tab-bar/index.vue';
 // #endif
 
 // API 缓存导入
-import { getUnreadCount } from '@/api-cache/unread.js';
 import { getContentPoemFeed, invalidateContentPoemFeed } from '@/api-cache/poem-reco.js';
 import { getHomePosts, peekHomePosts, invalidateHomePosts } from '@/api-cache/home-posts.js';
 import { getPostDetail } from '@/api-cache/post.js';
@@ -269,11 +268,10 @@ import { togglePostLike } from '@/utils/likeService.js';
 import followCache from '@/cache/stores/follow.js';
 import { previewImage } from '@/utils/imagePreview.js';
 import { processPostList, processPostListSync } from '@/utils/postProcessor.js';
-import { cloudCall } from '@/utils/cloudCall.js';
 import postGalleryMixin from '@/mixins/postGallery.js';
 import { getShareAppMessageConfig, getShareTimelineConfig } from '@/utils/shareHelper.js';
 import { getOpenid } from '@/utils/app-state.js';
-import { getSystemInfoCompat, getWindowInfoCompat } from '@/utils/system-info.js';
+import { getSystemInfoCompat } from '@/utils/system-info.js';
 import { isUserLoggedIn, requireLogin } from '@/utils/authHelper.js';
 
 // 常量定义
@@ -627,11 +625,7 @@ export default {
                 return;
             }
             if (!this._likeChangedHandler) {
-                this._likeChangedHandler = () => {
-                    try {
-                        this.syncLikeStatusFromCache && this.syncLikeStatusFromCache();
-                    } catch (_) {}
-                };
+                this._likeChangedHandler = event => this.syncLikeStatusFromCache(event);
             }
             if (!this._commentCountChangedHandler) {
                 this._commentCountChangedHandler = (e = {}) => {
@@ -660,35 +654,6 @@ export default {
             try { uni.$off && this._likeChangedHandler && uni.$off('like-changed', this._likeChangedHandler); } catch (_) {}
             try { uni.$off && this._commentCountChangedHandler && uni.$off('comment-count-changed', this._commentCountChangedHandler); } catch (_) {}
             this._globalEventsBound = false;
-        },
-          onRefresherRefresh: function() {
-            if (this.currentPage === 'home') {
-                if (this.useRecommendFeed) {
-                    this.refreshDiscoverPosts();
-                    setTimeout(() => {
-                        this.isRefreshing = false;
-                    }, 100);
-                    return;
-                }
-                return this.onHomeRefresh();
-            } else if (this.currentPage === 'discover') {
-                this.refreshDiscoverPosts();
-                setTimeout(() => {
-                    this.isRefreshing = false;
-                }, 100);
-            } else if (this.currentPage === 'following') {
-                this.refreshFollowingPosts(() => {
-                    setTimeout(() => {
-                        this.isRefreshing = false;
-                    }, 100);
-                });
-            } else if (this.currentPage === 'discussion') {
-                this.refreshDiscussionPosts(() => {
-                    setTimeout(() => {
-                        this.isRefreshing = false;
-                    }, 100);
-                });
-            }
         },
 
         onPublishedPoem({ userId, postId } = {}) {
@@ -827,106 +792,7 @@ export default {
             });
         },
 
-            handleScroll: function (e) {
-            if (typeof this.kickScrollGuard === 'function') {
-                this.kickScrollGuard();
-            }
-            if (this.scrollTimer) {
-                clearTimeout(this.scrollTimer);
-            }
-            this.scrollTimer = setTimeout(() => {
-                const isHome = this.currentPage === 'home';
-                const isDiscover = this.currentPage === 'discover';
-                const isFollowing = this.currentPage === 'following';
-                const isDiscussion = this.currentPage === 'discussion';
-                if (!isHome && !isDiscover && !isFollowing && !isDiscussion) {
-                    return;
-                }
-
-                let hasMore, loadingFlag;
-                if (isHome) {
-                    hasMore = this.hasMore;
-                    loadingFlag = this.isLoading || this.isLoadingMore;
-                } else if (isDiscover) {
-                    hasMore = this.discoverHasMore;
-                    loadingFlag = this.discoverIsLoading || this.discoverIsLoadingMore;
-                } else if (isFollowing) {
-                    hasMore = this.followingHasMore;
-                    loadingFlag = this.followingIsLoading || this.followingIsLoadingMore;
-                } else if (isDiscussion) {
-                    hasMore = this.discussionHasMore;
-                    loadingFlag = this.discussionIsLoading || this.discussionIsLoadingMore;
-                }
-
-                if (!hasMore || loadingFlag) {
-                    return;
-                }
-
-                try {
-                    const info = getWindowInfoCompat();
-                    const winH = info.windowHeight;
-
-                    let containerId = '';
-                    if (isHome) {
-                        containerId = '#post-list-container';
-                    } else if (isFollowing) {
-                        containerId = '#following-list-container';
-                    } else if (isDiscussion) {
-                        containerId = '#discussion-list-container';
-                    }
-
-                    if (!containerId) {
-                        return;
-                    }
-
-                    uni.createSelectorQuery()
-                        .in(this)
-                        .select(containerId)
-                        .boundingClientRect((rect) => {
-                            if (!rect || !rect.height) {
-                                return;
-                            }
-
-                            const rectBottom = rect.top + rect.height;
-                            let distanceToBottom = rectBottom - winH;
-
-                            if (distanceToBottom < 0) {
-                                distanceToBottom = 0;
-                            }
-
-                            const preloadThreshold = winH * 2;
-
-                            if (distanceToBottom < preloadThreshold) {
-                                if (isHome) {
-                                    this.getPostList();
-                                } else if (isFollowing) {
-                                    this.loadFollowingPosts();
-                                } else if (isDiscussion) {
-                                    this.loadDiscussionPosts();
-                                }
-                            }
-                        })
-                        .exec();
-                } catch (err) {
-                    console.error('滚动检测失败:', err);
-                }
-            }, 100);
-        },
-
-            handleAnonymousAvatarClick(e) {
-            if (e && e.preventDefault) {
-                e.preventDefault();
-            }
-            if (e && e.stopPropagation) {
-                e.stopPropagation();
-            }
-              uni.showToast({
-                title: '匿名用户无法查看主页',
-                icon: 'none'
-            });
-        },
-
-            debugSafeArea() {
+        debugSafeArea() {
             console.log('📏 [debugSafeArea] 开始获取安全区域高度');
             try {
                 const systemInfo = getSystemInfoCompat();
@@ -1344,7 +1210,9 @@ export default {
                 if (result.success) {
                     const currentList = this[listKey] || [];
                     const currentIndex = currentList.findIndex((p) => p._id === postId);
-                    if (currentIndex > -1) {
+                    const current = currentList[currentIndex];
+                    if (current && (current.votes !== result.votes || current.isVoted !== result.isLiked ||
+                        current.likeIcon !== result.likeIcon)) {
                         const updatedItem = {
                             ...currentList[currentIndex],
                             votes: result.votes,
@@ -1623,30 +1491,28 @@ export default {
 
         // 模式切换现在通过底部tabBar实现，不再需要手动切换
 
-        // 同步点赞状态：从缓存中获取最新的点赞状态
-                // 同步点赞状态，减少切换后重新拉取，并更新当前列表 UI
-        syncLikeStatusFromCache: function () {
+        // 单帖事件只更新这篇帖子，避免用旧缓存回滚其他正在进行的点赞。页面返回时仍全量对齐。
+        syncLikeStatusFromCache: function (event) {
             try {
-                // 页面显示只对齐当前 UI；列表缓存由实际点赞操作和变更事件同步。
+                const postId = event?.postId;
+                const status = postId && typeof event.votes === 'number' && typeof event.isLiked === 'boolean'
+                    ? { votes: event.votes, isVoted: event.isLiked } : null;
                 const updates = {};
 
                 const patchList = (key) => {
                     const list = this[key];
                     if (!Array.isArray(list) || list.length === 0) return;
-                    let changed = false;
-                    const next = list.slice();
-                    for (let i = 0; i < next.length; i += 1) {
-                        const p = next[i];
-                        if (!p || !p._id) continue;
-                        const s = getLatestLikeStatus(p._id);
+                    let next;
+                    for (let i = 0; i < list.length; i += 1) {
+                        const p = list[i];
+                        if (!p || !p._id || (postId && p._id !== postId)) continue;
+                        const s = status || getLatestLikeStatus(p._id);
                         if (s && (((Number(p.votes) || 0) !== s.votes) || (!!p.isVoted !== !!s.isVoted))) {
-                            p.votes = s.votes;
-                            p.isVoted = s.isVoted;
-                            p.likeIcon = likeIcon.getLikeIcon(s.votes, s.isVoted);
-                            changed = true;
+                            if (!next) next = list.slice();
+                            next[i] = { ...p, votes: s.votes, isVoted: s.isVoted, likeIcon: likeIcon.getLikeIcon(s.votes, s.isVoted) };
                         }
                     }
-                    if (changed) updates[key] = next;
+                    if (next) updates[key] = next;
                 };
 
                 patchList('postList');
@@ -2407,25 +2273,6 @@ export default {
                     });
 
                     console.log('关注页数据加载完成，帖子数量:', processedPosts.length, '累计:', newList.length);
-
-                    // 将云函数返回的点赞状态更新到缓存中
-                    try {
-                        const updateLikeStatus = likeSync.updateLikeStatus;
-                        posts.forEach((post) => {
-                            if (post._id && (post.isVoted !== undefined || post.votes !== undefined)) {
-                                updateLikeStatus(post._id, post.votes || 0, post.isVoted || false);
-                            }
-                        });
-                    } catch (e) {
-                        console.warn('关注页更新点赞状态到缓存失败:', e);
-                    }
-
-                    // 数据加载完成后，同步点赞状态（参考广场页实现）
-                    try {
-                        this.syncLikeStatusFromCache && this.syncLikeStatusFromCache();
-                    } catch (e) {
-                        console.warn('关注页数据加载后同步点赞状态失败:', e);
-                    }
 
                     // 预加载用户数据
                     if (isInitialLoad) {

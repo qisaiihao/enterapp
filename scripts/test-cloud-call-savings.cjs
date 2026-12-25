@@ -43,6 +43,35 @@ function deferred() {
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
+function testPersistentIndexWrites() {
+  for (const adapter of ['uni', 'localStorage']) {
+    const data = new Map(), indexWrites = [];
+    const get = key => data.get(key);
+    const set = (key, value) => {
+      if (key.endsWith(':__keys__')) indexWrites.push(JSON.parse(value));
+      data.set(key, value);
+    };
+    const remove = key => data.delete(key);
+    const globals = adapter === 'uni'
+      ? { uni: { getStorageSync: get, setStorageSync: set, removeStorageSync: remove } }
+      : { localStorage: { getItem: get, setItem: set, removeItem: remove } };
+    const open = () => load('cache/core/manager.js', globals).namespace('index-test', { persistent: true });
+    let ns = open();
+    ns.set('first', 0);
+    for (let i = 0; i < 100; i++) ns.update('first', value => value + 1);
+    ns.delete('absent');
+    assert.deepEqual(indexWrites, [['first']], adapter + ' 不重复写相同索引');
+    ns.set('second', 2);
+    ns = open();
+    assert.deepEqual([...ns.keys()], ['first', 'second']);
+    assert.equal(ns.get('first'), 100, '重启后仍能读取最后一次更新');
+    ns.delete('first');
+    assert.deepEqual(indexWrites, [['first'], ['first', 'second'], ['second']]);
+    open().clear();
+    assert.equal(data.size, 0);
+  }
+}
+
 async function testCache() {
   const { clock, cacheManager } = runtime();
   const ns = cacheManager.namespace('test', { persistent: true });
@@ -190,10 +219,13 @@ async function testMyPosts() {
   for (const bridge of ['api-cache/events.js', 'cache/events.js']) {
     const handlers = new Map();
     const EVENTS = { POST_CREATED: 'created', POST_UPDATED: 'updated', POST_VISIBILITY_CHANGED: 'visibility' };
-    load(bridge, {
+    const deps = {
       cacheManager, EVENTS, uni: { $on: (name, callback) => handlers.set(name, callback) },
+      ...load('cache/post-lists.js', { cacheManager }),
       invalidateHomePosts() {}, invalidatePostList() {}, clearDiscoverCache() {}
-    }).setupCacheEventBridges();
+    };
+    const implementation = load('cache/events.js', deps);
+    load(bridge, { ...deps, ...implementation }).setupCacheEventBridges();
     for (const event of ['created', 'updated', 'visibility']) {
       const count = calls;
       handlers.get(event)({ postId: 'post', isHidden: true });
@@ -206,6 +238,7 @@ async function testMyPosts() {
 }
 
 (async () => {
+  testPersistentIndexWrites();
   await testCache();
   await testBubble();
   await testMyPosts();

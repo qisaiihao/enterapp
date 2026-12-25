@@ -1,6 +1,8 @@
 [
   "functions/addComment",
+  "functions/addToPortfolio",
   "functions/adminManager",
+  "functions/auditPostRelations",
   "functions/backfillPostEmbeddings",
   "functions/bindWechatOpenid",
   "functions/cancelAccount",

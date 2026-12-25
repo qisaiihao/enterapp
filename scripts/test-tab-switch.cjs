@@ -59,7 +59,11 @@ async function readyColdTarget(app) {
 async function testNativeTransition() {
   for (const readyFirst of [true, false]) {
     const app = nativeRuntime();
-    app.switchTabSmooth({ url: '/pages/activity/activity' });
+    let preloads = 0;
+    const preload = () => { preloads++; return new Promise(() => {}); };
+    app.switchTabSmooth({ url: '/pages/activity/activity' }, preload);
+    await drain();
+    assert.equal(preloads, 1, '原生截图期间即启动请求，不等待目标页挂载');
     assert.equal(app.calls.length, 0, '截图期间保留原页');
     assert.equal(app.captures[0].options.check, true, '空白截图不可用作过渡');
     app.captures[0].success();
@@ -68,7 +72,7 @@ async function testNativeTransition() {
     assert.equal(app.calls.length, 0);
     await app.time.tick(1);
     assert.deepEqual(app.events, ['cover', 'navigate'], '原生覆盖层确认显示后才能切换窗口');
-    assert.equal(app.switchTabSmooth({ url: '/pages/index/index' }), false, '切换期间忽略连点');
+    assert.equal(app.switchTabSmooth({ url: '/pages/index/index' }, preload), false, '切换期间忽略连点');
     app.setPage(app.target);
     if (readyFirst) app.appTabTransitionMixin.onReady.call(app.target);
     else app.calls[0].success({});
@@ -87,7 +91,9 @@ async function testNativeTransition() {
     await app.time.tick(1);
     assertNativeReleased(app);
     app.setPage(app.source);
-    app.switchTabSmooth({ url: '/pages/activity/activity' });
+    app.switchTabSmooth({ url: '/pages/activity/activity' }, preload);
+    await drain();
+    assert.equal(preloads, 1, '连点及已挂载页面不重复预取');
     assert.equal(app.captures.length, 1, '首帧已确认的目标再次进入直接使用 warm 路径');
     assert.equal(app.calls.length, 2);
     app.cancelTabTransition();
@@ -427,10 +433,12 @@ async function testNativeFallbackAndCleanup() {
 async function testTabBarActions() {
   for (const native of [false, true]) {
     const time = fakeTime(), calls = [], storage = new Map();
+    const preloads = [];
     let component, loggedIn = true, prompts = 0, refreshes = 0, mode = 'normal';
-    const navigate = options => {
+    const navigate = (options, preload) => {
       if (mode === 'throw') throw Error('navigation unavailable');
       if (mode === 'reject') return false;
+      preload?.();
       calls.push(options);
     };
     const platform = {
@@ -440,6 +448,9 @@ async function testTabBarActions() {
     const globals = { ...time.globals, uni: platform, wx: platform,
       getApp: () => ({ globalData: { isLoggedIn: loggedIn } }),
       lightImpact() {}, requireLogin: () => prompts++, switchTabSmooth: navigate,
+      prefetchMyProfile: () => preloads.push('profile'),
+      getRecentActivities: options => { assert.equal(options.silent, true); preloads.push('activities'); },
+      getActivityNotices: options => { assert.equal(options.silent, true); preloads.push('notices'); },
       Component: options => { component = options; } };
     if (native) load('custom-tab-bar/index.js', globals);
     else component = load('custom-tab-bar/index.vue', globals);
@@ -477,6 +488,14 @@ async function testTabBarActions() {
     assert.equal(prompts, 1, '未登录的个人页仍拦截并提示');
     assert.equal(calls.length, 2);
     assert.equal(values.selected, 1, '登录提示不改变选中页');
+    assert.deepEqual(preloads, [], '未登录和未接受的导航不预取');
+    if (!native) {
+      loggedIn = true; tap(3); tap(3);
+      assert.deepEqual(preloads, ['profile']);
+      calls[2].success({});
+      tap(2);
+      assert.deepEqual(preloads, ['profile', 'activities', 'notices']);
+    }
   }
 }
 

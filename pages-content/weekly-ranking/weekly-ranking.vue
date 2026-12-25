@@ -32,7 +32,7 @@ import PoemCard from '@/components/poem/PoemCard.vue';
 import { attachPoemDisplayFields } from '@/utils/poemDisplay.js';
 import likeIcon from '@/utils/likeIcon.js';
 import { togglePostLike } from '@/utils/likeService.js';
-import { syncLikeStatusForPosts, getLatestLikeStatus } from '@/utils/likeStatusSync.js';
+import { getLatestLikeStatus } from '@/utils/likeStatusSync.js';
 import { isUserLoggedIn, requireLogin } from '@/utils/authHelper.js';
 import { navigateToPostDetail } from '@/utils/navigation.js';
 import { toggleArrayItemExpansion } from '@/utils/uiHelpers.js';
@@ -227,27 +227,23 @@ export default {
     syncLikeStatusFromCache() {
       try {
         const list = Array.isArray(this.rankingItems) ? this.rankingItems : [];
-        const ids = list.map(p => p && (p._id || p.postId)).filter(Boolean);
-        if (!ids.length) return;
-        try { syncLikeStatusForPosts(ids); } catch (_) {}
-        let changed = false;
-        const next = list.slice();
-        for (let i = 0; i < next.length; i += 1) {
-          const p = next[i];
+        let next;
+        for (let i = 0; i < list.length; i += 1) {
+          const p = list[i];
           if (!p) continue;
           const id = p._id || p.postId;
           const s = getLatestLikeStatus(id);
           if (s && ((Number(p.votes) || 0) !== s.votes || !!p.isVoted !== !!s.isVoted)) {
+            if (!next) next = list.slice();
             next[i] = {
               ...p,
               votes: s.votes,
               isVoted: s.isVoted,
               likeIcon: likeIcon.getLikeIcon(s.votes, s.isVoted)
             };
-            changed = true;
           }
         }
-        if (changed) this.rankingItems = next;
+        if (next) this.rankingItems = next;
       } catch (error) {
         console.warn('[weekly-ranking] syncLikeStatusFromCache failed:', error);
       }

@@ -13,11 +13,7 @@ class ImageLoader {
      * @returns {Promise} 返回加载结果
      */
     async loadImage(url, options = {}) {
-        const {
-            useCache = true,
-            timeout = 10000,
-            fallbackToOriginal = true
-        } = options;
+        const { useCache = true } = options;
 
         // 检查缓存
         if (useCache && this.cache.has(url)) {
@@ -236,20 +232,3 @@ if (typeof module !== 'undefined' && module.exports) {
     module.exports = imageLoader;
     module.exports.default = imageLoader;
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

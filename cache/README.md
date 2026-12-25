@@ -98,7 +98,6 @@ cache.searchCache.get(keyword);
 | `userPosts:<id>` | 他人帖子 | 2min | 1min |
 | `userFavorites:<id>` | 他人收藏 | 2min | 1min |
 | `tags` | 标签列表 | 30min | 5min |
-| `myLikes` | 我的点赞 | 2min | 30s |
 | `portfolio` | 作品集 | 5min | 1min |
 | `unread` | 未读数 | 30s | 30s |
 | `posts:detail` | 帖子详情 | 2min | 1min |

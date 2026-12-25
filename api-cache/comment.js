@@ -10,13 +10,17 @@ function getComments(postId, options = {}) {
     return Promise.reject(new Error('帖子ID不能为空'));
   }
 
+  const { pageSize, cursor, ...requestOptions } = options;
+  const data = { postId };
+  if (pageSize !== undefined) data.pageSize = pageSize;
+  if (cursor) data.cursor = cursor;
   return callCloudAndUnwrap(
     'getComments',
-    { postId },
+    data,
     Object.assign({
       injectOpenId: true,
       pageTag: 'post-detail'
-    }, options),
+    }, requestOptions),
     '获取评论失败'
   );
 }

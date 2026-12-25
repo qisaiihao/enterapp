@@ -13,38 +13,100 @@ const _ = db.command;
 
 const readBlockedUsers = require('./_lib/get-blocked-user-ids');
 
-async function readPageVotes(openid, posts) {
-  if (!posts.length) return new Set();
-  try {
-    const result = await db.collection('votes_log')
-      .where({ _openid: openid, postId: _.in(posts.map(post => post._id)), type: 'post' })
-      .field({ postId: true })
-      .get();
-    return new Set(result.data.map(vote => vote.postId));
-  } catch (error) {
-    console.error('获取点赞状态失败:', error);
-    return new Set();
-  }
-}
-
 const FOLLOW_BATCH = 100;
 const initMs = Date.now() - initStarted;
 let firstCall = true;
 
-async function readFollowing(openid, author, timing) {
-  const ids = new Set();
-  const match = { followerId: openid };
-  if (author) match.followedId = author;
-  for (let offset = 0; ; offset += FOLLOW_BATCH) {
-    const query = db.collection('follows').where(match);
-    const page = author ? query.limit(1) : query.orderBy('createTime', 'desc')
-      .orderBy('_id', 'desc').skip(offset).limit(FOLLOW_BATCH);
-    const { data } = await page.field({ followedId: true }).get();
+async function readFollowing(openid, filterByUserId, timing) {
+  if (filterByUserId) {
+    if (typeof filterByUserId !== 'string') return [];
+    const { data } = await db.collection('follows')
+      .where({ followerId: openid, followedId: filterByUserId })
+      .field({ followedId: true }).limit(1).get();
     timing.followReads++;
-    for (const row of data) if (row.followedId) ids.add(row.followedId);
-    if (author || data.length < FOLLOW_BATCH) break;
+    return data.length ? [filterByUserId] : [];
+  }
+  const ids = new Set();
+  let after;
+  for (;;) {
+    const where = { followerId: openid };
+    if (after) where._id = _.gt(after);
+    const { data } = await db.collection('follows').where(where)
+      .orderBy('_id', 'asc').field({ _id: true, followedId: true }).limit(FOLLOW_BATCH).get();
+    timing.followReads++;
+    for (const row of data) if (typeof row.followedId === 'string' && row.followedId) ids.add(row.followedId);
+    if (data.length < FOLLOW_BATCH) break;
+    after = data[data.length - 1]._id;
   }
   return Array.from(ids);
+}
+
+// Some legacy posts have no createTime. They follow all dated posts, with
+// the same descending ID order as the database. Old clients still send skip.
+function cursorWhere(cursor) {
+  if (!cursor || typeof cursor.id !== 'string' || !cursor.id) return null;
+  const olderId = _.lt(cursor.id);
+  if (cursor.createTime === null) return { $or: [
+    { createTime: _.exists(false), _id: olderId }, { createTime: null, _id: olderId }
+  ] };
+  const time = new Date(cursor.createTime);
+  if (!Number.isFinite(time.getTime())) return null;
+  return { $or: [
+    { createTime: _.lt(time) }, { createTime: time, _id: olderId },
+    { createTime: _.exists(false) }, { createTime: null }
+  ] };
+}
+
+function batches(ids) {
+  const parts = [];
+  for (let i = 0; i < ids.length; i += FOLLOW_BATCH) parts.push(ids.slice(i, i + FOLLOW_BATCH));
+  return parts;
+}
+
+// All author batches share one database ordering. A page bigger than a single
+// SDK read continues from its last key rather than reapplying the global skip.
+async function readWindow(conditions, cursor, skip, size) {
+  const posts = [];
+  while (posts.length < size) {
+    const take = Math.min(FOLLOW_BATCH, size - posts.length);
+    const where = cursor ? { $and: [conditions, cursor] } : conditions;
+    const { data } = await db.collection('posts').where(where)
+      .orderBy('createTime', 'desc').orderBy('_id', 'desc')
+      .skip(cursor ? 0 : skip).limit(take).get();
+    posts.push(...data);
+    if (data.length < take || posts.length === size) break;
+    const last = posts[posts.length - 1];
+    cursor = cursorWhere({ id: last._id, createTime: last.createTime == null ? null : last.createTime });
+    if (!cursor) throw new Error('INVALID_POST_CURSOR');
+  }
+  return posts;
+}
+
+async function readPageVotes(openid, posts) {
+  try {
+    const ids = new Set();
+    for (const page of batches(posts.map(post => post._id))) {
+      const result = await db.collection('votes_log')
+        .where({ _openid: openid, postId: _.in(page), type: 'post' })
+        .field({ postId: true }).limit(FOLLOW_BATCH).get();
+      for (const row of result.data) ids.add(row.postId);
+    }
+    return ids;
+  } catch (error) {
+    console.error('Failed to read page votes:', error);
+    return new Set();
+  }
+}
+
+async function readAuthors(ids) {
+  const profiles = new Map();
+  for (const page of batches(ids)) {
+    const result = await db.collection('users').where({ _openid: _.in(page) })
+      .field({ _openid: true, nickName: true, avatarUrl: true, signatureUrl: true })
+      .limit(FOLLOW_BATCH).get();
+    for (const row of result.data) profiles.set(row._openid, row);
+  }
+  return profiles;
 }
 
 exports.main = async (event, context) => {
@@ -64,11 +126,12 @@ exports.main = async (event, context) => {
 
   const { isPoem, isOriginal, filterByUserId } = event;
   const skip = Math.max(0, Math.floor(Number(event.skip) || 0));
-  const limit = Math.max(1, Math.floor(Number(event.limit) || 10));
+  const limit = Math.min(1000, Math.max(1, Math.floor(Number(event.limit) || 10)));
+  const cursor = cursorWhere(event.cursor);
   const includeTotal = event.includeTotal !== false;
   const start = Date.now();
   const timing = { first: firstCall, initMs: firstCall ? initMs : undefined, version: String(event.clientVersion || '').slice(0, 32),
-    mode: isPoem ? 'poems' : 'all', author: !!filterByUserId, page: skip ? 'more' : 'first',
+    mode: isPoem ? 'poems' : 'all', author: !!filterByUserId, page: skip || cursor ? 'more' : 'first',
     includeTotal, rawImages: event.rawImages === true, followReads: 0, ok: false };
   firstCall = false;
   async function timed(operation, request) {
@@ -86,7 +149,7 @@ exports.main = async (event, context) => {
       timed('follows.list', readFollowing(openid, filterByUserId, timing))
     ]);
     const blocked = new Set(blockedUserIds);
-    const ids = follows.filter(id => !blocked.has(id));
+    const ids = follows.filter(id => id !== '123456' && !blocked.has(id));
     timing.authors = ids.length;
     if (!ids.length) {
       timing.ok = true;
@@ -94,36 +157,30 @@ exports.main = async (event, context) => {
     }
 
     // 将作者条件按组放在同一个查询中，所有作者共用排序和分页。
-    const groups = [];
-    for (let i = 0; i < ids.length; i += FOLLOW_BATCH) {
-      groups.push({ _openid: _.in(ids.slice(i, i + FOLLOW_BATCH)) });
-    }
+    const groups = batches(ids).map(group => ({ _openid: _.in(group) }));
     const conditions = {
       ...(groups.length === 1 ? groups[0] : { $or: groups }),
       isAnonymous: _.nin([true, 'true']), auditStatus: 'approved',
       isHidden: _.neq(true), isDeleted: _.neq(true), isActivityPost: _.neq(true)
     };
-    if (blockedUserIds.length) conditions.realAuthorOpenid = _.nin(blockedUserIds);
+    if (blockedUserIds.length) {
+      conditions.$and = batches(blockedUserIds).map(group => ({ realAuthorOpenid: _.nin(group) }));
+    }
     if (isPoem !== undefined) conditions.isPoem = isPoem;
     if (isOriginal !== undefined) conditions.isOriginal = isOriginal === true ? true : _.neq(true);
 
-    const query = () => db.collection('posts').where(conditions);
+    const lookAhead = !includeTotal || !!cursor;
     const [page, count] = await Promise.all([
-      timed('posts.page', query().orderBy('createTime', 'desc').orderBy('_id', 'desc')
-        .skip(skip).limit(includeTotal ? limit : limit + 1).get()),
-      includeTotal ? timed('posts.count', query().count()) : null
+      timed('posts.page', readWindow(conditions, cursor, skip, limit + (lookAhead ? 1 : 0))),
+      includeTotal ? timed('posts.count', db.collection('posts').where(conditions).count()) : null
     ]);
-    const hasMore = includeTotal ? skip + page.data.length < count.total : page.data.length > limit;
-    const filteredPosts = page.data.slice(0, limit);
+    const hasMore = lookAhead ? page.length > limit : skip + page.length < count.total;
+    const filteredPosts = page.slice(0, limit).filter(post => !post.isAnonymous && !blocked.has(post.realAuthorOpenid));
     const authorIds = [...new Set(filteredPosts.map(post => post._openid))];
-    const [authorsRes, votedIds] = await Promise.all([
-      authorIds.length ? timed('users.authors', db.collection('users')
-        .where({ _openid: _.in(authorIds) })
-        .field({ _openid: true, nickName: true, avatarUrl: true, signatureUrl: true })
-        .get()) : { data: [] },
+    const [authorMap, votedIds] = await Promise.all([
+      timed('users.authors', readAuthors(authorIds)),
       timed('votes.page', readPageVotes(openid, filteredPosts))
     ]);
-    const authorMap = new Map(authorsRes.data.map(author => [author._openid, author]));
     const posts = filteredPosts.map(post => {
       const author = authorMap.get(post._openid) || {};
       return {
@@ -143,7 +200,10 @@ exports.main = async (event, context) => {
     }
     timing.ok = true;
     timing.posts = posts.length;
-    return { success: true, posts, hasMore, ...(includeTotal ? { total: count.total } : {}) };
+    const last = posts[posts.length - 1];
+    const nextCursor = hasMore && last
+      ? { id: last._id, createTime: last.createTime == null ? null : last.createTime } : null;
+    return { success: true, posts, hasMore, nextCursor, ...(includeTotal ? { total: count.total } : {}) };
   } catch (error) {
     timing.error = error.code || error.name;
     return { success: false, message: '获取帖子失败', error: error.message };

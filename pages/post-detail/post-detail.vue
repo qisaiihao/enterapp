@@ -194,6 +194,9 @@
                     <text class="failed-comment-dismiss" @tap="dismissFailedComment(draft.id)">放弃</text>
                 </view>
                 <view v-if="commentLoadFailed" class="detail-retry" @tap="getComments(currentPostId)">评论加载失败，点击重试</view>
+                <view v-else-if="hasMoreComments" class="detail-retry" role="button" @tap="loadMoreComments">
+                    {{ loadingMoreComments ? '正在加载…' : moreCommentsFailed ? '加载失败，点击重试' : '加载更多评论和回复' }}
+                </view>
                 <view v-if="isSplitDetailLayout" class="bottom-spacer bottom-spacer--split"></view>
                 </view>
                 </view>
@@ -369,26 +372,21 @@ import DeleteModal from '@/components/DeleteModal.vue';
 // 工具函数导入
 import detailLoading from '@/mixins/detailLoading.js';
 import commentActions from '@/mixins/commentActions.js';
-import fileUrlCache from '@/_utils/file-url-cache';
 import likeIcon from '@/utils/likeIcon';
 import { togglePostLike } from '@/utils/likeService.js';
 import { previewImage } from '@/utils/imagePreview.js';
 import { formatRelativeTime } from '@/utils/time.js';
-import avatarCache from '@/cache/stores/avatar.js';
 import followInteraction from '@/mixins/followInteraction.js';
-import { cloudCall } from '@/utils/cloudCall.js';
 import { uploadFile } from '@/utils/uploader.js';
 import favoriteDetail from '@/mixins/favoriteDetail.js';
 import { favoriteActive } from '@/utils/favoriteInteraction.js';
 import postGalleryMixin from '@/mixins/postGallery.js';
 import { getCurrentUserId } from '@/utils/auth.js';
-import { calculateActualLines as calcCanvasLines, wrapText, clampText } from '@/utils/canvasText.js';
-import { drawImageAsync, calculateActualLines as calcLines, wrapText as wrapCanvasText, calculateShareCardHeight, drawShareCardContent, exportShareCanvas } from '@/utils/shareCanvas.js';
+import { calculateShareCardHeight, drawShareCardContent, exportShareCanvas } from '@/utils/shareCanvas.js';
 import PoemCreationMeta from '@/components/poem/PoemCreationMeta.vue';
 import { getPoemFontVars } from '@/utils/poemTypography.js';
 import PoemRichText from '@/components/poem/PoemRichText.vue';
 import { findComment } from '@/utils/commentUtils.js';
-import { generateShareImageName, isValidImageDataUrl, base64ToArrayBuffer, saveImageToAlbum, createTempFilePath, compressImage, getImageInfo } from '@/utils/shareImage.js';
 import { getLatestLikeStatus } from '@/utils/likeStatusSync.js';
 import { flushViewQueue } from '@/utils/viewEvents.js';
 import { colorPalettes } from '@/utils/colorPalettes.js';
@@ -398,19 +396,15 @@ import { requestAndroidStoragePermission } from '@/utils/permissions.js';
 import { emitPostVisibilityChanged } from '@/utils/events.js';
 import fontManager from '@/utils/fontManager.js'; // 添加fontManager导入
 import { replayBuiltinHuiwenFontReady } from '@/utils/builtinFontReady.js';
-import { checkContentSafe, checkTextSafe, shouldModerate } from '@/utils/contentModeration.js';
 import { getShareAppMessageConfig, getShareTimelineConfig } from '@/utils/shareHelper.js';
 import { resolvePostAuthorAvatar } from '@/utils/defaultAvatar.js';
 import { getWindowInfoCompat } from '@/utils/system-info.js';
 import { rpxToPx } from '@/utils/layout.js';
 
 // API函数导入
-import { getPostCardSignature, togglePostFavorite, recordPostView } from '@/api-cache/post.js';
+import { getPostCardSignature } from '@/api-cache/post.js';
 import { togglePostVisibility, deletePost as deletePostApi, saveDraft as saveDraftApi } from '@/api-cache/profile-actions.js';
 import { likeComment } from '@/api-cache/comment.js';
-
-// pages/post-detail/post-detail.js
-const app = getApp();
 
 function updateCanvas2DFontSize(ctx, fontSize) {
     if (!ctx || !fontSize) return;
@@ -577,6 +571,9 @@ export default {
             isCommentLoading: true,
             showLoadSkeleton: false,
             commentLoadFailed: false,
+            hasMoreComments: false,
+            loadingMoreComments: false,
+            moreCommentsFailed: false,
             commentSkeletonCount: 3,
             isSubmitDisabled: true,
             replyToComment: null,
@@ -961,21 +958,6 @@ export default {
                 resolve(null);
             });
         },
-        // 处理匿名头像点击事件的函数
-        handleAnonymousAvatarClick(e) {
-            if (e && e.preventDefault) {
-                e.preventDefault();
-            }
-            if (e && e.stopPropagation) {
-                e.stopPropagation();
-            }
-            // 显示提示信息
-            uni.showToast({
-                title: '匿名用户无法查看主页',
-                icon: 'none'
-            });
-        },
-
         // 判断讨论句子组是否有有效句子，避免渲染空灰卡片
         hasDiscussionSentences(group) {
             return (
@@ -2072,31 +2054,6 @@ export default {
             });
         },
 
-        onCreateDiscussion: function () {
-            if (!this.post || !this.post._id) {
-                uni.showToast({
-                    title: '帖子信息无效',
-                    icon: 'none'
-                });
-                return;
-            }
-
-            console.log('【post-detail】跳转到创建讨论页面，postId:', this.post._id);
-            uni.navigateTo({
-                url: `/pages-tools/create-discussion/create-discussion?postId=${this.post._id}`,
-                success: () => {
-                    console.log('【post-detail】跳转到创建讨论页面成功');
-                },
-                fail: (err) => {
-                    console.error('【post-detail】跳转到创建讨论页面失败:', err);
-                    uni.showToast({
-                        title: '跳转失败',
-                        icon: 'none'
-                    });
-                }
-            });
-        },
-
         handlePreview: function (event) {
             const result = previewImage(event, { fallbackToast: false });
             if (!result) {
@@ -2301,63 +2258,6 @@ export default {
             });
         },
 
-        compressCommentImage: function (imageInfo) {
-            return new Promise((resolve) => {
-                // 使用更激进的压缩参数，确保文件大小不超过200KB
-                const compressWithQuality = (quality) => {
-                    uni.compressImage({
-                        src: imageInfo.originalPath,
-                        quality: quality,
-                        success: (res) => {
-                            // 检查压缩后的文件大小
-                            uni.getFileInfo({
-                                filePath: res.tempFilePath,
-                                success: (fileInfo) => {
-                                    const compressedSize = fileInfo.size;
-                                    console.log(`压缩质量${quality}%，文件大小: ${(compressedSize / 1024).toFixed(2)}KB`);
-
-                                    // 如果文件大小超过200KB且质量还可以继续降低，则继续压缩
-                                    if (compressedSize > 204800 && quality > 30) {
-                                        console.log(`文件大小${(compressedSize / 1024).toFixed(2)}KB超过200KB，继续压缩...`);
-                                        compressWithQuality(quality - 10);
-                                    } else {
-                                        imageInfo.compressedPath = res.tempFilePath;
-                                        imageInfo.previewUrl = res.tempFilePath;
-                                        imageInfo.compressedSize = compressedSize;
-                                        console.log(`最终压缩质量${quality}%，文件大小: ${(compressedSize / 1024).toFixed(2)}KB`);
-                                        resolve(imageInfo);
-                                    }
-                                },
-                                fail: () => {
-                                    // 如果无法获取文件信息，直接使用压缩结果
-                                    imageInfo.compressedPath = res.tempFilePath;
-                                    imageInfo.previewUrl = res.tempFilePath;
-                                    resolve(imageInfo);
-                                }
-                            });
-                        },
-                        fail: (err) => {
-                            console.warn(`压缩质量${quality}%失败:`, err);
-                            if (quality > 30) {
-                                // 如果压缩失败且质量还可以降低，尝试更低的质量
-                                compressWithQuality(quality - 10);
-                            } else {
-                                // 如果所有压缩都失败，使用原图
-                                imageInfo.compressedPath = imageInfo.originalPath;
-                                imageInfo.previewUrl = imageInfo.originalPath;
-                                imageInfo.needCompression = false;
-                                resolve(imageInfo);
-                            }
-                        }
-                    });
-                };
-
-                // 从60%质量开始压缩，逐步降低直到文件大小符合要求
-                compressWithQuality(60);
-            });
-        },
-
-
         removeCommentImage: function (e) {
             const index = e.currentTarget.dataset.index;
             if (index === undefined) {
@@ -2425,100 +2325,6 @@ export default {
             );
         },
 
-        previewCommentImageFromList: function (e) {
-            const commentIndex = Number(e.currentTarget.dataset.commentIndex);
-            const replyIndexRaw = e.currentTarget.dataset.replyIndex;
-            const replyIndex = typeof replyIndexRaw === 'undefined' ? -1 : Number(replyIndexRaw);
-            const imageIndex = Number(e.currentTarget.dataset.imageIndex) || 0;
-            const isReplyRaw = e.currentTarget.dataset.isReply;
-            const isReply = isReplyRaw === true || isReplyRaw === 'true';
-            let images = [];
-            if (!Number.isNaN(commentIndex) && commentIndex >= 0) {
-                const targetComment = this.comments[commentIndex];
-                if (targetComment) {
-                    if (isReply && Array.isArray(targetComment.replies) && replyIndex >= 0) {
-                        const targetReply = targetComment.replies[replyIndex];
-                        if (targetReply) {
-                            if (Array.isArray(targetReply.originalImageUrls) && targetReply.originalImageUrls.length > 0) {
-                                images = targetReply.originalImageUrls;
-                            } else if (Array.isArray(targetReply.imageUrls)) {
-                                images = targetReply.imageUrls;
-                            }
-                        }
-                    } else {
-                        if (Array.isArray(targetComment.originalImageUrls) && targetComment.originalImageUrls.length > 0) {
-                            images = targetComment.originalImageUrls;
-                        } else if (Array.isArray(targetComment.imageUrls)) {
-                            images = targetComment.imageUrls;
-                        }
-                    }
-                }
-            }
-            if (!images || !images.length) {
-                return;
-            }
-            const filteredImages = images.filter(Boolean);
-            if (!filteredImages.length) {
-                return;
-            }
-            const current = filteredImages[imageIndex] || filteredImages[0];
-            return previewImage({ current, urls: filteredImages }, { fallbackToast: false });
-        },
-
-        // 【内容审核】审核评论内容（仅小程序端）
-        async moderateCommentContent(content, images) {
-            console.log('🔍 [PostDetail] 开始审核评论');
-
-            if (!shouldModerate()) {
-                console.log('🔍 [PostDetail] 当前环境无需审核，直接放行评论');
-                return {
-                    passed: true,
-                    message: '审核已跳过'
-                };
-            }
-            
-            try {
-                uni.showLoading({
-                    title: '审核中...',
-                    mask: true
-                });
-
-                // 提取图片URL
-                const imageUrls = [];
-                if (images && Array.isArray(images)) {
-                    images.forEach(img => {
-                        if (img.previewUrl) {
-                            imageUrls.push(img.previewUrl);
-                        } else if (img.path) {
-                            imageUrls.push(img.path);
-                        }
-                    });
-                }
-
-                // 调用审核
-                const result = await checkContentSafe({
-                    text: content,
-                    images: imageUrls
-                }, {
-                    scene: 2 // 场景2-评论
-                });
-
-                uni.hideLoading();
-                console.log('🔍 [PostDetail] 评论审核结果:', result);
-                return result;
-
-            } catch (error) {
-                uni.hideLoading();
-                console.error('❌ [PostDetail] 评论审核失败:', error);
-                
-                // 审核失败时返回通过
-                return {
-                    passed: true,
-                    message: '审核服务暂时不可用'
-                };
-            }
-        },
-
         showReplyInput: function (e) {
             console.log('--- showReplyInput function triggered ---');
             console.log('收到的 data- attributes:', e.currentTarget.dataset);
@@ -2553,10 +2359,14 @@ export default {
             const { comment, isReply, commentIndex, replyIndex } = this.findCommentWithIndex(this.comments, commentId);
             if (!comment || comment.pending || comment.deleting) return;
 
+            const load = this._detailLoad;
+            if (!load || load.pendingLikes?.has(commentId)) return;
+            if (!load.pendingLikes) load.pendingLikes = new Set();
+            load.pendingLikes.add(commentId);
             const newLikeState = !comment.liked;
-            this._detailLoad?.changedLikes.add(commentId);
+            load.changedLikes.add(commentId);
             const oldLikes = comment.likes || 0;
-            const newLikes = oldLikes + (newLikeState ? 1 : -1);
+            const newLikes = Math.max(0, oldLikes + (newLikeState ? 1 : -1));
             const newLikeIcon = likeIcon.getLikeIcon(newLikes, newLikeState);
             
             this.patchCommentAtIndex(commentIndex, isReply ? replyIndex : -1, {
@@ -2565,7 +2375,8 @@ export default {
                 likeIcon: newLikeIcon
             });
             
-            likeComment(commentId, postId, newLikeState).then((result) => {
+            return likeComment(commentId, postId, newLikeState).then((result) => {
+                    if (this._detailLoad !== load) return;
                     if (result && result.success) {
                         if (newLikes !== result.likes) {
                             this.updateCommentLikeStatus(commentId, newLikeState, result.likes);
@@ -2575,9 +2386,10 @@ export default {
                         uni.showToast({ title: '操作失败', icon: 'none' });
                     }
                 }).catch((err) => {
+                    if (this._detailLoad !== load) return;
                     this.updateCommentLikeStatus(commentId, !newLikeState, oldLikes);
                     uni.showToast({ title: '网络错误', icon: 'none' });
-                });
+                }).finally(() => load.pendingLikes.delete(commentId));
         },
 
         updateCommentLikeStatus: function (commentId, newLikeState, finalLikes) {

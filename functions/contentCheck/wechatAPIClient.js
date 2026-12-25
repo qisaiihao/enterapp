@@ -20,8 +20,6 @@ const https = require('https');
 async function msgSecCheck(accessToken, params) {
   console.log('🔍 [WechatAPIClient] 调用文本安全检测 API');
   
-  const url = `https://api.weixin.qq.com/wxa/msg_sec_check?access_token=${accessToken}`;
-  
   // 构建请求体（确保 UTF-8 编码）
   const requestBody = {
     content: params.content,
@@ -106,8 +104,6 @@ async function msgSecCheck(accessToken, params) {
  */
 async function mediaCheckAsync(accessToken, params) {
   console.log('🔍 [WechatAPIClient] 调用图片安全检测 API');
-  
-  const url = `https://api.weixin.qq.com/wxa/media_check_async?access_token=${accessToken}`;
   
   // 构建请求体
   const requestBody = {

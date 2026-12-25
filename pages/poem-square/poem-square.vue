@@ -202,7 +202,6 @@ import topBar from '@/components/top-bar/top-bar.vue';
 import FollowingAvatarBar from '@/components/following-avatar-bar/following-avatar-bar.vue';
 import PoetAvatarBar from '@/components/poet-avatar-bar/poet-avatar-bar.vue';
 import PoemCard from '@/components/poem/PoemCard.vue';
-import { cloudCall } from '@/utils/cloudCall.js';
 import { invalidatePostList } from '@/api-cache/post-list.js';
 import { getFollowingPoems, invalidateFollowingPoems, getOriginalPoems, getMountainPoems, peekMountainPoems, ORIGINAL_POEMS_PAGE_SIZE } from '@/api-cache/poems.js';
 import { getPostDetail } from '@/api-cache/post.js';
@@ -211,12 +210,7 @@ import { watchVisibleCommentPreviews } from '@/utils/visibleCommentPreviews.js';
 import { consumePoemSquareRefresh, takePoemSquarePreload } from '@/utils/splashPreload.js';
 import { scheduleTabPreload } from '@/utils/tabPreload.js';
 import likeIcon from '@/utils/likeIcon.js';
-import {
-  generateRandomBackgroundColor,
-  toggleArrayItemExpansion,
-  updatePostsUIProperties,
-    mergePostLists
-} from '@/utils/uiHelpers.js';
+import { generateRandomBackgroundColor, toggleArrayItemExpansion } from '@/utils/uiHelpers.js';
 import { navigateToPostDetail } from '@/utils/navigation.js';
 import { togglePostLike } from '@/utils/likeService.js';
 import cacheManager from '@/cache/core/manager.js';
@@ -286,7 +280,10 @@ export default {
         if (this.isReadingMode) {
           getMountainPoems({ page: 0, pageSize: PAGE_SIZE, context: this, filterByPoet: this.selectedPoetName }).catch(() => {});
         } else if (this.showFollowingOnly) {
-          getFollowingPoems({ page: 0, pageSize: PAGE_SIZE, context: this }).catch(() => {});
+          getFollowingPoems({
+            page: 0, pageSize: PAGE_SIZE, context: this,
+            filterByUserId: this.followingSelectedUserId || undefined
+          }).catch(() => {});
         } else {
           getOriginalPoems({ page: 0, pageSize: PAGE_SIZE, context: this }).catch(() => {});
         }
@@ -457,7 +454,7 @@ export default {
     consumePoemSquareRefresh();
     if (options.mode === 'reading' || uni.getStorageSync('poemFeed:openMode') === 'reading') {
       this.poemMode = 'reading';
-      this.getIndexData();
+      this.getIndexData(() => scheduleTabPreload());
       return;
     }
     // 在首帧渲染前同步接收开屏准备的数据；失效/超时则走原有加载路径。
@@ -1209,7 +1206,8 @@ export default {
       });
       // 先提交文字和分页，签名链接不占用加载锁。
       this.convertCloudUrls(visibleList).catch(() => {});
-      this.syncLikeStatusFromCache();
+      // 旧卡片由点赞事件和页面返回时同步，翻页只复核本次追加的卡片。
+      this.syncLikeStatusFromCache(isFirstPage ? 0 : prevLength);
       
       this._loadingLock = false;
       if (typeof cb === 'function') {
@@ -1368,14 +1366,27 @@ export default {
     },
     
     applyPoemLikeState(postId, state) {
-      const update = list => list.map(post => post._id === postId ? {
-        ...post, votes: state.votes, isVoted: state.isLiked, likeIcon: state.likeIcon
-      } : post);
-      if (this.postList.some(post => post._id === postId)) {
-        this.applyLocalState({ postList: update(this.postList) });
-      }
+      // 乐观更新、全局事件和提交回调可能是同一个结果，只有状态变化时才替换列表。
+      const update = list => {
+        let next;
+        for (let i = 0; i < list.length; i++) {
+          const post = list[i];
+          if (!post || (post._id !== postId && post.id !== postId)) continue;
+          const votes = typeof state.votes === 'number' ? state.votes : (post.votes || 0);
+          const isVoted = typeof state.isLiked === 'boolean' ? state.isLiked : !!post.isVoted;
+          const icon = state.likeIcon || likeIcon.getLikeIcon(votes, isVoted);
+          if (post.votes === votes && post.isVoted === isVoted && post.likeIcon === icon) continue;
+          if (!next) next = list.slice();
+          next[i] = { ...post, votes, isVoted, likeIcon: icon };
+        }
+        return next;
+      };
+      const postList = update(this.postList);
+      if (postList) this.applyLocalState({ postList });
       for (const saved of Object.values(this._poemModeStates || {})) {
-        if (saved) saved.postList = update(saved.postList);
+        if (!saved?.postList) continue;
+        const changed = update(saved.postList);
+        if (changed) saved.postList = changed;
       }
     },
     onVote(payload = {}) {
@@ -1455,44 +1466,25 @@ export default {
 
     // 跨页同步：监听全局点赞变更
     onGlobalLikeChanged(e = {}) {
-      try {
-        const postId = e.postId;
-        if (!postId) return;
-        const list = this.postList || [];
-        const idx = list.findIndex(p => p && (p._id === postId || p.id === postId));
-        if (idx > -1) {
-          const votes = typeof e.votes === 'number' ? e.votes : (list[idx].votes || 0);
-          const isLiked = typeof e.isLiked === 'boolean' ? e.isLiked : !!list[idx].isVoted;
-          const next = list.slice();
-          next[idx] = {
-            ...list[idx],
-            votes,
-            isVoted: isLiked,
-            likeIcon: likeIcon.getLikeIcon(votes, isLiked)
-          };
-          this.applyLocalState({ postList: next });
-        }
-      } catch (_) {}
+      if (e.postId) this.applyPoemLikeState(e.postId, e);
     },
     touchStart() {},
     touchEnd() {},
     // 从 like:status 缓存对齐当前列表的点赞状态（兜底：跨页返回时也能更新）
-    syncLikeStatusFromCache() {
+    syncLikeStatusFromCache(start = 0) {
       try {
         const list = Array.isArray(this.postList) ? this.postList : [];
-        if (!list.length) return;
         // 页面显示只对齐当前 UI；列表缓存由实际点赞操作和变更事件同步。
         let changed = false;
-        const next = list.slice();
-        for (let i = 0; i < next.length; i += 1) {
-          const p = next[i]; if (!p || !p._id) continue;
+        for (let i = start; i < list.length; i += 1) {
+          const p = list[i]; if (!p || !p._id) continue;
           const s = getLatestLikeStatus(p._id);
           if (s && ((p.votes || 0) !== s.votes || !!p.isVoted !== !!s.isVoted)) {
             p.votes = s.votes; p.isVoted = s.isVoted; p.likeIcon = likeIcon.getLikeIcon(s.votes, s.isVoted);
             changed = true;
           }
         }
-        if (changed) this.applyLocalState({ postList: next });
+        if (changed) this.applyLocalState({ postList: list.slice() });
       } catch (err) { console.warn(`[poem-square] syncLikeStatusFromCache failed: ${formatErrorForLog(err)}`); }
     },
     

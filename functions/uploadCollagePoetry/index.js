@@ -10,23 +10,6 @@ cloud.init({
 
 const db = createPostsDatabase(cloud.database())
 
-// 平台检测和兼容性处理
-function getDatabaseAndContext() {
-  // 检查是否是TCB调用（H5/APP环境）
-  if (global.tcb) {
-    return {
-      db: global.tcb.database(),
-      isTCB: true
-    }
-  }
-
-  // 微信小程序环境
-  return {
-    db: db,
-    isTCB: false
-  }
-}
-
 // 获取用户ID的兼容函数
 function getUserId(wxContext, event, context) {
   // 优先级：event.openid > context.OPENID > wxContext.OPENID > wxContext.claims.openid

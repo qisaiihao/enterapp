@@ -14,6 +14,8 @@
 
 ## Poem ID 保存查重
 
+2026-12-22 正式库已创建并回读 `users_poem_id_unique`。索引为 `poemId` 升序、唯一、非稀疏，过滤条件为 `{"poemId":{"$gt":""}}`。隔离集合验证了缺失、空字符串可以重复，非空同值被拒绝，大小写不同仍可分别使用。旧字段 `poemid` 由应用查重和上线预检覆盖，不在该唯一索引中。
+
 注册、资料更新和旧版建号入口保存 Poem ID 前会去除首尾空格，按原大小写查询已有账号。修改资料时允许继续使用本账号的 Poem ID，其他账号占用的值返回 `POEM_ID_EXISTS`。历史小写字段 `poemid` 也参与查询。
 
 发布时运行 `npm run init:poem-id-index` 检查线上重号和索引，再以 `npm run init:poem-id-index -- --apply` 建立 `users.poemId` 的部分唯一索引。索引覆盖非空 Poem ID，并发写入同值时只有一条能成功。已有完全重号时，脚本报告数量。部署 `createUser`、`updateUser`、`updateUserProfile`、`registerUser` 和 `loginWithWechat` 时随包带上各自的 `_lib/poem-id.js`。共享文件修改后运行 `npm run sync:poem-id`。[CloudBase 索引接口](https://cloud.tencent.com/document/product/876/127964)

@@ -304,8 +304,8 @@ contentCheck 云函数需要配置:
 - `functions/contentcheck/index.js` - 内容审核云函数
 
 ### 前端
-- `pages/preview/preview.vue` - 预览页面(发布逻辑)
-- `pages/add/add.vue` - 编辑页面
+- `pages-publish/preview/preview.vue` - 预览页面（发布逻辑）
+- `pages-publish/add/add.vue` - 编辑页面
 
 ### 文档
 - `functions/contentCheck/README_重新启用内容审核.md` - 审核服务说明

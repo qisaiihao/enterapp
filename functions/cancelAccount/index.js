@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const { deletePost, resumePostCleanup, removeFolderItem, readDoc, bucketOf } = require('./_lib/post-cleanup');
 const cloud = require('wx-server-sdk');
 const { withPostResponse } = require('./_lib/posts');
 
@@ -37,16 +38,6 @@ function isMissingCollection(error) {
     /DATABASE_COLLECTION_NOT_EXIST|collection.*(?:does not exist|not exists?)/i.test(message);
 }
 
-async function readDoc(ref) {
-  try { return (await ref.get()).data || null; }
-  catch (error) {
-    const code = error && (error.errCode != null ? error.errCode : error.code);
-    if (Number(code) === -502006 || code === 'DATABASE_DOCUMENT_NOT_EXIST') return null;
-    if (/document.*(?:does not exist|not exist)|record not found/i.test(String(error.errMsg || error.message || error))) return null;
-    throw error;
-  }
-}
-
 async function optionalCollection(action) {
   try { return await action(); }
   catch (error) {
@@ -68,18 +59,18 @@ async function runStep(failures, name, action) {
 
 // Drain the first page: skipping offsets would miss rows as they are removed.
 async function drain(collection, where, remove = row => rawDb.collection(collection).doc(row._id).remove()) {
-  return optionalCollection(async () => {
-    let removed = 0;
-    for (;;) {
-      const page = await rawDb.collection(collection).where(where).limit(PAGE_SIZE).get();
-      const rows = page.data || [];
-      if (!rows.length) return removed;
-      for (const row of rows) {
-        await remove(row);
-        removed++;
-      }
+  let removed = 0;
+  for (;;) {
+    // Only the source collection is optional. Missing dependencies during a
+    // write must not be mistaken for an empty page and complete the account.
+    const page = await optionalCollection(() => rawDb.collection(collection).where(where).limit(PAGE_SIZE).get());
+    const rows = page.data || [];
+    if (!rows.length) return removed;
+    for (const row of rows) {
+      await remove(row);
+      removed++;
     }
-  });
+  }
 }
 
 async function removeWhere(collection, where) { return drain(collection, where); }
@@ -145,8 +136,6 @@ async function removeWithFiles(collection, row, keys) {
   await rawDb.collection(collection).doc(row._id).remove();
 }
 
-const bucketOf = votes => votes < 1 ? null : votes < 4 ? 'seed' : votes < 8 ? 'leaf' : votes < 16 ? 'flower' : 'peach';
-
 async function removeVote(row) {
   await rawDb.runTransaction(async tx => {
     const voteRef = tx.collection('votes_log').doc(row._id);
@@ -177,22 +166,6 @@ async function removeVote(row) {
       await authorRef.update({ data: { growthCounts: counts, growthUpdatedAt: new Date() } });
     }
     await voteRef.remove();
-  });
-}
-
-async function removeFolderItem(collection, row) {
-  await rawDb.runTransaction(async tx => {
-    const ref = tx.collection(collection).doc(row._id);
-    const item = await readDoc(ref);
-    if (!item) return;
-    const folderRef = item.folderId ? tx.collection(collection === 'favorites' ? 'favorite_folders' : 'portfolio_folders').doc(item.folderId) : null;
-    const folder = folderRef ? await readDoc(folderRef) : null;
-    if (folder) {
-      const patch = { itemCount: Math.max(0, (Number(folder.itemCount) || 0) - 1), updateTime: new Date() };
-      if (collection === 'portfolio_items') patch.postCount = Math.max(0, (Number(folder.postCount) || 0) - 1);
-      await folderRef.update({ data: patch });
-    }
-    await ref.remove();
   });
 }
 
@@ -305,11 +278,9 @@ async function removeComment(row, ancestors = new Set()) {
   });
 }
 
-async function removePost(row) {
-  await drain('comments', { postId: row._id }, removeComment);
-  await drain('votes_log', { postId: row._id }, removeVote);
-  await drain('favorites', { postId: row._id }, item => removeFolderItem('favorites', item));
-  await drain('portfolio_items', { postId: row._id }, item => removeFolderItem('portfolio_items', item));
+const accountComments = postId => drain('comments', { postId }, removeComment);
+
+async function removePost(row, openid) {
   await removeWhere('messages', { postId: row._id });
   await removeReports({ postId: row._id });
   await removeReviews(_.or([{ postId: row._id }, { 'data.postId': row._id }, { 'related.postId': row._id },
@@ -317,7 +288,9 @@ async function removePost(row) {
   for (const collection of ['view_events', 'view_log']) await removeWhere(collection, { postId: row._id });
   await clearQuotedPosts(_.or([{ quotedPostId: row._id }, { parentPostId: row._id }]));
   await removeWeeklyReferences(row._id, collectFileIds(row));
-  await removeWithFiles('posts', row);
+  await deleteCloudFiles(collectFileIds(row));
+  const result = await deletePost(rawDb, row._id, { ownerOpenid: openid, accountComments });
+  if (result === 'forbidden') throw new Error('POST_OWNER_CHANGED');
 }
 
 async function removeFeedback(where) {
@@ -454,15 +427,18 @@ async function cancelAccount(openid, user, wxContext) {
   const userRefs = Array.from(new Set([openid, user && user._id, user && user.user_id].filter(Boolean)));
   const ownRef = _.or([{ _openid: openid }, ...userRefs.map(userId => ({ userId }))]);
 
-  await runStep(failures, 'posts', () => drain('posts', owned, removePost));
+  await runStep(failures, 'posts', async () => {
+    await resumePostCleanup(rawDb, openid, accountComments);
+    await drain('posts', owned, row => removePost(row, openid));
+  });
   await runStep(failures, 'comments', () => drain('comments', owned, removeComment));
   await runStep(failures, 'quoted_authors', () => clearQuotedPosts({ quotedPostAuthorId: openid }));
   await runStep(failures, 'drafts', () => drain('drafts', { _openid: openid }, row => removeWithFiles('drafts', row)));
   await runStep(failures, 'moderation_review', () => removeReviews({ submitterOpenid: openid }));
   await runStep(failures, 'post_reports', () => removeReports({ reporterOpenid: openid }));
-  await runStep(failures, 'favorites', () => drain('favorites', ownRef, row => removeFolderItem('favorites', row)));
+  await runStep(failures, 'favorites', () => drain('favorites', ownRef, row => removeFolderItem(rawDb, 'favorites', row)));
   await runStep(failures, 'favorite_folders', () => drain('favorite_folders', ownRef, row => removeWithFiles('favorite_folders', row, ['coverUrl'])));
-  await runStep(failures, 'portfolio_items', () => drain('portfolio_items', ownRef, row => removeFolderItem('portfolio_items', row)));
+  await runStep(failures, 'portfolio_items', () => drain('portfolio_items', ownRef, row => removeFolderItem(rawDb, 'portfolio_items', row)));
   await runStep(failures, 'portfolio_folders', () => drain('portfolio_folders', ownRef, row => removeWithFiles('portfolio_folders', row, ['coverUrl', 'coverImage'])));
   await runStep(failures, 'follows', () => removeWhere('follows', _.or([{ _openid: openid }, { followerId: openid }, { followedId: openid }])));
   await runStep(failures, 'blocks', () => removeWhere('blocks', _.or([{ _openid: openid }, { blockerId: openid }, { blockedId: openid }])));

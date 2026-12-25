@@ -352,7 +352,6 @@ import postGalleryMixin from '../../mixins/postGallery.js';
 import favoriteRefresh from '@/mixins/favoriteRefresh.js';
 import { captureFavoriteRead, staleFavoriteError } from '@/cache/favorites.js';
 import paginationMixin from '../../mixins/pagination.js';
-import { normalizePostList } from '../../utils/postNormalizer.js';
 
 export default {
     components: { FavoriteActionMenu },

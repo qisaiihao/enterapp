@@ -32,7 +32,7 @@ function load(file, globals = {}, names = []) {
   return scope.module.exports;
 }
 
-function runtime() {
+function runtime({ getTempUrl = async value => value } = {}) {
   const clock = { now: 100000 };
   class FakeDate extends Date { static now() { return clock.now; } }
   const storage = new Map(), calls = [], writes = [];
@@ -50,12 +50,13 @@ function runtime() {
   const state = load('utils/app-state.js', base, ['getOpenid', 'getAppState', 'patchAppState']);
   const cacheManager = load('cache/core/manager.js', base);
   const api = load('api-cache/my.js', { ...base, ...state, cacheManager,
-    avatarCache: { getSavedAvatar() {} }, fileUrlCache: { getTempUrl: async value => value },
-    callCloudAndUnwrap: (name, payload) => {
-      const request = deferred(); calls.push({ name, payload, ...request }); return request.promise;
+    avatarCache: { getSavedAvatar() {} }, fileUrlCache: { getTempUrl },
+    ...load('utils/asyncTimeout.js', base, ['withTimeout']),
+    callCloudAndUnwrap: (name, payload, options) => {
+      const request = deferred(); calls.push({ name, payload, options, ...request }); return request.promise;
     }
   }, ['getMyInfo', 'getMyPosts', 'getMyFavorites', 'getMyFollowerCount', 'getCachedMyProfile',
-    'invalidateMyInfo', 'invalidateMyPosts', 'invalidateMyFavorites']);
+    'invalidateMyInfo', 'invalidateMyPosts', 'invalidateMyFavorites', 'prefetchMyProfile', 'isMyProfilePreloading']);
   const definition = load('pages/profile/profile.vue', {
     ...base, ...state, ...api, getThemeMode: () => 'light', applyThemeMode() {}, updateTabBarStatus() {},
     invalidateMyProfile() {}, resolveUserAvatar: value => value || '/avatar.png',
@@ -119,6 +120,67 @@ async function testProfileRedaction() {
   pending('header')[0].resolve({ userInfo: fields });
   check(await result);
   check(api.getCachedMyProfile().userInfo);
+}
+
+async function testColdTabPrefetch() {
+  for (const ready of [true, false]) {
+    const app = runtime();
+    const preload = app.api.prefetchMyProfile();
+    await app.api.prefetchMyProfile();
+    await drain();
+    assert.equal(app.calls.length, 1, '资料和帖子只发一次合并请求');
+    assert.equal(app.calls[0].payload.limit, 5);
+    assert.equal(app.calls[0].options.silent, true);
+    if (ready) { app.settleContent(); await preload; }
+    const page = app.page(), loading = page.checkLoginAndFetchData();
+    if (ready) assert.equal(page.myPosts.length, 5, '预取完成时首帧已有帖子');
+    await drain();
+    assert.equal(app.pending('posts').length, 1, '提前进入也复用在途请求');
+    assert.equal(app.pending('header').length, 0);
+    if (!ready) app.settleContent();
+    await Promise.all([preload, loading]);
+    assert.deepEqual(ids(page.myPosts), ids(makePosts('new')));
+    assert.equal(page.userInfo.nickName, 'new');
+    app.pending('followers')[0].resolve({ followerCount: 17 });
+    await app.api.prefetchMyProfile();
+    assert.equal(app.pending('posts').length, 1, '新鲜首批不预取');
+  }
+  for (const action of ['refresh', 'invalidate', 'switch']) {
+    const app = runtime(), page = app.page();
+    const preload = app.api.prefetchMyProfile().catch(() => {});
+    await drain();
+    if (action === 'invalidate') app.api.invalidateMyPosts();
+    if (action === 'switch') {
+      app.app.globalData.openid = 'other';
+      app.app.globalData.userInfo = { _openid: 'other', nickName: 'other' };
+    }
+    const fresh = action === 'refresh' ? page.forceRefresh() : page.checkLoginAndFetchData();
+    await drain();
+    assert.equal(app.pending('posts').length, 2, action + ' 不复用旧请求');
+    app.settleContent(1, 'fresh');
+    app.pending('followers')[0].resolve({ followerCount: 2 });
+    await fresh;
+    app.settleContent(0, 'outdated');
+    await preload;
+    assert.equal(page.userInfo.nickName, 'fresh');
+    assert.deepEqual(ids(app.api.getCachedMyProfile({ pageSize: 5 }).posts), ids(makePosts('fresh')));
+  }
+  const links = [];
+  const app = runtime({ getTempUrl: id => {
+    const task = deferred(); links.push({ id, ...task }); return task.promise;
+  } });
+  const loading = app.api.getMyInfo();
+  await drain();
+  app.pending('header')[0].resolve({ userInfo: {
+    avatarUrl: 'cloud://face', updatedAt: 7, appBackgroundUrl: 'cloud://wall'
+  } });
+  await drain();
+  assert.deepEqual(links.map(link => link.id), ['cloud://face', 'cloud://wall'], '头像背景同批提交');
+  links[1].reject(new Error('unavailable'));
+  links[0].resolve('https://cdn/face');
+  const user = await loading;
+  assert.equal(user.avatarUrl, 'https://cdn/face?v=7');
+  assert.equal(user.appBackgroundUrl, 'cloud://wall');
 }
 
 async function testCachedFirstAndIndependentFollowers() {
@@ -343,7 +405,7 @@ async function testLogoutClearsVisibleData() {
 }
 
 (async () => {
-  for (const test of [testProfileRedaction, testCachedFirstAndIndependentFollowers, testSessionAndFailure,
+  for (const test of [testProfileRedaction, testColdTabPrefetch, testCachedFirstAndIndependentFollowers, testSessionAndFailure,
     testLatestResponseAndUnload, testAccountIsolationAndInvalidation, testLogoutClearsVisibleData, testFollowingAndWeeklyCache]) {
     await test(); console.log(`PASS ${test.name}`);
   }

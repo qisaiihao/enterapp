@@ -1,5 +1,6 @@
 import { EVENTS } from '@/utils/events.js';
 import cacheManager from './core/manager.js';
+import { updatePostLists } from './post-lists.js';
 import likeStatusCache from './stores/like-status.js';
 import { updateCommentLikeCache, persistToStorage } from '@/utils/commentLikeStatusSync.js';
 import { invalidateHomePosts } from '@/api-cache/home-posts.js';
@@ -43,11 +44,10 @@ export function setupCacheEventBridges() {
 
     uni.$on(EVENTS.LIKE_CHANGED, (payload = {}) => {
       const { postId, votes, isLiked } = payload;
-      if (!postId) return;
+      if (!postId || payload.cacheSynced) return;
 
       try {
-        likeStatusCache.updateLikeStatus(postId, votes, isLiked);
-        likeStatusCache.syncToListCaches([postId]);
+        likeStatusCache.updateLikeStatus(postId, votes, isLiked, { syncLists: true });
       } catch (_) {}
     });
 
@@ -66,28 +66,10 @@ export function setupCacheEventBridges() {
       if (!postId || typeof commentCount !== 'number') return;
 
       try {
-        const nsStats = cacheManager.getStats?.() || {};
-        const targets = Object.keys(nsStats).filter((n) => (
-          n === 'posts:list' || n.startsWith('posts:') || n.startsWith('me:posts') || n.startsWith('userPosts:')
-        ));
-
         syncPostDetailCommentCount(postId, commentCount);
-
-        targets.forEach((nsName) => {
-          try {
-            const ns = cacheManager.namespace(nsName);
-            ns.keys?.().forEach((key) => {
-              ns.update?.(key, (list) => {
-                if (!Array.isArray(list)) return list;
-                list.forEach((p) => {
-                  if (p && (p._id === postId || p.id === postId)) {
-                    p.commentCount = commentCount;
-                  }
-                });
-                return list;
-              });
-            });
-          } catch (_) {}
+        updatePostLists(post => {
+          if ((post._id !== postId && post.id !== postId) || post.commentCount === commentCount) return post;
+          return { ...post, commentCount };
         });
       } catch (_) {}
     });
@@ -109,23 +91,9 @@ export function setupCacheEventBridges() {
       cacheManager.namespace('me:posts').clear();
 
       try {
-        const nsStats = cacheManager.getStats?.() || {};
-        const targets = Object.keys(nsStats).filter((n) => (
-          n === 'posts:list' || n.startsWith('posts:') || n.startsWith('userPosts:')
-        ));
-
         if (isHidden) {
-          targets.forEach((nsName) => {
-            try {
-              const ns = cacheManager.namespace(nsName);
-              ns.keys?.().forEach((key) => {
-                ns.update?.(key, (list) => {
-                  if (!Array.isArray(list)) return list;
-                  return list.filter((p) => !(p && (p._id === postId || p.id === postId)));
-                });
-              });
-            } catch (_) {}
-          });
+          updatePostLists(post => (post._id === postId || post.id === postId) ? null : post,
+            { includeMyPosts: false });
         } else {
           invalidateHomePosts({});
           invalidatePostList({});

@@ -241,9 +241,17 @@
 
                 <view class="likes-footer">
                     <text v-if="isLoadingMore" class="likes-footer-text">加载中...</text>
+                    <text v-else-if="likesLoadFailed" class="likes-footer-action" @tap="retryLikedPosts">加载失败，点击重试</text>
                     <text v-else-if="hasMore" class="likes-footer-action" @tap="onManualLoadMore">加载更多</text>
                     <text v-else class="likes-footer-text">没有更多了</text>
                 </view>
+            </view>
+            <view v-else-if="!isLoading && likesLoadFailed" class="empty-tip">
+                <text class="likes-footer-action" @tap="retryLikedPosts">加载失败，点击重试</text>
+            </view>
+            <view v-else-if="!isLoading && hasMore" class="empty-tip">
+                <text v-if="isLoadingMore" class="likes-footer-text">加载中...</text>
+                <text v-else class="likes-footer-action" @tap="onManualLoadMore">继续加载更早的点赞</text>
             </view>
             <view v-else-if="!isLoading" class="empty-tip">
                 <view class="empty-text">你还没有点赞任何帖子哦～</view>
@@ -259,15 +267,19 @@ import { previewImage } from '../../utils/imagePreview.js';
 import { normalizePostList } from '../../utils/postNormalizer.js';
 import { cloudCall } from '../../utils/cloudCall.js';
 import postGalleryMixin from '../../mixins/postGallery.js';
-import paginationMixin from '../../mixins/pagination.js';
+import { getOpenid } from '../../utils/app-state.js';
 import { resolvePostAuthorAvatar } from '../../utils/defaultAvatar.js';
 const PAGE_SIZE = 5;
 
 export default {
-    mixins: [paginationMixin, postGalleryMixin],
+    mixins: [postGalleryMixin],
     data() {
         return {
             likedPosts: [],
+            isLoading: false,
+            isLoadingMore: false,
+            hasMore: true,
+            likesLoadFailed: false,
             swiperHeights: {},
 
             // 每个帖子的swiper高度，跟随第一张图片
@@ -327,15 +339,68 @@ export default {
         }
     },
     beforeUnmount() {
-        if (this.viewportFillTimer) {
-            clearTimeout(this.viewportFillTimer);
-            this.viewportFillTimer = null;
-        }
+        this.disposeLikes();
     },
-    onLoad: function (options) {
-        this.initPagination(this.loadLikedPosts, { pageSize: PAGE_SIZE });
+    onLoad() {
+        this._likesChangeHandler = event => this.onLikeChanged(event);
+        if (uni.$on) uni.$on('like-changed', this._likesChangeHandler);
+        return this.refresh();
+    },
+    onShow() {
+        this._likesHidden = false;
+        if (this._likesOwner !== getOpenid() || this._likesNeedRefresh) return this.refresh();
+    },
+    onHide() {
+        this._likesHidden = true;
+    },
+    onUnload() {
+        this.disposeLikes();
+    },
+    onReachBottom() {
+        return this.loadNext();
+    },
+    async onPullDownRefresh() {
+        try { await this.refresh(); }
+        finally { uni.stopPullDownRefresh(); }
     },
     methods: {
+        disposeLikes() {
+            this._likesDisposed = true;
+            if (this._likesChangeHandler && uni.$off) uni.$off('like-changed', this._likesChangeHandler);
+            this._likesChangeHandler = null;
+            if (this.viewportFillTimer) clearTimeout(this.viewportFillTimer);
+            this.viewportFillTimer = null;
+        },
+        onLikeChanged(event) {
+            if (this._likesDisposed || this._likesOwner !== getOpenid() ||
+                !event || !event.postId || typeof event.isLiked !== 'boolean') return;
+            // likeService 仅在云端确认后广播。详情页操作失败会自行回滚，不提前删除本页内容。
+            const pending = this.isLoading || this.isLoadingMore;
+            if (!event.isLiked) {
+                const index = this.likedPosts.findIndex(item => item._id === event.postId);
+                if (index < 0 && !pending) return;
+                if (index >= 0) {
+                    const likedPosts = this.likedPosts.slice();
+                    likedPosts.splice(index, 1);
+                    const swiperHeights = {};
+                    likedPosts.forEach((item, i) => {
+                        const height = this.swiperHeights[i < index ? i : i + 1];
+                        if (height) swiperHeights[i] = height;
+                    });
+                    this.setData({ likedPosts, swiperHeights });
+                    // 游标即使对应的赞已撤销也能续读；旧版按偏移量的请求则需回退一位。
+                    this._likesSkip = Math.max(0, this._likesSkip - 1);
+                    if (!pending && (likedPosts.length || !this.hasMore)) return;
+                }
+            }
+            // 重新点赞会改变顺序。忽略操作前发出的旧请求，返回本页时再拉取。
+            if (pending) {
+                this._likesRequest++;
+                this.setData({ isLoading: false, isLoadingMore: false });
+            }
+            this._likesNeedRefresh = true;
+            if (!this._likesHidden) return this.refresh();
+        },
         onManualLoadMore() {
             if (typeof this.loadNext === 'function') {
                 this.loadNext().catch(() => {});
@@ -394,64 +459,76 @@ export default {
         callCloudFunction(name, data = {}, extraOptions = {}) {
             return cloudCall(name, data, Object.assign({ pageTag: 'my-likes', context: this, requireAuth: true }, extraOptions));
         },
-        async loadLikedPosts({ page, isRefresh }) {
-            const skip = page * PAGE_SIZE;
-            console.log('【my-likes】请求分页参数', {
-                page,
-                PAGE_SIZE,
-                skip,
-                limit: PAGE_SIZE
-            });
-            if (isRefresh) {
-                this.setData({
-                    swiperHeights: {},
-                    imageClampHeights: {}
-                });
+        refresh() {
+            this._likesNeedRefresh = false;
+            return this.loadLikedPosts(true);
+        },
+        loadNext() {
+            if (this._likesHidden) return Promise.resolve();
+            return this.loadLikedPosts(false);
+        },
+        retryLikedPosts() {
+            return this.loadLikedPosts(this._likesRetryRefresh);
+        },
+        async loadLikedPosts(isRefresh) {
+            if (this._likesDisposed) return;
+            const owner = getOpenid();
+            if (this._likesOwner !== owner) {
+                this._likesOwner = owner;
+                this._likesCursor = null;
+                this._likesSkip = 0;
+                this.setData({ likedPosts: [], swiperHeights: {}, imageClampHeights: {}, hasMore: true });
+                isRefresh = true;
+            } else if (this.isLoading || (!isRefresh && (this.isLoadingMore || !this.hasMore))) {
+                return;
             }
-
+            // 刷新可以取代尚未返回的下一页。仅当前账号的最新请求有权推进游标或结束加载。
+            const request = (this._likesRequest || 0) + 1;
+            this._likesRequest = request;
+            const current = () => !this._likesDisposed && request === this._likesRequest && owner === getOpenid();
+            const cursor = isRefresh ? null : this._likesCursor;
+            const skip = isRefresh ? 0 : this._likesSkip;
+            this.setData({ isLoading: isRefresh, isLoadingMore: !isRefresh, likesLoadFailed: false });
             try {
                 const res = await this.callCloudFunction('getMyLikedPosts', {
-                    skip,
-                    limit: PAGE_SIZE
+                    skip, limit: PAGE_SIZE, ...(cursor ? { cursor } : {})
                 });
-
-                if (!res.result || res.result.success !== true) {
-                    const message = (res.result && res.result.message) || '数据加载失败';
-                    uni.showToast({
-                        title: message,
-                        icon: 'none'
-                    });
-                    const error = new Error(message);
-                    error.__toastShown = true;
-                    throw error;
+                if (!current()) return;
+                const result = res && res.result;
+                if (!result || !result.success || !Array.isArray(result.posts)) {
+                    throw new Error((result && result.message) || '数据加载失败');
                 }
-
-                const posts = normalizePostList(res.result.posts || []);
-                console.log('【my-likes】本次返回帖子数量:', posts.length);
-                // 处理分页数据，避免重复
-                const newLikedPosts = page === 0 || isRefresh ? posts : (() => {
-                    const existingIds = new Set(this.likedPosts.map(p => p._id));
-                    const uniqueNewList = posts.filter(p => p && p._id && !existingIds.has(p._id));
-                    return this.likedPosts.concat(uniqueNewList);
-                })();
-                console.log('【my-likes】更新后 likedPosts 长度:', newLikedPosts.length, 'hasMore:', posts.length === PAGE_SIZE, 'page:', page + 1);
+                const next = result.nextCursor || null;
+                if (result.hasMore && Object.prototype.hasOwnProperty.call(result, 'nextCursor') &&
+                    (!next || !next.id || (cursor && next.id === cursor.id))) {
+                    throw new Error('分页位置异常，请重试');
+                }
+                const previous = isRefresh ? [] : this.likedPosts;
+                const ids = new Set(previous.map(item => item._id));
+                const posts = normalizePostList(result.posts).filter(item => {
+                    if (!item._id || ids.has(item._id)) return false;
+                    ids.add(item._id);
+                    return true;
+                });
+                // 旧云函数仅在没有原始记录时返回 message。中间页即使全部失效也能按原窗口续读。
+                const hasMore = typeof result.hasMore === 'boolean' ? result.hasMore : result.posts.length > 0 || !result.message;
+                this._likesCursor = next;
+                this._likesSkip = skip + PAGE_SIZE;
                 this.setData({
-                    likedPosts: newLikedPosts
+                    likedPosts: previous.concat(posts), hasMore,
+                    ...(isRefresh ? { swiperHeights: {}, imageClampHeights: {} } : {})
                 });
-
-                return {
-                    list: posts,
-                    hasMore: posts.length === PAGE_SIZE
-                };
             } catch (err) {
-                console.error('Failed to fetch liked posts', err);
-                if (!err || !err.__toastShown) {
-                    uni.showToast({
-                        title: '网络错误',
-                        icon: 'none'
-                    });
+                if (!current()) return;
+                this._likesRetryRefresh = isRefresh;
+                this.setData({ likesLoadFailed: true });
+                uni.showToast({ title: (err && err.message) || '网络错误', icon: 'none' });
+            } finally {
+                if (current()) {
+                    this.setData({ isLoading: false, isLoadingMore: false });
+                } else if (!this._likesDisposed && request === this._likesRequest && owner !== getOpenid()) {
+                    this.refresh();
                 }
-                throw err;
             }
         },
 

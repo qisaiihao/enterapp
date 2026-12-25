@@ -45,24 +45,6 @@ function formatDateRange(start, end, fallback = '') {
   return s && e ? `${s}-${e}` : fallback
 }
 
-function normalizeDateValue(value) {
-  if (!value) return null
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? null : date
-}
-
-function getWeeklyPeriodBounds(periodStart, periodEnd) {
-  const start = normalizeDateValue(periodStart)
-  const end = normalizeDateValue(periodEnd)
-  if (!start || !end) return null
-  const safeStart = new Date(start)
-  const safeEnd = new Date(end)
-  safeStart.setHours(0, 0, 0, 0)
-  safeEnd.setHours(23, 59, 59, 999)
-  if (safeEnd.getTime() < safeStart.getTime()) return null
-  return { start: safeStart, end: safeEnd }
-}
-
 function getSnapshotHighlightLines(post = {}) {
   const splitLines = value => typeof value === 'string'
     ? value.split(/\r?\n/).map(line => line.trim()).filter(Boolean)

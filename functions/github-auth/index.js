@@ -301,14 +301,3 @@ async function getUserInfo(accessToken) {
 function generateState() {
   return Math.random().toString(36).substring(2) + Date.now().toString(36);
 }
-
-// 生成 Poem ID（基于 GitHub 用户名）
-function generatePoemId(githubUsername) {
-  // 如果 GitHub 用户名符合要求，直接使用
-  if (githubUsername && githubUsername.length >= 3 && githubUsername.length <= 20) {
-    return githubUsername;
-  }
-
-  // 否则生成基于 GitHub 用户名的 ID
-  return 'gh_' + githubUsername.substring(0, 10) + Math.random().toString(36).substring(2, 6);
-}

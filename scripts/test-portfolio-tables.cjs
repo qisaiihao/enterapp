@@ -24,6 +24,11 @@ function runtime(seed = {}, caller = '') {
   const db = {
     command: { in: values => ({ op: 'in', values }), neq: value => ({ op: 'neq', value }) },
     serverDate: () => new Date(),
+    async runTransaction(action) {
+      const before = structuredClone(tables);
+      try { return await action(db); }
+      catch (error) { Object.assign(tables, before); throw error; }
+    },
     collection(name) {
       if (name === 'portfolios') legacyAccesses++;
       if (!tables[name]) throw new Error(`Collection does not exist: ${name}`);
@@ -185,7 +190,7 @@ async function main() {
   assert.equal((await ensure({ openid: 'one' })).hasPortfolios, true);
   assert.equal(batch.tables.portfolio_folders[0].isPublic, false, 'explicit private backfill keeps its existing visibility');
 
-  const legacy = runtime();
+  const legacy = runtime({ posts: [poem] });
   const manual = await legacy.load('createPortfolio')({ openid: 'reader', name: ' 自建集 ' });
   assert.equal(manual.success, true);
   assert.equal((await legacy.load('getPortfolioFolders')({ openid: 'reader' })).folders[0]._id, manual.portfolio._id);
@@ -194,7 +199,9 @@ async function main() {
   const current = await legacy.load('createPortfolioFolder')({ openid: 'reader', folderName: '新接口创建' });
   assert.equal(current.success, true);
   assert.equal((await legacy.load('createPortfolio')({ openid: 'reader', name: '新接口创建' })).code, 'DUPLICATE_NAME');
-  await legacy.load('addToPortfolio')({ openid: 'reader', postId: 'poem', folderId: current.folderId });
+  const addLegacy = legacy.load('addToPortfolio');
+  assert.equal((await addLegacy({ openid: 'reader', postId: 'deleted', folderId: current.folderId })).code, 'POST_NOT_FOUND');
+  assert.equal((await addLegacy({ openid: 'reader', postId: 'poem', folderId: current.folderId })).success, true);
   const page = await legacy.load('getPortfolios')({ openid: 'reader', limit: 1 });
   assert.equal(page.total, 2);
   assert.equal(page.portfolios.length, 1);

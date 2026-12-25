@@ -192,6 +192,18 @@ async function createFavoriteFolder(openid, folderName, coverUrl) {
   }
 }
 
+async function readFavoriteTarget(ref) {
+  try {
+    return (await ref.get()).data;
+  } catch (error) {
+    // 部分 SDK 对不存在的文档抛错，网络等其他错误仍须中止事务。
+    const code = error.errCode || error.code;
+    if (Number(code) === -502006 || code === 'DATABASE_DOCUMENT_NOT_EXIST' ||
+        /document.*(?:does not exist|not exist)|record not found/i.test(error.errMsg || error.message || '')) return null;
+    throw error;
+  }
+}
+
 async function addToFavorite(openid, postId, folderId) {
   try {
     if (!postId || !folderId) {
@@ -201,43 +213,34 @@ async function addToFavorite(openid, postId, folderId) {
       };
     }
 
-    // 检查是否已经收藏过
-    const existingFavorite = await db.collection('favorites').where({
-      _openid: openid,
-      postId: postId,
-      folderId: folderId
-    }).get();
-
-    if (existingFavorite.data.length > 0) {
-      return {
-        success: false,
-        message: '已经收藏过了'
-      };
-    }
-
-    // 添加到收藏
-    const result = await db.collection('favorites').add({
-      data: {
-        _openid: openid,
-        postId: postId,
-        folderId: folderId,
-        createTime: new Date()
+    const result = await db.runTransaction(async tx => {
+      const post = await readFavoriteTarget(tx.collection('posts').doc(postId));
+      if (!post || post.isDeleted) {
+        return { success: false, code: 'POST_NOT_FOUND', message: '帖子不存在' };
       }
-    });
-
-    // 更新收藏夹的项目数量
-    await db.collection('favorite_folders').doc(folderId).update({
-      data: {
-        itemCount: db.command.inc(1),
-        updateTime: new Date()
+      const folderRef = tx.collection('favorite_folders').doc(folderId);
+      const folder = await readFavoriteTarget(folderRef);
+      if (!folder || folder._openid !== openid) {
+        return { success: false, code: 'FOLDER_NOT_FOUND', message: '收藏夹不存在' };
       }
-    });
 
-    // === 新增：创建收藏消息通知 ===
+      // 旧 SDK 的事务不支持 where。文件夹写冲突重试时按原有三字段重新查重。
+      const existing = await db.collection('favorites')
+        .where({ _openid: openid, postId, folderId }).limit(1).get();
+      if (existing.data.length) return { success: false, message: '已经收藏过了' };
+
+      const now = new Date();
+      const inserted = await tx.collection('favorites').add({
+        data: { _openid: openid, postId, folderId, createTime: now }
+      });
+      await folderRef.update({ data: { itemCount: db.command.inc(1), updateTime: now } });
+      return { success: true, favoriteId: inserted._id, post };
+    });
+    if (!result.success) return result;
+
+    // 仅在收藏提交后发通知，防止冲突重试重复发送。
     try {
-      // 获取帖子信息
-      const postResult = await db.collection('posts').doc(postId).get()
-      const post = postResult.data
+      const post = result.post;
       
       // 获取收藏者信息
       const userResult = await db.collection('users').where({
@@ -290,7 +293,7 @@ async function addToFavorite(openid, postId, folderId) {
 
     return {
       success: true,
-      favoriteId: result._id,
+      favoriteId: result.favoriteId,
       message: '收藏成功'
     };
   } catch (error) {

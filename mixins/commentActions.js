@@ -60,7 +60,9 @@ function startWrite(vm, load) {
   if (!load.writes) {
     // 使在途的旧列表失效。若只展示了首评，待写入结束再取完整列表。
     load.revision++;
-    load.writes = { user: getOpenid(), confirmed: vm.commentCount, jobs: new Map(), refresh: !load.full };
+    load.writes = { user: getOpenid(), confirmed: vm.commentCount, jobs: new Map(), refresh: !load.full,
+      more: vm.loadingMoreComments };
+    vm.loadingMoreComments = false;
   }
   return load.writes;
 }
@@ -79,6 +81,7 @@ function finishWrite(vm, load, id, delta) {
   if (writes.jobs.size) return;
   load.writes = null;
   if (active && writes.refresh) vm.getComments(load.id);
+  else if (active && writes.more) vm.loadMoreComments();
 }
 
 function provisionalComment(vm, draft) {
@@ -146,6 +149,10 @@ async function send(vm, load, draft, row) {
     const saved = id && processComments({
       ...row, canDelete: true, ...result.comment, _id: id, pending: false
     });
+    if (saved && load.writes.refresh) {
+      if (!load.sent) load.sent = new Set();
+      load.sent.add(id);
+    }
     changeRow(vm, row._id, saved);
   } catch (error) {
     if (!current(vm, load)) return;
@@ -183,6 +190,10 @@ async function remove(vm, load, row, parentId, children) {
     }
   } catch (error) {
     if (!current(vm, load)) return;
+    // 大楼层分批删除，中断时可能已有部分回复被删除，重新读服务端计数。
+    if (!parentId && (vm.hasMoreComments || error?.result?.error || (!error?.result && row.replies?.length))) {
+      load.writes.refresh = true;
+    }
     const existing = findComment(vm.comments, row._id).comment;
     if (existing) changeRow(vm, row._id, { ...existing, deleting: false });
     feedback(load, '删除失败');

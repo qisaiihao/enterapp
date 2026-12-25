@@ -125,6 +125,9 @@ composer.lock
 
 # 忽略 unpackage 文件夹
 unpackage/
+# 临时验证构建，保留同目录的截图和验收记录
+/output/verify-*/app/
+/output/verify-*/.nvue/
 # 通用
 /build/
 /dist/

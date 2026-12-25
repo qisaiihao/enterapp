@@ -1594,7 +1594,8 @@ export default {
 
     // 存草稿
 
-    saveDraft() {
+    async saveDraft() {
+      if (this._savingDraft) return;
 
       if (!this.post) {
 
@@ -1612,22 +1613,12 @@ export default {
 
 
 
+      this._savingDraft = true;
       try {
-
         const addVm = this.getAddPageVm();
-
         if (addVm && typeof addVm.saveDraft === 'function') {
-
-          if (typeof addVm.flushWorkingDraft === 'function') {
-
-            addVm.flushWorkingDraft();
-
-          }
-
-          addVm.saveDraft();
-
-          return;
-
+          // 编辑页保存前已同步本地草稿，等云端返回后再允许下一次保存。
+          return await addVm.saveDraft();
         }
 
 
@@ -1664,46 +1655,17 @@ export default {
 
         uni.showLoading({ title: '保存中...' });
 
-        saveDraftApi(cloudDraftData, { context: this, pageTag: 'preview' }).then(() => {
-
+        try {
+          await saveDraftApi(cloudDraftData, { context: this, pageTag: 'preview' });
+        } finally {
           uni.hideLoading();
-
-          uni.showToast({
-
-            title: '草稿已保存',
-
-            icon: 'success'
-
-          });
-
-        }).catch((error) => {
-
-          uni.hideLoading();
-
-          console.error('【Preview】save draft failed:', error);
-
-          uni.showToast({
-
-            title: '保存失败',
-
-            icon: 'none'
-
-          });
-
-        });
-
+        }
+        uni.showToast({ title: '草稿已保存', icon: 'success' });
       } catch (e) {
-
         console.error('保存草稿失败:', e);
-
-        uni.showToast({
-
-          title: '保存失败',
-
-          icon: 'none'
-
-        });
-
+        uni.showToast({ title: '保存失败', icon: 'none' });
+      } finally {
+        this._savingDraft = false;
       }
 
     },
@@ -2182,7 +2144,7 @@ export default {
         if (!this.isCurrentPublish()) return;
         if (result.isDuplicate) {
 
-          this.showDuplicateConfirmDialog(result.duplicateCount, addData);
+          return this.showDuplicateConfirmDialog(result.duplicateCount, addData);
 
         } else {
 
@@ -2212,38 +2174,18 @@ export default {
 
     // 显示重复确认对话框
 
-    showDuplicateConfirmDialog(duplicateCount, addData) {
-
-      uni.showModal({
-
-        title: '发现重复诗歌',
-
-        content: `已有 ${duplicateCount} 篇相同的诗歌发布，是否继续发布？`,
-
-        confirmText: '继续发布',
-
-        cancelText: '取消发布',
-
-        success: (res) => {
-
-          if (res.confirm) {
-
-            // 用户选择继续发布
-
-            this.proceedWithPublish(addData);
-
-          } else {
-
-            // 用户选择取消发布
-
-            console.log('用户取消发布重复诗歌');
-
-          }
-
-        }
-
+    async showDuplicateConfirmDialog(duplicateCount, addData) {
+      const confirmed = await new Promise(resolve => {
+        uni.showModal({
+          title: '发现重复诗歌',
+          content: `已有 ${duplicateCount} 篇相同的诗歌发布，是否继续发布？`,
+          confirmText: '继续发布',
+          cancelText: '取消发布',
+          success: res => resolve(res.confirm),
+          fail: () => resolve(false)
+        });
       });
-
+      if (confirmed) return this.proceedWithPublish(addData);
     },
 
 
@@ -2267,15 +2209,8 @@ export default {
 
       const hasImages = addData.imageList && Array.isArray(addData.imageList) && addData.imageList.length > 0;
 
-      if (hasImages) {
-
-        this.uploadImagesAndSubmit(addData);
-
-      } else {
-
-        this.submitTextOnly(addData);
-
-      }
+      // 让 executePublish 保持防重状态，直到上传和提交都结束。
+      return hasImages ? this.uploadImagesAndSubmit(addData) : this.submitTextOnly(addData);
 
     },
 
@@ -2285,8 +2220,6 @@ export default {
 
     uploadImagesAndSubmit(addData) {
 
-      const that = this;
-
       const timestamp = new Date().getTime();
 
       const imageList = addData.imageList || [];
@@ -2294,11 +2227,7 @@ export default {
 
 
       if (!imageList || imageList.length === 0) {
-
-        this.submitToDatabase(addData, []);
-
-        return;
-
+        return this.submitToDatabase(addData, []);
       }
 
 
@@ -2411,13 +2340,13 @@ export default {
 
 
 
-      Promise.all(uploadPromises)
+      return Promise.all(uploadPromises)
 
         .then((uploadResults) => {
 
           console.log('所有图片上传完成:', uploadResults);
 
-          this.submitToDatabase(addData, uploadResults);
+          return this.submitToDatabase(addData, uploadResults);
 
         })
 
@@ -2436,9 +2365,7 @@ export default {
     // 仅提交文本
 
     submitTextOnly(addData) {
-
-      this.submitToDatabase(addData, []);
-
+      return this.submitToDatabase(addData, []);
     },
 
 
@@ -3280,6 +3207,7 @@ export default {
     // 匿名发布
 
     publishAnonymously() {
+      if (this._queueingPoem || this._checkingPoem) return;
       if (this.showPoemVisibility && this.visibilitySelection.mode === 'society') {
         uni.showToast({ title: '诗社成员可见的作品须署名发布', icon: 'none' });
         return;
@@ -3313,7 +3241,7 @@ export default {
 
         success: (res) => {
 
-          if (res.confirm) {
+          if (res.confirm && !this._queueingPoem && !this._checkingPoem) {
 
             // 设置匿名标记
 

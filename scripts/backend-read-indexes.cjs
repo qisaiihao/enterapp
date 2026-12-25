@@ -26,11 +26,17 @@ const indexes = {
 
 // 试验索引只允许按名称逐个创建，不随集合的基础索引一起提交。
 const candidates = {
+  comments: { post_cursor: { postId: 1, createTime: 1, _id: 1 } },
+  blocks: { blocker_cursor: { blockerId: 1, _id: 1 } },
   follows: {
+    following_cursor: { followerId: 1, _id: 1 },
     followers_recent: { followedId: 1, createTime: -1 },
     following_recent: { followerId: 1, createTime: -1 }
   },
-  votes_log: { post_type: { postId: 1, type: 1 } },
+  votes_log: {
+    post_type: { postId: 1, type: 1 },
+    viewer_cursor: { _openid: 1, type: 1, createTime: -1, _id: -1 }
+  },
   posts: {
     author_timeline: { _openid: 1, createTime: -1, _id: -1 },
     weekly_recent: { createTime: -1, _id: -1 }

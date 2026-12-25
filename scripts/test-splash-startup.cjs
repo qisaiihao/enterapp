@@ -234,6 +234,7 @@ async function testReadingStartup() {
   await preparing;
   for (const entry of ['tap', 'link', 'mountain']) {
     if (entry === 'mountain') app.base.uni.setStorageSync('poemFeed:openMode', 'reading');
+    const previousStarts = app.backgroundStarts.length;
     const square = app.square(), page = square.page;
     square.options.onLoad.call(page, entry === 'link' ? { mode: 'reading' } : {});
     if (entry === 'tap') {
@@ -247,6 +248,7 @@ async function testReadingStartup() {
     assert.equal(page.page, 1);
     assert.equal(page.hasMore, true);
     assert.notEqual(page.postList[0], app.poems.peekMountainPoems()[0], '展示状态与列表缓存隔离');
+    assert.equal(app.backgroundStarts.length, previousStarts + 1, entry + ' 首屏就绪后调度其他标签页');
     square.options.onShow.call(page);
   }
   await app.poems.getMountainPoems();
@@ -753,6 +755,22 @@ async function testManualSkipRetriesPreloadTimeout() {
 }
 
 async function testBackgroundTabs() {
+  {
+    const time = fakeTime(), start = time.now(), starts = {};
+    const response = (name, delay) => () => {
+      starts[name] = time.now() - start;
+      return new Promise(resolve => time.globals.setTimeout(() => resolve([]), delay));
+    };
+    const { scheduleTabPreload } = load('utils/tabPreload.js', {
+      ...time.globals, getOpenid: () => 'viewer', uni: { getStorageSync: () => false },
+      getPoetList: response('poets', 5000), getMountainPoems: response('reading', 2000),
+      getHomePosts: response('home', 1000), warmPoetAvatars: async () => {}, hydrateTempUrls: async () => {}
+    }, ['scheduleTabPreload']);
+    scheduleTabPreload();
+    await time.tick(9000);
+    assert.deepEqual(starts, { poets: 800, reading: 800, home: 800 }, '慢诗人栏和读诗请求不推迟广场预取');
+    assert.equal(time.pending(), 0);
+  }
   for (const savedFilter of [undefined, true, false]) {
     const time = fakeTime(), calls = [], storage = new Map(), images = [], hydrated = [];
     let account = 'viewer';

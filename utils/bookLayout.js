@@ -24,42 +24,6 @@ export function calcBookHeight(name) {
 }
 
 /**
- * 生成书籍 spine 文本（垂直排列）
- * @param {string} name - 书籍名称
- * @param {number} maxLength - 最大显示长度
- * @returns {string[]} 字符数组
- */
-export function generateSpineText(name, maxLength = 7) {
-  try {
-    if (!name || typeof name !== 'string') {
-      return ['N', 'A', 'M', 'E'];
-    }
-
-    const chars = name.split('').slice(0, maxLength);
-    return chars.length > 0 ? chars : ['N', 'A', 'M', 'E'];
-  } catch (error) {
-    console.warn('【bookLayout】生成 spine 文本失败:', error, name);
-    return ['N', 'A', 'M', 'E'];
-  }
-}
-
-/**
- * 获取书籍样式类名
- * @param {number} index - 书籍索引
- * @param {number} total - 书籍总数
- * @returns {string} 样式类名
- */
-export function getBookClass(index, total = 5) {
-  try {
-    const bookIndex = (index % total) + 1;
-    return `book-${bookIndex}`;
-  } catch (error) {
-    console.warn('【bookLayout】获取书籍样式类名失败:', error, index);
-    return 'book-1';
-  }
-}
-
-/**
  * 计算书架线的宽度
  * @param {number} bookCount - 书籍数量
  * @param {number} bookWidth - 单本书籍宽度 (rpx)

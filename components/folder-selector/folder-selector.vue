@@ -125,7 +125,7 @@ import AppDialog from '@/components/overlay/AppDialog.vue';
 import AppActionSheet from '@/components/overlay/AppActionSheet.vue';
 // components/folder-selector/folder-selector.js
 import { captureFavoriteRead } from '@/cache/favorites.js';
-import { getFavoriteFolders, createFavoriteFolder, updateFavoriteFolder, deleteFavoriteFolder, addFavorite } from '@/api-cache/favorite-actions.js';
+import { getFavoriteFolders, createFavoriteFolder, deleteFavoriteFolder, addFavorite } from '@/api-cache/favorite-actions.js';
 import { beginFavoriteChange } from '@/utils/favoriteInteraction.js';
 import { getOpenid } from '@/utils/app-state.js';
 import { hasCachedAdminAccess } from '@/utils/admin.js';
@@ -274,9 +274,8 @@ export default {
             this.setData({
                 showDeleteConfirm: true,
                 deleteFolderInfo: {
-                    folderId: folderId,
-                    index: index,
-                    folder: folder
+                    folderId,
+                    folder
                 }
             });
         },
@@ -285,7 +284,7 @@ export default {
         confirmDelete() {
             if (this.isDeletingFolder || !this.deleteFolderInfo) return;
             this.isDeletingFolder = true;
-            const { folderId, index, folder } = this.deleteFolderInfo;
+            const { folderId } = this.deleteFolderInfo;
             return deleteFavoriteFolder(folderId, this).then((res) => {
                 console.log('删除收藏夹云函数返回:', res);
                 if (res.success) {

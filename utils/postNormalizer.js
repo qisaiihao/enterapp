@@ -2,7 +2,6 @@ import { formatRelativeTime } from './time.js';
 import { resolvePostAuthorAvatar } from './defaultAvatar.js';
 
 const DEFAULT_AUTHOR_NAME = '匿名用户';
-const DEFAULT_AVATAR = '';
 const DEFAULT_IMAGE_STYLE = 'height: 0; padding-bottom: 75%;';
 const TIME_KEYS = ['createTime', 'postCreateTime', 'publishTime', 'createdAt', 'updateTime'];
 

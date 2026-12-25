@@ -1,6 +1,7 @@
 import cacheManager from '@/cache/core/manager.js';
 import { cloudCall } from '@/utils/cloudCall.js';
 import { normalizeActivityNoticeLink } from '@/utils/activityNoticeLink.js';
+import { withTimeout } from '@/utils/asyncTimeout.js';
 
 const NOTICE_TTL_MS = 60 * 1000;
 const NOTICE_SWR_MS = 30 * 1000;
@@ -30,34 +31,46 @@ function normalizeNotice(item = {}) {
   };
 }
 
-async function fetchActivityNotices({ limit, context } = {}) {
-  const res = await cloudCall(
+async function fetchActivityNotices({ limit, context, silent, timeoutMs } = {}) {
+  const request = cloudCall(
     'getRecentActivities',
     {
       noticeOnly: true,
       noticeLimit: limit
     },
-    { pageTag: 'activities:notices', context, injectOpenId: false }
+    { pageTag: 'activities:notices', context, injectOpenId: false, silent, timeoutMs }
   );
 
+  const res = timeoutMs ? await withTimeout(request, timeoutMs) : await request;
   const result = getSuccessResult(res);
-  if (!result) return { notices: [] };
-  const notices = (Array.isArray(result.notices) ? result.notices : [])
+  if (!result || !Array.isArray(result.notices)) throw new Error('加载活动公告失败');
+  const notices = result.notices
     .map(normalizeNotice)
     .filter(Boolean);
 
   return { notices };
 }
 
+function noticeLimit(limit) {
+  return Math.min(10, Math.max(1, Number(limit) || 6));
+}
+
+export function peekActivityNotices(limit = 6) {
+  const cached = noticeNs.get(`limit:${noticeLimit(limit)}`, { requireTtl: true });
+  return Array.isArray(cached?.notices) ? cached.notices : [];
+}
+
 export async function getActivityNotices({
   limit = 6,
   context,
   forceRefresh = false,
-  onBackgroundUpdate
+  onBackgroundUpdate,
+  silent = false,
+  timeoutMs
 } = {}) {
-  const safeLimit = Math.min(10, Math.max(1, Number(limit) || 6));
+  const safeLimit = noticeLimit(limit);
   const key = `limit:${safeLimit}`;
-  const fetcher = () => fetchActivityNotices({ limit: safeLimit, context });
+  const fetcher = () => fetchActivityNotices({ limit: safeLimit, context, silent, timeoutMs });
 
   if (forceRefresh) {
     noticeNs.delete(key);

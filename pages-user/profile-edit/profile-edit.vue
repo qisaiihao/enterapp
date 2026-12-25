@@ -278,7 +278,7 @@ import AppActionSheet from '@/components/overlay/AppActionSheet.vue';
 import AppDialog from '@/components/overlay/AppDialog.vue';
 import { cloudCall } from '../../utils/cloudCall.js';
 import { uploadFile } from '../../utils/uploader.js';
-import { checkContentSafe, checkImageSafe, checkTextSafe } from '../../utils/contentModeration.js';
+import { checkContentSafe } from '../../utils/contentModeration.js';
 import {
     STICKER_AVATAR_PATHS,
     isStickerAvatar,

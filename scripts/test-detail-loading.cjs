@@ -27,7 +27,9 @@ function fixture() {
   Object.assign(globals, load('api-cache/post.js', globals));
   Object.assign(globals, load('api-cache/comment.js', globals));
   const media = deferred();
-  const { methods } = load('mixins/detailLoading.js', { ...globals, hydrateTempUrls: () => media.promise });
+  const { methods } = load('mixins/detailLoading.js', {
+    ...globals, Date: class extends Date { static now() { return time.now(); } }, hydrateTempUrls: () => media.promise
+  });
   function open(post, stage = true) {
     const vm = {
       ...methods, comments: [], isLoading: true, post: null, formatTime: () => '',
@@ -179,6 +181,55 @@ async function boundedPrefetch() {
   assert.equal(f.calls.length, 5, '旧后端不支持预览时暂停重试');
 }
 
+async function paginateReplies() {
+  const f = fixture();
+  const vm = f.open(post);
+  await drain();
+  const page = () => f.requests('getComments').at(-1);
+  assert.equal(page().data.pageSize, 30);
+  const nextCursor = { postId: 'p', id: 'd', createTime: 2 };
+  const first = { success: true, comments: [{ ...row, createTime: 1 }], hasMore: true, nextCursor,
+    detachedReplies: [{ _id: 'd', parentId: 'e', createTime: 2 }], commentCount: 5 };
+  page().resolve(first);
+  f.requests('getPostDetail')[0].resolve({ success: true, post });
+  await vm.task;
+  await drain();
+  assert.equal(vm.hasMoreComments, true);
+  Object.assign(vm.comments[0], { showAllReplies: true, liked: true });
+  const attempt = vm.loadMoreComments();
+  await vm.loadMoreComments();
+  assert.equal(f.requests('getComments').length, 2);
+  assert.deepEqual(page().data.cursor, nextCursor);
+  page().reject(new Error('offline'));
+  await attempt;
+  assert.equal(vm.moreCommentsFailed, true);
+  assert.equal(vm.comments.length, 1);
+  const retry = vm.loadMoreComments();
+  assert.deepEqual(page().data.cursor, nextCursor);
+  const r = { _id: 'r', parentId: 'c', createTime: 3 };
+  page().resolve({ success: true, comments: [{ _id: 'e', replies: [], createTime: 2 }],
+    detachedReplies: [r, r], hasMore: false, nextCursor: null, commentCount: 4 });
+  await retry;
+  assert.deepEqual(Array.from(vm.comments, group => Array.from(group.replies, item => item._id)), [['r'], ['d']]);
+  assert.ok(vm.comments[0].showAllReplies && vm.comments[0].liked);
+  assert.equal(vm.commentCount, 4);
+  assert.equal(vm.hasMoreComments, false);
+  assert.equal(vm.moreCommentsFailed, false);
+  assert.equal(f.peekCommentPreview(post).comments.length, 1, '仅缓存首屏');
+  await vm.loadMoreComments();
+  assert.equal(f.requests('getComments').length, 3);
+
+  const refresh = vm.getComments('p');
+  page().resolve(first);
+  await refresh;
+  const more = vm.loadMoreComments();
+  page().resolve({ success: false, code: 'POST_HIDDEN' });
+  await more;
+  assert.equal(vm.post, null);
+  assert.equal(vm.comments.length, 0);
+  assert.equal(f.peekCommentPreview(post), undefined);
+}
+
 async function mutations() {
   for (const action of ['deleteComment', 'submitComment', 'likeComment']) {
     const f = fixture();
@@ -191,8 +242,26 @@ async function mutations() {
   }
 }
 
+async function anonymityDuringPage() {
+  const f = fixture();
+  const vm = f.open(post);
+  await drain();
+  f.requests('getPostDetail')[0].resolve({ success: true, post });
+  f.requests('getComments')[0].resolve({ ...full, postIsAnonymous: false, hasMore: true,
+    nextCursor: { postId: 'p', id: 'r', createTime: 1 } });
+  await vm.task;
+  await drain();
+  assert.equal(vm.comments.length, 1);
+  const more = vm.loadMoreComments();
+  f.requests('getComments')[1].resolve({ success: true, comments: [], postIsAnonymous: true, hasMore: false });
+  await more;
+  assert.equal(vm.post, null);
+  assert.equal(vm.comments.length, 0);
+  assert.equal(f.peekCommentPreview(post), undefined);
+}
+
 (async () => {
-  for (const test of [firstOpen, coldAndPrivate, isolation, boundedPrefetch, mutations]) {
+  for (const test of [firstOpen, coldAndPrivate, isolation, boundedPrefetch, paginateReplies, anonymityDuringPage, mutations]) {
     await test();
     console.log('PASS detail loading:', test.name);
   }

@@ -5,6 +5,7 @@ import { getOpenid } from '@/utils/app-state.js';
 import { callCloudAndUnwrap } from './_shared/cloud-wrapper.js';
 import { captureFavoriteRead, staleFavoriteError, rememberFavoriteRows } from '@/cache/favorites.js';
 import avatarCache from '@/cache/stores/avatar.js';
+import { withTimeout } from '@/utils/asyncTimeout.js';
 
 // 我的资料缓存
 const nsMyInfo = cacheManager.namespace('me:info', { persistent: true, maxItems: 8 });
@@ -18,6 +19,30 @@ const FOLLOWER_TTL_MS = 60 * 1000;
 let infoRevision = 0;
 let postsRevision = 0;
 let followerRevision = 0;
+let profilePreload = null;
+
+export function isMyProfilePreloading(pageSize) {
+  return !!profilePreload && profilePreload.userId === getOpenid() && profilePreload.pageSize === pageSize &&
+    profilePreload.infoRevision === infoRevision && profilePreload.postsRevision === postsRevision;
+}
+
+// 仅在已登录用户首次点击「我」时启动，用与页面相同的首批请求同时填充两份缓存。
+export async function prefetchMyProfile(context, pageSize = 5) {
+  const userId = getOpenid();
+  if (!userId || isMyProfilePreloading(pageSize)) return;
+  const { refreshedAt } = getCachedMyProfile({ pageSize });
+  if (refreshedAt && Date.now() - refreshedAt < 60000) return;
+  const firstPage = { preload: true };
+  const posts = getMyPosts({ pageSize, context, firstPage, forceRefresh: true });
+  const header = getMyInfo(context, { firstPage, forceRefresh: true });
+  const task = { userId, pageSize, infoRevision, postsRevision };
+  profilePreload = task;
+  try {
+    await Promise.all([posts, header]);
+  } finally {
+    if (profilePreload === task) profilePreload = null;
+  }
+}
 
 function displayKey(kind, userId, pageSize = 10, originalOnly = false) {
   return `${kind}:user:${userId}${kind === 'posts' ? `:size:${pageSize}:original:${originalOnly ? 1 : 0}` : ''}`;
@@ -72,21 +97,16 @@ export async function getMyInfo(context, { forceRefresh = false, firstPage } = {
       let user = { ...(result.userInfo || result.profile || result.data || {}), ...(userId ? { _openid: userId } : {}) };
 
       delete user.password;
-      try {
-        const av = user && user.avatarUrl;
-        if (typeof av === 'string' && av.startsWith('cloud://')) {
-          const url = await fileUrlCache.getTempUrl(av);
-          const ver = user.updatedAt || user.updateTime || user._updateTime || '';
-          user.avatarUrl = ver ? `${url}?v=${encodeURIComponent(ver)}` : url;
-        }
-      } catch (_) {}
-
-      try {
-        const bg = user && user.appBackgroundUrl;
-        if (typeof bg === 'string' && bg.startsWith('cloud://')) {
-          user.appBackgroundUrl = await fileUrlCache.getTempUrl(bg);
-        }
-      } catch (_) {}
+      // 同一轮交给文件缓存合批，头像与背景互不等待，单张失败保留原值。
+      await Promise.all(['avatarUrl', 'appBackgroundUrl'].map(async field => {
+        const id = user[field];
+        if (typeof id !== 'string' || !id.startsWith('cloud://')) return;
+        try {
+          const url = await fileUrlCache.getTempUrl(id);
+          const ver = field === 'avatarUrl' && (user.updatedAt || user.updateTime || user._updateTime);
+          user[field] = ver ? `${url}?v=${encodeURIComponent(ver)}` : url;
+        } catch (_) {}
+      }));
 
       if (user) {
         user.appBackgroundMode = normalizeAppBackgroundMode(user.appBackgroundMode, user.appBackgroundUrl);
@@ -161,12 +181,14 @@ export async function getMyPosts({ page = 0, pageSize = 10, originalOnly = false
   if (forceRefresh) postsRevision += 1;
   const revision = postsRevision;
   const fetchPosts = async () => {
-    const request = callCloudAndUnwrap(
+    const preload = firstPage?.preload;
+    const cloudRequest = callCloudAndUnwrap(
       'getMyProfileData',
       { skip: page * pageSize, limit: pageSize, originalOnly, ...(openid ? { openid } : {}) },
-      { pageTag: 'me:posts', context, injectOpenId: true },
+      { pageTag: 'me:posts', context, injectOpenId: true, ...(preload ? { silent: true, timeoutMs: 8000 } : {}) },
       '获取我的帖子失败'
     );
+    const request = preload ? withTimeout(cloudRequest, 8000) : cloudRequest;
     if (firstPage) firstPage.request = request;
     const result = await request;
     if (openid !== getOpenid()) throw new Error('帖子账号已切换');

@@ -48,6 +48,11 @@
       <text class="state-text">加载帖子中...</text>
     </view>
 
+    <view v-else-if="loadFailed && displayPostList.length === 0" class="state-box" @tap="refreshActivity()">
+      <text class="state-title">加载失败</text>
+      <text class="state-subtitle">点击重试</text>
+    </view>
+
     <view v-else-if="displayPostList.length === 0" class="state-box">
       <text class="state-title">活动里还没有帖子</text>
       <text class="state-subtitle">参与活动后的作品会显示在这里</text>
@@ -142,11 +147,8 @@ export default {
     },
     displayPostCount() {
       if (this.allowUserSubmission === false) {
-        const visiblePostCount = Number(this.visiblePostCount);
-        if (Number.isFinite(visiblePostCount) && visiblePostCount >= 0) {
-          return visiblePostCount;
-        }
-        return this.displayPostList.length;
+        if (Number.isFinite(this.visiblePostCount)) return this.visiblePostCount;
+        if (this.activityDetailLoaded) return this.displayPostList.length;
       }
       return this.postCount;
     }
@@ -171,8 +173,9 @@ export default {
       page: 0,
       pageSize: 10,
       hasMore: true,
-      isLoading: false,
+      isLoading: true,
       isLoadingMore: false,
+      loadFailed: false,
       fontRenderToken: 0,
       votingInProgress: {},
       poemBackgroundColors: ['#a4c4bd', '#c9cfcf', '#906161', '#909388']
@@ -197,11 +200,8 @@ export default {
     this.postCount = Number(decodeParamSafe(options.postCount)) || 0;
     this.isOngoing = isActivityOngoing(this.activityStartTime, this.activityEndTime);
 
+    this.refreshActivity();
     this.hydrateActivityCover();
-    this.loadActivityDetail({ forceRefresh: true })
-      .finally(() => {
-        this.refreshPosts();
-      });
   },
   onShow() {
     this.syncLikeStatusFromCache();
@@ -211,20 +211,17 @@ export default {
     if (shouldRefreshList || (refreshActivityId && refreshActivityId === this.activityId)) {
       uni.removeStorageSync('shouldRefreshActivityList');
       uni.removeStorageSync('shouldRefreshActivityDetailId');
-      this.loadActivityDetail({ forceRefresh: true })
-        .finally(() => {
-          this.refreshPosts();
-        });
+      // 首次 onShow 已由 onLoad 刷新。投稿等操作返回时才需要替换在途请求。
+      if (this._hasShown) this.refreshActivity({ replace: true });
     }
+    this._hasShown = true;
   },
   onUnload() {
+    this._activityVersion = (this._activityVersion || 0) + 1;
     this.unbindGlobalEvents();
   },
   onPullDownRefresh() {
-    this.loadActivityDetail({ forceRefresh: true })
-      .finally(() => {
-        this.refreshPosts(true);
-      });
+    return this.refreshActivity({ fromPullDown: true });
   },
   onReachBottom() {
     this.loadMore();
@@ -346,11 +343,12 @@ export default {
     },
 
     async hydrateActivityCover() {
+      const version = this._activityVersion;
       const cover = String(this.activityCover || '').trim();
       if (!cover || !cover.startsWith('cloud://')) return;
       try {
         const tempUrl = await fileUrlCache.getTempUrl(cover);
-        if (tempUrl) {
+        if (tempUrl && version === this._activityVersion && this.activityCover === cover) {
           this.activityCover = tempUrl;
         }
       } catch (error) {
@@ -370,40 +368,37 @@ export default {
       this.rulesExpanded = !this.rulesExpanded;
     },
 
-    async loadActivityDetail({ forceRefresh = false } = {}) {
-      if (!this.activityId) return;
-      try {
-        const result = await getActivityDetail({
-          activityId: this.activityId,
-          context: this,
-          forceRefresh
-        });
-        const activity = result && result.activity ? result.activity : null;
-        if (!activity) return;
-
-        this.activityTitle = activity.title || this.activityTitle;
-        this.activitySummary = activity.summary || '';
-        this.activityRules = typeof activity.rules === 'string' ? activity.rules : '';
-        this.rulesExpanded = false;
-        this.showRulesToggle = this.shouldShowRulesToggle(this.activityRules);
-        this.activityCover = activity.coverImage || this.activityCover;
-        this.activityStartTime = activity.startTime || this.activityStartTime;
-        this.activityEndTime = activity.endTime || this.activityEndTime;
-        this.allowUserSubmission = activity.allowUserSubmission !== false;
-        const visiblePostCount = Number(activity.visiblePostCount);
-        this.visiblePostCount = Number.isFinite(visiblePostCount) && visiblePostCount >= 0
-          ? visiblePostCount
-          : null;
-        this.isOngoing = isActivityOngoing(this.activityStartTime, this.activityEndTime);
-        this.activityDetailLoaded = true;
-
-        const nextPostCount = Number(activity.postCount) || 0;
-        this.postCount = Math.max(this.postCount, nextPostCount);
-
-        this.hydrateActivityCover();
-      } catch (error) {
-        console.warn('[activity-detail] load activity detail failed:', error);
+    async loadActivityDetail(version) {
+      const result = await getActivityDetail({
+        activityId: this.activityId,
+        context: this,
+        forceRefresh: true
+      });
+      if (version !== this._activityVersion) return;
+      const activity = result && result.activity;
+      if (!activity || typeof activity.allowUserSubmission !== 'boolean') {
+        throw new Error('活动详情暂不可用');
       }
+
+      this.activityTitle = activity.title || this.activityTitle;
+      this.activitySummary = activity.summary || '';
+      this.activityRules = typeof activity.rules === 'string' ? activity.rules : '';
+      this.rulesExpanded = false;
+      this.showRulesToggle = this.shouldShowRulesToggle(this.activityRules);
+      this.activityCover = activity.coverImage || this.activityCover;
+      this.activityStartTime = activity.startTime || this.activityStartTime;
+      this.activityEndTime = activity.endTime || this.activityEndTime;
+      this.allowUserSubmission = activity.allowUserSubmission;
+      const visiblePostCount = Number(activity.visiblePostCount);
+      this.visiblePostCount = Number.isFinite(visiblePostCount) && visiblePostCount >= 0
+        ? visiblePostCount
+        : null;
+      this.isOngoing = isActivityOngoing(this.activityStartTime, this.activityEndTime);
+      this.activityDetailLoaded = true;
+
+      const nextPostCount = Number(activity.postCount) || 0;
+      this.postCount = Math.max(this.postCount, nextPostCount);
+      this.hydrateActivityCover();
     },
 
     handleSubmitPoem() {
@@ -420,35 +415,45 @@ export default {
       uni.navigateTo({ url: `/pages-publish/add/add?${query}` });
     },
 
-    async refreshPosts(fromPullDown = false) {
-      invalidateActivityPosts({ activityId: this.activityId });
-      this.page = 0;
-      this.hasMore = true;
-      this.postList = [];
-      await this.fetchPosts({ refresh: true, fromPullDown });
+    refreshActivity({ fromPullDown = false, replace = false } = {}) {
+      if (fromPullDown) this._pullDownRefreshing = true;
+      if (this.isLoading && this._refreshTask && !replace) return this._refreshTask;
+      this._activityVersion = (this._activityVersion || 0) + 1;
+      this.isLoading = true;
+      this.isLoadingMore = false;
+      this.loadFailed = false;
+      this.activityDetailLoaded = false;
+      this.allowUserSubmission = false;
+      this._refreshTask = this.fetchPosts({ refresh: true });
+      return this._refreshTask;
     },
 
     async loadMore() {
-      if (!this.hasMore || this.isLoading || this.isLoadingMore) return;
-      await this.fetchPosts({ refresh: false, fromPullDown: false });
+      if (!this.page || !this.hasMore || this.isLoading || this.isLoadingMore || this.loadFailed) return;
+      this.isLoadingMore = true;
+      await this.fetchPosts();
     },
 
-    async fetchPosts({ refresh = false, fromPullDown = false } = {}) {
-      const targetPage = this.page;
-      if (targetPage === 0) {
-        this.isLoading = true;
-      } else {
-        this.isLoadingMore = true;
-      }
-
+    async fetchPosts({ refresh = false } = {}) {
+      const version = this._activityVersion;
+      const targetPage = refresh ? 0 : this.page;
       try {
-        const result = await getActivityPosts({
-          activityId: this.activityId,
-          page: targetPage,
-          pageSize: this.pageSize,
-          context: this,
-          forceRefresh: refresh && targetPage === 0
-        });
+        if (refresh) invalidateActivityPosts({ activityId: this.activityId });
+        // 详情就绪即可更新页头，首屏帖子必须等同一轮的投稿权限确认后再展示。
+        const [detail, posts] = await Promise.allSettled([
+          refresh ? this.loadActivityDetail(version) : null,
+          getActivityPosts({
+            activityId: this.activityId,
+            page: targetPage,
+            pageSize: this.pageSize,
+            context: this,
+            forceRefresh: refresh
+          })
+        ]);
+        if (version !== this._activityVersion) return;
+        if (detail.status === 'rejected') throw detail.reason;
+        if (posts.status === 'rejected') throw posts.reason;
+        const result = posts.value;
 
         const incoming = (result.posts || []).map((post, idx) => {
           const absoluteIndex = targetPage * this.pageSize + idx;
@@ -456,11 +461,11 @@ export default {
         });
 
         if (targetPage === 0) {
-          this.postList = incoming;
+          this.postList = this.filterVisibleActivityPosts(incoming);
         } else {
           const existingIds = new Set(this.postList.map(item => item && item._id).filter(Boolean));
           const uniquePosts = incoming.filter(item => item && item._id && !existingIds.has(item._id));
-          this.postList = this.postList.concat(uniquePosts);
+          this.postList = this.postList.concat(this.filterVisibleActivityPosts(uniquePosts));
         }
 
         this.syncLikeStatusFromCache();
@@ -468,16 +473,24 @@ export default {
         this.page = targetPage + 1;
         this.postCount = Math.max(this.postCount, this.postList.length);
       } catch (error) {
-        console.error('[activity-detail] 加载帖子失败:', error);
+        if (version !== this._activityVersion) return;
+        this.loadFailed = refresh;
+        if (!this.activityDetailLoaded) this.postList = [];
+        const title = this.activityDetailLoaded ? '加载帖子失败' : '加载活动详情失败';
+        console.error('[activity-detail]', title, error);
         uni.showToast({
-          title: '加载帖子失败',
+          title,
           icon: 'none'
         });
       } finally {
-        this.isLoading = false;
-        this.isLoadingMore = false;
-        if (fromPullDown) {
-          uni.stopPullDownRefresh();
+        if (version === this._activityVersion) {
+          this.isLoading = false;
+          this.isLoadingMore = false;
+          this._refreshTask = null;
+          if (this._pullDownRefreshing) {
+            this._pullDownRefreshing = false;
+            uni.stopPullDownRefresh();
+          }
         }
       }
     },

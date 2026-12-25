@@ -96,14 +96,18 @@ class NamespaceHandle {
         uni.setStorageSync(this._k(key), raw);
         const idxRaw = uni.getStorageSync(this._idxKey());
         const idx = idxRaw ? JSON.parse(idxRaw) : [];
-        if (!idx.includes(key)) idx.push(key);
-        uni.setStorageSync(this._idxKey(), JSON.stringify(idx));
+        if (!idx.includes(key)) {
+          idx.push(key);
+          uni.setStorageSync(this._idxKey(), JSON.stringify(idx));
+        }
       } else if (this._ls) {
         this._ls.setItem(this._k(key), raw);
         const idxRaw = this._ls.getItem(this._idxKey());
         const idx = idxRaw ? JSON.parse(idxRaw) : [];
-        if (!idx.includes(key)) idx.push(key);
-        this._ls.setItem(this._idxKey(), JSON.stringify(idx));
+        if (!idx.includes(key)) {
+          idx.push(key);
+          this._ls.setItem(this._idxKey(), JSON.stringify(idx));
+        }
       }
     } catch (_) {}
   }
@@ -116,13 +120,13 @@ class NamespaceHandle {
         const idxRaw = uni.getStorageSync(this._idxKey());
         const idx = idxRaw ? JSON.parse(idxRaw) : [];
         const n = idx.filter(k => k !== key);
-        uni.setStorageSync(this._idxKey(), JSON.stringify(n));
+        if (n.length !== idx.length) uni.setStorageSync(this._idxKey(), JSON.stringify(n));
       } else if (this._ls) {
         this._ls.removeItem(this._k(key));
         const idxRaw = this._ls.getItem(this._idxKey());
         const idx = idxRaw ? JSON.parse(idxRaw) : [];
         const n = idx.filter(k => k !== key);
-        this._ls.setItem(this._idxKey(), JSON.stringify(n));
+        if (n.length !== idx.length) this._ls.setItem(this._idxKey(), JSON.stringify(n));
       }
     } catch (_) {}
   }

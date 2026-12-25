@@ -1,4 +1,6 @@
+// #ifdef H5
 import { uid } from './geometry.js';
+// #endif
 import { createCollageLogger } from './debug.js';
 
 const log = createCollageLogger('storage');

@@ -3,26 +3,78 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const buildRoot = path.join(__dirname, '../dist/build/mp-weixin');
-function loadModule(relativePath) {
+const buildRoot = process.argv[2] || path.join(__dirname, '../dist/build/mp-weixin');
+function loadModule(relativePath, mocks = {}) {
   const module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(path.join(buildRoot, relativePath), 'utf8'), {
     module, exports: module.exports,
-    require: () => ({ resolvePostAuthorAvatar: () => '/avatar.png', formatRelativeTime: () => '刚刚' }), console
+    require: () => ({ resolvePostAuthorAvatar: () => '/avatar.png', formatRelativeTime: () => '刚刚' }), console,
+    ...mocks
   }, { filename: relativePath });
   return module.exports;
 }
 
-const pagination = loadModule('mixins/pagination.js').paginationMixin;
 const gallery = loadModule('mixins/postGallery.js').postGalleryMixin;
-assert.ok(pagination && pagination.methods, '编译后的分页 mixin 必须能被页面读取');
 assert.ok(gallery && gallery.methods, '编译后的图片 mixin 必须能被页面读取');
-// 与小程序 parseComponent 的 mixins 访问方式相同，不能含 undefined。
-[pagination, gallery].forEach(item => { void item.options; });
-assert.equal(typeof pagination.methods.initPagination, 'function');
+for (const pkg of ['pages-content', 'pages-tools']) {
+  const pagination = loadModule(`${pkg}/mixins/pagination.js`).paginationMixin;
+  assert.ok(pagination && pagination.methods, `${pkg} 必须能读取编译后的分页 mixin`);
+  // 与小程序 parseComponent 的 mixins 访问方式相同，不能含 undefined。
+  [pagination, gallery].forEach(item => { void item.options; });
+  assert.equal(typeof pagination.methods.initPagination, 'function');
+}
 const normalizer = loadModule('utils/postNormalizer.js');
 assert.equal(typeof normalizer.normalizePostList, 'function');
 const posts = normalizer.normalizePostList([{ imageUrl: '/poem.jpg', createTime: '2026-09-09' }]);
 assert.equal(posts[0].imageUrls[0], '/poem.jpg');
 assert.equal(posts[0].formattedCreateTime, '刚刚');
-console.log('小程序编译产物：分页、图片 mixin 和帖子整理模块导出正常');
+
+// 用户分包最后一个页码分页使用者已改成游标分页。直接运行编译后的页面和触底事件，
+// 验证实际 mixin 引用、跨页去重、游标传递及末页停止，避免编译后出现 undefined。
+async function checkLikesPagination() {
+  let page;
+  const calls = [];
+  const cursor = { id: 'v5', createTime: 100 };
+  loadModule('pages-user/my-likes/my-likes.js', {
+    wx: { createPage(value) { page = value; } },
+    require: name => {
+      if (name.endsWith('/postGallery.js')) return { postGalleryMixin: gallery };
+      if (name.endsWith('/app-state.js')) return { getOpenid: () => 'reader' };
+      if (name.endsWith('/postNormalizer.js')) return normalizer;
+      if (name.endsWith('/cloudCall.js')) return { async cloudCall(fn, data) {
+        assert.equal(fn, 'getMyLikedPosts');
+        calls.push(data);
+        const rows = calls.length === 1 ? ['a', 'b', 'c', 'd', 'e'] : ['e', 'f'];
+        return { result: { success: true, posts: rows.map(_id => ({ _id })),
+          nextCursor: calls.length === 1 ? cursor : null, hasMore: calls.length === 1 } };
+      } };
+      return { _export_sfc: options => options, index: {} };
+    }
+  });
+  assert.deepEqual(Array.from(page.mixins), [gallery]);
+  const instance = { ...page.data(), ...page.methods, setData(patch) { Object.assign(this, patch); } };
+  await page.onLoad.call(instance);
+  assert.equal(instance.hasMore, true);
+  await page.onReachBottom.call(instance);
+  await page.onReachBottom.call(instance);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].cursor, cursor);
+  assert.equal(calls[1].skip, 5);
+  assert.deepEqual(Array.from(instance.likedPosts, item => item._id), ['a', 'b', 'c', 'd', 'e', 'f']);
+  assert.equal(instance.hasMore, false);
+  page.onUnload.call(instance);
+}
+
+// 调试分包使用 CommonJS 实际返回的对象，不能依赖被 module.exports 覆盖的默认导出。
+const admin = loadModule('pages-debug/api-cache/admin-manager.js', {
+  require: () => ({ callActionAndUnwrap: options => options.action })
+});
+let menu;
+loadModule('pages-debug/test-menu/test-menu.js', {
+  wx: { createPage(page) { menu = page; } },
+  require: name => name.endsWith('/admin-manager.js') ? admin : { _export_sfc: page => page }
+});
+Promise.all([menu.methods.callBatchReplaceAction('getBatchReplaceConfig'), checkLikesPagination()]).then(([action]) => {
+  assert.equal(action, 'getBatchReplaceConfig');
+  console.log('小程序编译产物通过页码分页、我的点赞游标翻页、图片 mixin、帖子整理和调试页管理模块检查');
+}).catch(error => { console.error(error); process.exitCode = 1; });

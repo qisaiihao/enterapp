@@ -27,6 +27,7 @@ function runtime({ cachedUser = null, available = true, openid = 'viewer' } = {}
     async callFunction(options) {
       calls.push(options.name);
       if (options.name === 'getUserProfile') {
+        control.profileQuery = options.data;
         if (control.profile) return control.profile;
         return { result: { success: true, userInfo: { ...cachedUser, nickName: 'fresh' } } };
       }
@@ -78,6 +79,8 @@ async function testWaitsForAuthenticationAndProfile() {
   assert.equal(run.state.getAppState().isLoggedIn, false);
   assert.equal(run.state.getAppState()._loginProcessCompleted, false, '只有openid不代表完整会话就绪');
   assert.deepEqual(run.calls, ['ensureRuntimeOpenid', 'getUserProfile']);
+  assert.equal(run.control.profileQuery.userId, user._openid);
+  assert.equal(run.control.profileQuery.onlyProfile, true, '恢复登录无需查询帖子及其关联内容');
   profile.resolve({ result: { success: true, userInfo: { ...user, nickName: 'latest' } } });
   await pending;
   const state = run.state.getAppState();

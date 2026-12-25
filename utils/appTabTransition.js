@@ -132,7 +132,7 @@ export const appTabTransitionMixin = {
   onBackPress() { cancelTabTransition(); }
 };
 
-export function switchTabSmooth(options) {
+export function switchTabSmooth(options, onColdStart) {
   // #ifdef H5
   if (typeof window !== 'undefined' && typeof document !== 'undefined') return switchTabH5(options);
   // #endif
@@ -184,6 +184,8 @@ export function switchTabSmooth(options) {
       navigate();
       return;
     }
+    // 仅在确认需要新建 App 页面后预取。截图和导航均不等待网络。
+    if (onColdStart) Promise.resolve().then(onColdStart).catch(() => {});
     const prepareCover = () => {
       if (state.cover) return;
       const style = webview.getStyle?.() || {};

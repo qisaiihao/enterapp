@@ -157,7 +157,6 @@ import fileUrlCache from '@/cache/core/file-url';
 import skeleton from '@/components/skeleton/skeleton';
 import { formatRelativeTime } from '../../utils/time.js';
 import { previewImage } from '../../utils/imagePreview.js';
-import { cloudCall } from '../../utils/cloudCall.js';
 import postGalleryMixin from '../../mixins/postGallery.js';
 import { checkImageSafe, checkTextSafe } from '../../utils/contentModeration.js';
 

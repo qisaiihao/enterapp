@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const root = path.resolve(__dirname, '../dist/build/mp-weixin');
+const root = path.resolve(process.argv[2] || path.join(__dirname, '../dist/build/mp-weixin'), 'pages-tools');
 const modules = new Map();
 const requests = [];
 function load(file) {

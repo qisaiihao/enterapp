@@ -52,7 +52,7 @@ import { getLatestLikeStatus, updateLikeStatus } from '../../utils/likeStatusSyn
 import { normalizePostList } from '../../utils/postNormalizer.js';
 import { cloudCall } from '../../utils/cloudCall.js';
 import { getTagPosts } from '@/api-cache/tag-posts.js';
-import { hydrateTempUrls, warmTempUrlsFromPosts } from '@/_utils/hydrate-temp-urls';
+import { hydrateTempUrls } from '@/cache/core/hydrate.js';
 import paginationMixin from '../../mixins/pagination.js';
 // pages/tag-filter/tag-filter.js
 // ????????????????????????????????????
@@ -90,25 +90,37 @@ export default {
         });
         this.initPagination(this.loadTagPosts.bind(this), { pageSize: PAGE_SIZE });
     },
+    onUnload() {
+        this._tagVersion = (this._tagVersion || 0) + 1;
+    },
     methods: {
         // 统一云函数调用方法
         callCloudFunction(name, data = {}, extraOptions = {}) {
             return cloudCall(name, data, Object.assign({ pageTag: 'tag-filter', context: this }, extraOptions));
         },
         async loadTagPosts({ page, isRefresh }) {
+            const tag = this.tag;
+            if (page === 0 || isRefresh) this._tagVersion = (this._tagVersion || 0) + 1;
+            const version = this._tagVersion;
+            const isCurrent = () => version === this._tagVersion && tag === this.tag;
             try {
                 // 走缓存封装（TTL+SWR）
-                const raw = await getTagPosts({ tag: this.tag, page, pageSize: PAGE_SIZE, context: this });
-                // 规范化 + 映射并预热临时URL
-                let posts = normalizePostList(raw || []);
-                posts = await hydrateTempUrls(posts);
-                warmTempUrlsFromPosts(posts);
+                const raw = await getTagPosts({ tag, page, pageSize: PAGE_SIZE, context: this });
+                if (!isCurrent()) return { list: [], hasMore: false };
 
                 // 优先使用本地缓存中的点赞状态，添加 likeIcon
-                posts = posts.map((post) => {
+                const posts = normalizePostList(raw || []).map((post) => {
                     const cachedStatus = getLatestLikeStatus(post._id);
                     const finalVotes = cachedStatus ? cachedStatus.votes : (post.votes || 0);
                     const finalIsVoted = cachedStatus ? cachedStatus.isVoted : (post.isVoted || false);
+                    // 标签分页可能早于最近一次点赞或取消，只为缺少记录的帖子补充状态。
+                    if (!cachedStatus && post._id && (post.isVoted !== undefined || post.votes !== undefined)) {
+                        try {
+                            updateLikeStatus(post._id, finalVotes, finalIsVoted);
+                        } catch (e) {
+                            console.warn('标签页更新点赞状态到缓存失败:', e);
+                        }
+                    }
                     return {
                         ...post,
                         votes: finalVotes,
@@ -117,19 +129,9 @@ export default {
                     };
                 });
 
-                // 将云函数返回的点赞状态更新到缓存
-                try {
-                    raw.forEach((post) => {
-                        if (post._id && (post.isVoted !== undefined || post.votes !== undefined)) {
-                            updateLikeStatus(post._id, post.votes || 0, post.isVoted || false);
-                        }
-                    });
-                } catch (e) {
-                    console.warn('标签页更新点赞状态到缓存失败:', e);
-                }
-
                 // 处理分页数据，避免重复
                 let newPostList;
+                const start = page === 0 || isRefresh ? 0 : this.postList.length;
                 if (page === 0 || isRefresh) {
                     newPostList = posts;
                 } else {
@@ -140,12 +142,21 @@ export default {
                 this.setData({
                     postList: newPostList
                 });
+                // 只为新增行补图。分页与点赞不打断上一页的链接请求。
+                hydrateTempUrls(this.postList.slice(start), {
+                    currentPost: (row, index) => {
+                        if (!isCurrent()) return null;
+                        const current = this.postList[start + index];
+                        return current && current._id === row._id ? current : null;
+                    }
+                }).catch(() => {});
 
                 return {
                     list: posts,
                     hasMore: (posts && posts.length === PAGE_SIZE)
                 };
             } catch (error) {
+                if (!isCurrent()) return { list: [], hasMore: false };
                 console.error('获取标签文章失败:', error);
                 if (!error || !error.__toastShown) {
                     uni.showToast({
@@ -236,7 +247,6 @@ export default {
         // 处理点赞
         handleVote: function (data) {
             const postId = data.postId;
-            const index = data.index;
 
             if (this.votingInProgress[postId]) {
                 return;

@@ -1,4 +1,5 @@
 import cacheManager from '../core/manager.js';
+import { updatePostLists } from '../post-lists.js';
 import likeIcon from '@/utils/likeIcon.js';
 
 const NS_LIKE = cacheManager.namespace('like:status', { persistent: true, maxItems: 2000 });
@@ -23,7 +24,7 @@ function getLikeStatus(postId) {
   };
 }
 
-function updateLikeStatus(postId, votes, isVoted) {
+function updateLikeStatus(postId, votes, isVoted, { syncLists = false, icon } = {}) {
   if (!postId) return;
 
   NS_LIKE.set(
@@ -35,6 +36,10 @@ function updateLikeStatus(postId, votes, isVoted) {
     },
     { ttlMs: LIKE_TTL_MS }
   );
+  if (syncLists) {
+    const likeIcon = icon ?? getLikeIconModule().getLikeIcon(votes, isVoted);
+    applyListStatuses(new Map([[postId, { votes, isVoted, likeIcon }]]));
+  }
 }
 
 function getBatchLikeStatus(postIds) {
@@ -69,65 +74,29 @@ function clearAllLikeStatus() {
   NS_LIKE.clear();
 }
 
+function applyListStatuses(statuses) {
+  if (!statuses.size) return { updated: 0, errors: [] };
+
+  let updated = 0;
+  const errors = updatePostLists(post => {
+    const status = statuses.get(post._id) || statuses.get(post.id);
+    if (!status || (post.votes === status.votes && post.isVoted === status.isVoted &&
+        post.likeIcon === status.likeIcon)) return post;
+    updated++;
+    return { ...post, ...status };
+  }, { includeMyLikes: true });
+  return { updated, errors };
+}
+
 function syncToListCaches(postIds = []) {
-  if (!Array.isArray(postIds) || postIds.length === 0) {
-    return { updated: 0, errors: [] };
+  const statuses = new Map();
+  if (Array.isArray(postIds)) {
+    for (const id of new Set(postIds)) {
+      const status = getLikeStatus(id);
+      if (status) statuses.set(id, status);
+    }
   }
-
-  const result = { updated: 0, errors: [] };
-
-  try {
-    const nsStats = cacheManager.getStats?.() || {};
-    const nsNames = Object.keys(nsStats);
-    const targets = nsNames.filter((name) => (
-      name === 'posts:list' ||
-      name === 'posts:home' ||
-      name === 'posts:discover' ||
-      name.startsWith('posts:tag:') ||
-      name.startsWith('posts:') ||
-      name.startsWith('me:posts') ||
-      name.startsWith('userPosts:') ||
-      name === 'myLikes'
-    ));
-
-    targets.forEach((nsName) => {
-      try {
-        const ns = cacheManager.namespace(nsName);
-        const keys = ns.keys?.() || [];
-
-        keys.forEach((key) => {
-          try {
-            ns.update(key, (list) => {
-              if (!Array.isArray(list)) return list;
-
-              list.forEach((post) => {
-                const postId = post?._id || post?.id;
-                if (postId && postIds.includes(postId)) {
-                  const status = getLikeStatus(postId);
-                  if (status) {
-                    post.votes = status.votes;
-                    post.isVoted = status.isVoted;
-                    post.likeIcon = status.likeIcon;
-                    result.updated += 1;
-                  }
-                }
-              });
-
-              return list;
-            });
-          } catch (_) {
-            result.errors.push(`update ${nsName}:${key} failed`);
-          }
-        });
-      } catch (_) {
-        result.errors.push(`namespace ${nsName} failed`);
-      }
-    });
-  } catch (error) {
-    result.errors.push(`sync failed: ${error.message}`);
-  }
-
-  return result;
+  return applyListStatuses(statuses);
 }
 
 function preloadFromPosts(posts) {

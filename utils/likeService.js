@@ -1,7 +1,6 @@
 // 点赞服务：封装 vote 云函数调用，统一缓存同步与错误提示。
 import { cloudCall } from './cloudCall.js';
 import likeIcon from './likeIcon.js';
-import cacheManager from '../cache/core/manager.js';
 import likeStatusCache from '../cache/stores/like-status.js';
 import { emitLikeChanged } from './events.js';
 
@@ -32,50 +31,6 @@ function createRollbackPayload({ votes, isLiked, icon }) {
         isLiked,
         likeIcon: icon
     };
-}
-
-// 尝试在 CacheManager 的相关命名空间中更新帖子点赞信息（局部键更新）
-function updatePostInCaches(postId, votes, isLiked, icon) {
-    try {
-        if (!postId) return;
-        const nsStats = cacheManager.getStats ? cacheManager.getStats() : {};
-        const nsNames = Object.keys(nsStats);
-        const targets = nsNames.filter((n) => (
-            n === 'posts:home' ||
-            n === 'posts:discover' ||
-            n === 'posts:list' ||
-            n.startsWith('posts:tag:') ||
-            n.startsWith('posts:') ||
-            n.startsWith('me:posts') ||
-            n.startsWith('userPosts:')
-        ));
-        targets.forEach((nsName) => {
-            try {
-                const ns = cacheManager.namespace(nsName);
-                const keys = (ns.keys && ns.keys()) || [];
-                keys.forEach((key) => {
-                    try {
-                        ns.update(key, (list) => {
-                            if (!Array.isArray(list)) return list;
-                            let changed = false;
-                            for (let i = 0; i < list.length; i += 1) {
-                                const p = list[i];
-                                if (p && (p._id === postId || p.id === postId)) {
-                                    p.votes = votes;
-                                    p.isVoted = isLiked;
-                                    p.likeIcon = icon;
-                                    changed = true;
-                                }
-                            }
-                            return changed ? list : list;
-                        });
-                    } catch (_) {}
-                });
-            } catch (_) {}
-        });
-    } catch (e) {
-        console.warn('[likeService] updatePostInCaches failed', e);
-    }
 }
 
 function showToast(message) {
@@ -202,13 +157,12 @@ async function togglePostLike(postId, options = {}) {
     const finalIcon = resolveLikeIcon(likeIconResolver, finalVotes, finalIsLiked);
 
     if (updateCache) {
-        updatePostInCaches(postId, finalVotes, finalIsLiked, finalIcon);
-        // 更新到统一的点赞状态缓存，供其他页面同步使用
-        likeStatusCache.updateLikeStatus(postId, finalVotes, finalIsLiked);
+        // 先同步本地状态，再通知读取缓存的页面。没有事件监听器时也能独立工作。
+        likeStatusCache.updateLikeStatus(postId, finalVotes, finalIsLiked, { syncLists: true, icon: finalIcon });
     }
 
     // 触发点赞变更事件，同步各页面的点赞状态
-    try { emitLikeChanged({ postId, votes: finalVotes, isLiked: finalIsLiked, pageTag }); } catch (_) {}
+    try { emitLikeChanged({ postId, votes: finalVotes, isLiked: finalIsLiked, pageTag, cacheSynced: updateCache }); } catch (_) {}
 
     return {
         success: true,

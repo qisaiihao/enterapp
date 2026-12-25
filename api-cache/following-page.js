@@ -17,7 +17,11 @@ export async function readFollowingPage(ns, poems, {
   const visited = 'visited:' + viewer;
   // 只有实际读过关注首页的账号才预取。预取本身不延长使用记录。
   if (preload && (!viewer || !firstPage || !ns.get(visited))) return;
-  const key = pagePrefix(page, pageSize) + (filterByUserId || '');
+  // 翻页沿用屏幕上最后一篇的位置，防止穿插的新帖改变下一页的起点，并隔离旧分页缓存。
+  const list = page > 0 && context && (poems ? context.postList : context.followingPostList);
+  const last = list && list[list.length - 1];
+  const cursor = last && last._id ? { id: last._id, createTime: last.createTime ?? null } : null;
+  const key = pagePrefix(page, pageSize) + (filterByUserId || '') + (cursor ? `:after:${cursor.id}` : '');
   if (forceRefresh && page === 0) ns.delete(key);
   const visible = data => ({ posts: filterExpiredPublicPosts(data.posts), hasMore: data.hasMore });
   const data = await ns.getOrFetch(key, async () => {
@@ -25,6 +29,7 @@ export async function readFollowingPage(ns, poems, {
     const version = ns.getVersion(key);
     const response = await withFeedTimeout(cloudCall('getFollowingPosts', {
       skip: page * pageSize, limit: pageSize, includeTotal: false,
+      ...(cursor ? { cursor } : {}),
       ...(poems ? { isPoem: true, isOriginal: true, excludeAnonymous: true } : {}),
       ...(filterByUserId ? { filterByUserId } : {})
     }, {
@@ -38,9 +43,9 @@ export async function readFollowingPage(ns, poems, {
     return { posts: result.posts || [], hasMore: result.hasMore === true };
   }, {
     ttlMs: poems ? 75000 : 60000, swrMs: 30000, onSource,
-    onBackgroundUpdate: onBackgroundUpdate && (next => {
+    onBackgroundUpdate: page === 0 && onBackgroundUpdate ? (next => {
       if (viewer === getOpenid()) return onBackgroundUpdate(visible(next));
-    })
+    }) : undefined
   });
   if (viewer !== getOpenid()) return { posts: [], hasMore: false };
   const result = visible(data);

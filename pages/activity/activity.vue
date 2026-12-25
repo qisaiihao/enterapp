@@ -20,6 +20,11 @@
           <text class="state-text">加载中...</text>
         </view>
 
+        <view v-else-if="loadFailed && activities.length === 0" class="state-box" @tap="refresh()">
+          <text class="state-title">活动加载失败</text>
+          <text class="state-subtitle">点击重试</text>
+        </view>
+
         <view v-else-if="activities.length === 0" class="state-box">
           <text class="state-title">暂无近期活动</text>
           <text class="state-subtitle">这里会展示进行中和近期结束的活动</text>
@@ -37,6 +42,9 @@
 
       <view v-if="loadingMore" class="footer-tip">
         <text>加载中...</text>
+      </view>
+      <view v-if="loadFailed && activities.length > 0" class="footer-tip" @tap="loadMore">
+        <text>加载失败，点击重试</text>
       </view>
       <view v-if="!hasMore && activities.length > 0" class="footer-tip">
         <text>没有更多活动了</text>
@@ -61,8 +69,8 @@ import TopBar from '@/components/top-bar/top-bar.vue';
 import ActivityCategoryBar from '@/components/activity/ActivityCategoryBar.vue';
 import ActivityNoticeCarousel from '@/components/activity/ActivityNoticeCarousel.vue';
 import ActivityPosterCard from '@/components/activity/ActivityPosterCard.vue';
-import { getActivityNotices, invalidateActivityNotices } from '@/api-cache/activity-notices.js';
-import { getRecentActivities, invalidateRecentActivities } from '@/api-cache/activities.js';
+import { getActivityNotices, peekActivityNotices, invalidateActivityNotices } from '@/api-cache/activity-notices.js';
+import { getRecentActivities, peekRecentActivities, invalidateRecentActivities } from '@/api-cache/activities.js';
 import { getWeeklyHomePreview } from '@/api-cache/weekly.js';
 import activityBadge from '@/cache/stores/activity-badge.js';
 import { openActivityNoticeLink } from '@/utils/activityNoticeLink.js';
@@ -89,6 +97,7 @@ export default {
       hasMore: true,
       loading: false,
       loadingMore: false,
+      loadFailed: false,
       activeCategory: '',
       isPageActive: true,
       noticeItems: [],
@@ -158,6 +167,8 @@ export default {
     this.isPageActive = false;
   },
   onUnload() {
+    this._activityRequest = null;
+    this._noticeRequest = null;
     if (this._viewportFillTimer) {
       clearTimeout(this._viewportFillTimer);
       this._viewportFillTimer = null;
@@ -184,13 +195,18 @@ export default {
       }
     },
     async refresh(fromPullDown = false) {
-      invalidateRecentActivities();
-      invalidateActivityNotices();
+      if (fromPullDown) {
+        invalidateRecentActivities();
+        invalidateActivityNotices();
+      } else {
+        // 先画出已准备的卡片。红点只查一条，仍由完整首批决定下一页。
+        this.activities = peekRecentActivities(this.pageSize);
+        this.noticeItems = peekActivityNotices();
+      }
       this.page = 0;
       this.hasMore = true;
-      this.activities = [];
-      this.fetchNotices(true);
-      await this.fetchActivities({ refresh: true, fromPullDown });
+      this.fetchNotices();
+      await this.fetchActivities({ fromPullDown });
     },
 
     areNoticesEqual(prevList = [], nextList = []) {
@@ -217,12 +233,15 @@ export default {
     },
 
     async fetchNotices(forceRefresh = false) {
+      const request = (this._noticeRequest || 0) + 1;
+      this._noticeRequest = request;
       try {
         const result = await getActivityNotices({
           limit: 6,
           context: this,
           forceRefresh
         });
+        if (request !== this._noticeRequest) return;
         const notices = Array.isArray(result && result.notices) ? result.notices : [];
         if (!this.areNoticesEqual(this.noticeItems, notices)) {
           this.noticeItems = notices;
@@ -284,14 +303,18 @@ export default {
 
     async loadMore() {
       if (!this.hasMore || this.loading || this.loadingMore) return;
-      await this.fetchActivities({ refresh: false, fromPullDown: false });
+      await this.fetchActivities();
     },
 
-    async fetchActivities({ refresh = false, fromPullDown = false } = {}) {
+    async fetchActivities({ fromPullDown = false } = {}) {
+      const request = (this._activityRequest || 0) + 1;
+      this._activityRequest = request;
+      this.loadFailed = false;
       const targetPage = this.page;
       const prevLength = Array.isArray(this.activities) ? this.activities.length : 0;
       if (targetPage === 0) {
         this.loading = true;
+        this.loadingMore = false;
       } else {
         this.loadingMore = true;
       }
@@ -301,10 +324,9 @@ export default {
         const result = await getRecentActivities({
           page: targetPage,
           pageSize: this.pageSize,
-          context: this,
-          forceRefresh: refresh && targetPage === 0
+          context: this
         });
-
+        if (request !== this._activityRequest) return;
         const list = Array.isArray(result.activities) ? result.activities : [];
         if (targetPage === 0) {
           this.activities = list;
@@ -319,19 +341,21 @@ export default {
         this.hasMore = typeof result.hasMore === 'boolean' ? result.hasMore : list.length === this.pageSize;
         this.page = targetPage + 1;
       } catch (error) {
+        if (request !== this._activityRequest) return;
+        this.loadFailed = true;
         console.error('[activity-list] 加载失败:', error);
         uni.showToast({
           title: '加载活动失败',
           icon: 'none'
         });
       } finally {
-        this.loading = false;
-        this.loadingMore = false;
-        if (fromPullDown) {
-          uni.stopPullDownRefresh();
-        }
-        if (this.hasMore && hadGrowth) {
-          this.scheduleViewportFillCheck({ resetCounter: targetPage === 0 });
+        if (request === this._activityRequest) {
+          this.loading = false;
+          this.loadingMore = false;
+          if (fromPullDown) uni.stopPullDownRefresh();
+          if (this.hasMore && hadGrowth) {
+            this.scheduleViewportFillCheck({ resetCounter: targetPage === 0 });
+          }
         }
       }
     },

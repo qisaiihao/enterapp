@@ -368,8 +368,8 @@ import AppActionSheet from '@/components/overlay/AppActionSheet.vue';
 import DeleteModal from '@/components/DeleteModal.vue';
 import ShareModal from '@/components/ShareModal.vue';
 import { captureFavoriteRead } from '@/cache/favorites.js';
-import { getMyPosts, getMyFavorites, invalidateMyFavorites, invalidateMyPosts, invalidateMyInfo, getMyInfo, getCachedMyProfile, getMyFollowerCount } from '@/api-cache/my.js';
-import { togglePostVisibility, deletePost as deletePostApi, saveDraft, getPostDetail, updateUserInfo, logout } from '@/api-cache/profile-actions.js';
+import { getMyPosts, getMyFavorites, invalidateMyFavorites, invalidateMyPosts, invalidateMyInfo, getMyInfo, getCachedMyProfile, getMyFollowerCount, isMyProfilePreloading } from '@/api-cache/my.js';
+import { togglePostVisibility, deletePost as deletePostApi, saveDraft, getPostDetail, logout } from '@/api-cache/profile-actions.js';
 import { getPortfolioFolders, notifyPortfolioUpdated, invalidatePortfolioCache, portfolioChangesPending } from '@/api-cache/portfolio.js';
 import { resetAllCachesOnAccountChange } from '@/utils/accountCacheReset.js';
 import { clearCachedAdminFlag } from '@/utils/admin.js';
@@ -377,13 +377,7 @@ import { navigateToUserProfile } from '@/utils/navigation.js';
 import { calculateAge } from '@/utils/ageCalculator.js';
 import { fetchTimelineData } from '@/utils/profileTimeline.js';
 import { checkLoginOrPrompt } from '@/utils/authHelper.js';
-import {
-  groupPostsByMonth as groupPostsByMonthUtil,
-  processPostsForTimeline as processPostsForTimelineUtil,
-  formatDateLabel as formatDateLabelUtil,
-  formatMonthLabel as formatMonthLabelUtil,
-  toggleMonthCollapse as toggleMonthCollapseUtil
-} from '@/utils/timeline.js';
+import { groupPostsByMonth as groupPostsByMonthUtil } from '@/utils/timeline.js';
 import { calcBookHeight as calcBookHeightUtil } from '@/utils/bookLayout.js';
 import { extractGrowthStats } from '@/utils/growthStats.js';
 import { formatRelativeTime } from '@/utils/time.js';
@@ -1543,21 +1537,6 @@ export default {
         handleBackgroundActionSheetCancel: function () {
             this.finishBackgroundActionSheet({ cancelled: true });
         },
-        // 处理匿名头像点击事件的函数
-        handleAnonymousAvatarClick(e) {
-            if (e && e.preventDefault) {
-                e.preventDefault();
-            }
-            if (e && e.stopPropagation) {
-                e.stopPropagation();
-            }
-            // 显示提示信息
-            uni.showToast({
-                title: '匿名用户无法查看主页',
-                icon: 'none'
-            });
-        },
-
         // 显示底部操作菜单
         showActionMenu: function (e) {
             const postId = e.currentTarget.dataset.postid;
@@ -2023,7 +2002,8 @@ export default {
                     this.fetchFollowCounts();
                     return true;
                 }
-                forceRefresh = true;
+                // 首次切入时，复用已在过渡动画中启动的请求。手动刷新仍会跳过它。
+                forceRefresh = !(reason === 'initial' && this.currentTab === 'posts' && isMyProfilePreloading(PAGE_SIZE));
             }
             this._profileRefreshUserId = userId;
             this._profileLoadedUserId = userId;
@@ -2618,37 +2598,6 @@ export default {
                 src: src,
                 dataset: e.currentTarget.dataset
             });
-        },
-
-        // 测试图片URL有效性
-        testImageUrls: function () {
-            console.log('=== 开始测试图片URL有效性 ===');
-            this.myPosts.forEach((post, index) => {
-                console.log(`帖子${index + 1} (${post._id}):`);
-                console.log('  - 标题:', post.title);
-                console.log('  - 作者头像:', post.authorAvatar);
-                console.log('  - 图片URLs:', post.imageUrls);
-                console.log('  - 原图URLs:', post.originalImageUrls);
-                if (post.imageUrls && post.imageUrls.length > 0) {
-                    post.imageUrls.forEach((url, imgIndex) => {
-                        console.log(`  - 图片${imgIndex + 1}:`, url);
-                        // 检查URL格式
-                        if (url && url.startsWith('http')) {
-                            console.log(`    ✅ 格式正确 (HTTP URL)`);
-                        } else if (url && url.startsWith('cloud://')) {
-                            console.log(`    ⚠️ 格式为cloud:// (需要转换)`);
-                        } else if (!url) {
-                            console.log(`    ❌ URL为空`);
-                        } else {
-                            console.log(`    ? 未知格式: ${url}`);
-                        }
-                    });
-                } else {
-                    console.log('  - 无图片');
-                }
-                console.log('---');
-            });
-            console.log('=== 图片URL测试完成 ===');
         },
 
         // 切换侧边栏显示/隐藏（宽屏分栏模式下切换名片卡下方内联按钮区展开/收起）

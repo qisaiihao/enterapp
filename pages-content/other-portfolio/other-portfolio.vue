@@ -200,7 +200,7 @@ import { previewImage } from '../../utils/imagePreview.js';
 import { togglePostLike } from '../../utils/likeService.js';
 import likeIcon from '../../utils/likeIcon.js';
 import { attachPoemDisplayFields } from '../../utils/poemDisplay.js';
-import { syncLikeStatusForPosts, getLatestLikeStatus } from '../../utils/likeStatusSync.js';
+import { getLatestLikeStatus } from '../../utils/likeStatusSync.js';
 // Temporary placeholder for hydrateTempUrls
 const hydrateTempUrls = async (posts) => posts;
 
@@ -632,25 +632,17 @@ export default {
     syncLikeStatusFromCache() {
       try {
         const list = Array.isArray(this.postList) ? this.postList : [];
-        const ids = list.map(p => p && p._id).filter(Boolean);
-        if (!ids.length) return;
-        try { 
-          syncLikeStatusForPosts(ids); 
-        } catch (_) {}
-        let changed = false;
-        const next = list.slice();
-        for (let i = 0; i < next.length; i += 1) {
-          const p = next[i]; 
+        let next;
+        for (let i = 0; i < list.length; i += 1) {
+          const p = list[i];
           if (!p || !p._id) continue;
           const s = getLatestLikeStatus(p._id);
           if (s && ((p.votes || 0) !== s.votes || !!p.isVoted !== !!s.isVoted)) {
-            p.votes = s.votes; 
-            p.isVoted = s.isVoted; 
-            p.likeIcon = likeIcon.getLikeIcon(s.votes, s.isVoted);
-            changed = true;
+            if (!next) next = list.slice();
+            next[i] = { ...p, votes: s.votes, isVoted: s.isVoted, likeIcon: likeIcon.getLikeIcon(s.votes, s.isVoted) };
           }
         }
-        if (changed) this.postList = next;
+        if (next) this.postList = next;
       } catch (err) { 
         console.warn('[other-portfolio] syncLikeStatusFromCache failed', err); 
       }

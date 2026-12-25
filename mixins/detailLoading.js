@@ -7,6 +7,7 @@ import { processComments, mergeCommentUiState, findComment } from '@/utils/comme
 import likeIcon from '@/utils/likeIcon.js';
 
 const SKELETON_DELAY = 180;
+const COMMENT_PAGE_SIZE = 30;
 
 function current(vm, load) {
   return vm._detailLoad === load && (!load.user || load.user === getOpenid());
@@ -22,14 +23,35 @@ function clearPage(vm, load, error) {
   if (unavailable(error)) invalidatePostDetail(load.id);
   vm.setData({
     post: null, comments: [], failedComments: [], commentCount: 0, isLoading: false, isCommentLoading: false,
+    hasMoreComments: false, loadingMoreComments: false, moreCommentsFailed: false,
     isOwnPost: false, showFollowButton: false, isInputExpanded: false,
     showPostActionSheet: false, showCommentActionSheet: false, showShareModal: false
   });
   uni.showToast({ title: unavailable(error) ? '该作品目前不可见' : '帖子加载失败', icon: 'none' });
 }
 
+function anonymousChanged(post, page) {
+  return post && typeof page?.postIsAnonymous === 'boolean' && page.postIsAnonymous !== !!post.isAnonymous;
+}
+
+function resetChangedPost(vm, load) {
+  invalidatePostDetail(load.id);
+  clearPage(vm, load, { code: 'POST_CHANGED' });
+}
+
 function renderComments(vm, load, result) {
   const comments = mergeCommentUiState(processComments(result.comments), vm.comments);
+  // 仅展示预览时也能发送。补查的首屏按最早时间分页，保留这一轮已确认的本人发言。
+  if (result.hasMore && load.sent?.size) {
+    const roots = new Map(comments.map(row => [row._id, row]));
+    for (const old of vm.comments) {
+      const root = roots.get(old._id);
+      const replies = (old.replies || []).filter(r => load.sent.has(r._id) &&
+        !root?.replies?.some(item => item._id === r._id));
+      if (root) root.replies = (root.replies || []).concat(replies);
+      else if (replies.length || load.sent.has(old._id)) comments.push({ ...old, replies });
+    }
+  }
   // 预览已可交互，保留请求发出后用户改动过的点赞和回复展开状态。
   for (const id of load.changedLikes) {
     const old = findComment(vm.comments, id).comment;
@@ -39,9 +61,56 @@ function renderComments(vm, load, result) {
   vm.setData({
     comments,
     commentCount: result.commentCount ?? comments.length,
+    hasMoreComments: !!load.cursor,
     isCommentLoading: false,
     commentLoadFailed: false
   });
+}
+
+function byTime(a, b) {
+  return new Date(a.createTime) - new Date(b.createTime) || (a._id < b._id ? -1 : a._id > b._id ? 1 : 0);
+}
+
+// 翻页时保留已交互的行。刚发送成功的评论可能比本批更晚，也可能已经在本批中。
+function appendPage(vm, load, result) {
+  const roots = new Map(vm.comments.map(row => [row._id, row]));
+  const replies = load.detached.concat(processComments(result.detachedReplies || []));
+  for (const row of processComments(result.comments)) {
+    if (!roots.has(row._id)) roots.set(row._id, { ...row, replies: [] });
+    replies.push(...(row.replies || []));
+  }
+  const waiting = [];
+  const changed = new Map();
+  for (const reply of replies) {
+    const parent = roots.get(reply.parentId);
+    if (!parent) {
+      waiting.push(reply);
+      continue;
+    }
+    if (!changed.has(parent)) changed.set(parent, new Map((parent.replies || []).map(r => [r._id, r])));
+    const children = changed.get(parent);
+    if (!children.has(reply._id)) children.set(reply._id, reply);
+  }
+  for (const [parent, children] of changed) {
+    roots.set(parent._id, { ...parent, replies: [...children.values()].sort(byTime) });
+  }
+  // 同一毫秒内回复 ID 可能排在主评之前，等主评到达再挂载。
+  load.detached = result.hasMore ? waiting : [];
+  load.cursor = result.nextCursor;
+  vm.setData({
+    comments: [...roots.values()].sort(byTime),
+    commentCount: result.commentCount ?? vm.commentCount,
+    hasMoreComments: !!load.cursor
+  });
+}
+
+async function readPage(id, cursor) {
+  const result = await getComments(id, { silent: true, pageSize: COMMENT_PAGE_SIZE, cursor });
+  if (!Array.isArray(result?.comments) || (result.hasMore && (!result.nextCursor?.id ||
+      result.nextCursor.id === cursor?.id || result.nextCursor.postId !== id))) {
+    throw new Error('Invalid comment page');
+  }
+  return result;
 }
 
 function showCachedComments(vm, load, post) {
@@ -53,6 +122,7 @@ function showCachedComments(vm, load, post) {
 }
 
 function renderPost(vm, load, rawPost, count) {
+  if (anonymousChanged(rawPost, load.full?.result)) return resetChangedPost(vm, load);
   const post = { ...rawPost, formattedCreateTime: vm.formatTime(rawPost.createTime) };
   if (vm.post && (load.voteChanged || vm.votingInProgress)) {
     post.votes = vm.post.votes;
@@ -92,7 +162,8 @@ export default {
       this.cancelDetailLoad();
       const load = { id, user: getOpenid(), changedLikes: new Set(), revision: 0 };
       this._detailLoad = load;
-      this.setData({ showLoadSkeleton: false, commentLoadFailed: false, isCommentLoading: true });
+      this.setData({ showLoadSkeleton: false, commentLoadFailed: false, isCommentLoading: true,
+        hasMoreComments: false, loadingMoreComments: false, moreCommentsFailed: false });
       const preview = takePostPreview(id);
       if (preview) renderPost(this, load, preview, preview.commentCount);
       // 点击时预取可能还在途中。只读已提交的缓存，不能用迟到的首评覆盖完整列表。
@@ -140,7 +211,7 @@ export default {
         this.getComments(id);
       }
       renderPost(this, load, post, detail.commentCount ?? post.commentCount);
-      this.prepareFollowState(post._openid);
+      if (current(this, load)) this.prepareFollowState(post._openid);
     },
 
     async getComments(id) {
@@ -154,11 +225,14 @@ export default {
       const revision = ++load.revision;
       const save = beginCommentRefresh(id);
       load.full = null;
-      this.commentLoadFailed = false;
+      load.cursor = null;
+      this.setData({ commentLoadFailed: false, hasMoreComments: false, loadingMoreComments: false, moreCommentsFailed: false });
       try {
-        const result = await getComments(id, { silent: true });
-        if (!Array.isArray(result?.comments)) throw new Error('Invalid comments');
+        const result = await readPage(id);
         if (!current(this, load) || revision !== load.revision) return;
+        if (anonymousChanged(this.post, result)) return resetChangedPost(this, load);
+        load.detached = processComments(result.detachedReplies || []);
+        load.cursor = result.nextCursor;
         load.full = { result, save, rendered: !!this.post };
         if (this.post) renderComments(this, load, result);
         if (load.confirmed) save(this.post, result);
@@ -167,6 +241,30 @@ export default {
         if (unavailable(error)) return clearPage(this, load, error);
         if (revision !== load.revision) return;
         this.setData({ isCommentLoading: false, commentLoadFailed: true });
+      }
+    },
+
+    async loadMoreComments() {
+      const load = this._detailLoad;
+      if (!load?.cursor || !current(this, load) || this.loadingMoreComments) return;
+      if (load.writes) {
+        load.writes.more = true;
+        return;
+      }
+      const revision = load.revision;
+      this.setData({ loadingMoreComments: true, moreCommentsFailed: false });
+      try {
+        const result = await readPage(load.id, load.cursor);
+        if (!current(this, load) || revision !== load.revision) return;
+        if (anonymousChanged(this.post, result)) return resetChangedPost(this, load);
+        appendPage(this, load, result);
+      } catch (error) {
+        if (!current(this, load)) return;
+        if (unavailable(error)) return clearPage(this, load, error);
+        if (revision !== load.revision) return;
+        this.moreCommentsFailed = true;
+      } finally {
+        if (current(this, load) && revision === load.revision) this.loadingMoreComments = false;
       }
     }
   }

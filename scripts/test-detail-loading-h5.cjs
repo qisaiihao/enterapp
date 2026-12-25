@@ -44,6 +44,7 @@ async function main() {
           return { result: { success: true, previews: [{ postId: post._id, comments: [comment], commentCount: 2 }] } };
         }
         if (name === 'getPostDetail' || name === 'getComments') {
+          if (name === 'getComments') state.cursor = data.cursor;
           const result = await new Promise(resolve => { state.pending[name] = resolve; });
           delete state.pending[name];
           return { result };
@@ -66,12 +67,25 @@ async function main() {
     assert.equal(await page.$('.post-detail-page .skeleton-animate'), null);
     await page.evaluate(() => {
       const { pending, comment } = detailTest;
-      pending.getComments({ success: true, comments: [{ ...comment, replies: [{ ...comment, _id: 'reply', content: '完整回复' }] }], commentCount: 2 });
+      pending.getComments({ success: true, comments: [{ ...comment, replies: [{ ...comment, _id: 'reply', content: '完整回复' }] }],
+        commentCount: 4, hasMore: true, nextCursor: { postId: 'sample', id: 'reply', createTime: comment.createTime } });
     });
     await page.waitForSelector('.post-detail-page .reply-content', { visible: true });
     assert.match(await text(), /完整回复/);
     await page.evaluate(() => detailTest.pending.getPostDetail({ success: true, post: { ...detailTest.post, content: '服务端更新' } }));
     await page.waitForFunction(() => document.querySelector('.post-detail-page').innerText.includes('服务端更新'));
+    const more = '.post-detail-page .detail-retry';
+    await page.waitForSelector(more, { visible: true });
+    await page.click(more);
+    await page.waitForFunction(() => detailTest.pending.getComments && detailTest.cursor?.id === 'reply');
+    await page.evaluate(() => {
+      const { pending, comment } = detailTest;
+      pending.getComments({ success: true, comments: [{ ...comment, _id: 'second', content: '下一页主评', replies: [] }],
+        commentCount: 4, detachedReplies: [{ ...comment, _id: 'reply2', content: '跨页回复', parentId: 'first' }], hasMore: false });
+    });
+    await page.waitForSelector(more, { hidden: true });
+    assert.match(await text(), /下一页主评/);
+    assert.match(await text(), /跨页回复/);
     await page.evaluate(() => new Promise(resolve => uni.navigateBack({ success: resolve })));
     await page.waitForSelector('.post-detail-page', { hidden: true });
     await page.click('.post-item-wrapper .comment-count');

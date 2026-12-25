@@ -240,7 +240,7 @@
     },
     {
       "name": "deletePost",
-      "timeout": 3,
+      "timeout": 30,
       "memory": 128,
       "handler": "index.main",
       "root": "./functions/deletePost",
@@ -327,6 +327,17 @@
       "runtime": "Nodejs16.13",
       "handler": "index.main",
       "root": "./functions/updateUserProfile",
+      "installDependency": true,
+      "params": {}
+    },
+    {
+      "name": "auditPostRelations",
+      "timeout": 60,
+      "memory": 256,
+      "triggers": [{ "name": "post-relations-audit", "type": "timer", "config": "0 20 4 * * * *" }],
+      "runtime": "Nodejs20.19",
+      "handler": "index.main",
+      "root": "./functions/auditPostRelations",
       "installDependency": true,
       "params": {}
     },
@@ -467,7 +478,7 @@
             {
               "name": "deleteComment",
               "root": "./functions/deleteComment",
-              "timeout": 3,
+              "timeout": 30,
               "memory": 128
             },
             {
@@ -491,7 +502,7 @@
             {
               "name": "deletePost",
               "root": "./functions/deletePost",
-              "timeout": 3,
+              "timeout": 30,
               "memory": 128
             },
             {
@@ -909,6 +920,15 @@
               "timeout": 3,
               "memory": 128,
               "runtime": "Nodejs16.13",
+              "installDependency": true
+            },
+            {
+              "name": "auditPostRelations",
+              "root": "./functions/auditPostRelations",
+              "timeout": 60,
+              "memory": 256,
+              "triggers": [{ "name": "post-relations-audit", "type": "timer", "config": "0 20 4 * * * *" }],
+              "runtime": "Nodejs20.19",
               "installDependency": true
             },
             {

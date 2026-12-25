@@ -380,8 +380,7 @@
 <script>
 import { getUserProfileFirstPage, getUserTimelinePage, getUserPosts, getUserPortfolios, getUserFavorites, invalidateUserInfo, invalidateUserPosts, invalidateUserPortfolios, invalidateUserFavorites } from '@/api-cache/user-profile.js';
 import { hydrateTempUrls, warmTempUrlsFromPosts } from '../../_utils/hydrate-temp-urls';
-import { groupPostsByMonth, processPostsForTimeline, formatMonthLabel, formatDateLabel, toggleMonthCollapse } from '@/utils/timeline.js';
-import { calcBookHeight, calcShelfLineWidth } from '@/utils/bookLayout.js';
+import { groupPostsByMonth, processPostsForTimeline } from '@/utils/timeline.js';
 import { extractGrowthStats } from '@/utils/growthStats.js';
 import skeleton from '@/components/skeleton/skeleton';
 import TimelineView from '@/components/TimelineView.vue';
@@ -399,7 +398,7 @@ import avatarCache from '../../cache/stores/avatar.js';
 import followInteraction from '@/mixins/followInteraction.js';
 import { previewImage } from '../../utils/imagePreview.js';
 import favoriteRefresh from '@/mixins/favoriteRefresh.js';
-import { captureFavoriteRead } from '@/cache/favorites.js';
+import { captureFavoriteRead, captureFavoriteSession } from '@/cache/favorites.js';
 import postGalleryMixin from '../../mixins/postGallery.js';
 import fileUrlCache from '../../_utils/file-url-cache.js';
 const PAGE_SIZE = 5;
@@ -955,10 +954,27 @@ export default {
             }
             return Promise.all(pending);
         },
+        // 首屏和分页先显示正文。下一页不会让上一页的图片请求失效，刷新、换人或卸载会。
+        hydrateUserPostImages(start, session) {
+            const token = this.activeLoadToken;
+            const targetUserId = this.targetUserId;
+            const rows = this.userPosts.slice(start);
+            hydrateTempUrls(rows, {
+                currentPost: (row, index) => {
+                    if (this.activeLoadToken !== token || this.targetUserId !== targetUserId || !session.isCurrent()) {
+                        return null;
+                    }
+                    // 点赞等操作可能已替换卡片，只在当前卡片上补齐仍对应原文件的字段。
+                    const current = this.userPosts[start + index];
+                    return current && current._id === row._id ? current : null;
+                }
+            }).catch(() => {});
+        },
         // 加载用户信息和帖子
         loadUserProfile: function (cb) {
             this.cancelChildContentRequests();
             const request = this.beginGuardedRequest('activeLoadToken');
+            const session = captureFavoriteSession();
             this.setData({
                 isLoading: true,
                 portfolioLoading: false,
@@ -970,20 +986,11 @@ export default {
             let profileLoaded = false;
             return getUserProfileFirstPage({
                 userId: request.targetUserId, pageSize: this.PAGE_SIZE, context: this
-            }).then(async ([userInfo, posts]) => {
-                if (!this.isGuardedRequestCurrent('activeLoadToken', request)) {
+            }).then(([userInfo, posts]) => {
+                if (!this.isGuardedRequestCurrent('activeLoadToken', request) || !session.isCurrent()) {
                     return;
                 }
                 userInfo.appBackgroundMode = normalizeAppBackgroundMode(userInfo.appBackgroundMode, userInfo.appBackgroundUrl);
-                posts.forEach((post) => { if (post.createTime) post.formattedCreateTime = this.formatTime(post.createTime); });
-
-                // 处理cloud://协议的URL转换
-                posts = await hydrateTempUrls(posts);
-                if (!this.isGuardedRequestCurrent('activeLoadToken', request)) {
-                    return;
-                }
-                warmTempUrlsFromPosts(posts);
-
                 posts = this.formatPostsForDisplay(posts, userInfo, request.targetUserId);
                 const growthStats = extractGrowthStats(userInfo, posts);
                 this.setData({
@@ -995,13 +1002,14 @@ export default {
                     postsHasEverLoaded: true
                 });
                 profileLoaded = true;
+                this.hydrateUserPostImages(0, session);
                 avatarCache.updateUserAvatar(request.targetUserId, userInfo);
                 this.prepareFollowStateWithCache();
                 this.prepareBlockState();
                 this.fetchFollowCounts();
                 this.setUserProfileNavigationTitle(userInfo.nickName || '用户主页');
             }).catch((err) => {
-                if (!this.isGuardedRequestCurrent('activeLoadToken', request)) {
+                if (!this.isGuardedRequestCurrent('activeLoadToken', request) || !session.isCurrent()) {
                     return;
                 }
                 uni.showToast({ title: '网络异常，请稍后重试', icon: 'none' });
@@ -1026,28 +1034,21 @@ export default {
             if (this.isLoading) return;
             const { page, PAGE_SIZE } = this;
             const request = this.beginGuardedRequest('postsLoadToken');
+            const session = captureFavoriteSession();
             // 只在首次加载时显示全屏加载状态，触底加载时不显示
             if (page === 0) {
                 this.setData({ isLoading: true });
             }
-            getUserPosts({ userId: request.targetUserId, page, pageSize: PAGE_SIZE, context: this })
-                .then(async (posts) => {
-                    if (!this.isGuardedRequestCurrent('postsLoadToken', request)) {
+            return getUserPosts({ userId: request.targetUserId, page, pageSize: PAGE_SIZE, context: this })
+                .then((posts) => {
+                    if (!this.isGuardedRequestCurrent('postsLoadToken', request) || !session.isCurrent()) {
                         return;
                     }
-                    posts.forEach((post) => { if (post.createTime) post.formattedCreateTime = this.formatTime(post.createTime); });
-                    
-                    // 处理cloud://协议的URL转换
-                    posts = await hydrateTempUrls(posts);
-                    if (!this.isGuardedRequestCurrent('postsLoadToken', request)) {
-                        return;
-                    }
-                    warmTempUrlsFromPosts(posts);
-                    
                     // 处理分页数据，避免重复
                     posts = this.formatPostsForDisplay(posts, this.userInfo, request.targetUserId);
                     const existingIds = new Set(this.userPosts.map(p => p._id));
                     const uniqueNewList = posts.filter(p => p && p._id && !existingIds.has(p._id));
+                    const start = this.userPosts.length;
                     const newPosts = this.userPosts.concat(uniqueNewList);
                     this.setData({
                         userPosts: newPosts,
@@ -1055,6 +1056,7 @@ export default {
                         hasMore: posts.length === PAGE_SIZE,
                         growthStats: extractGrowthStats(this.userInfo, newPosts)
                     });
+                    this.hydrateUserPostImages(start, session);
                 })
                 .catch((err) => {
                     if (this.isGuardedRequestCurrent('postsLoadToken', request)) {

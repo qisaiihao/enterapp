@@ -1,35 +1,22 @@
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-const { parse } = require('@babel/parser');
-const root = path.resolve(__dirname, '..');
+const { load: loadModule } = require('./test-splash-startup.cjs');
 
-function loadModule(file, globals, names) {
-  let source = fs.readFileSync(path.join(root, file), 'utf8');
-  for (const node of parse(source, { sourceType: 'module' }).program.body.reverse()) {
-    if (node.type === 'ImportDeclaration') source = source.slice(0, node.start) + source.slice(node.end);
-    else if (node.type === 'ExportNamedDeclaration') source = source.slice(0, node.start) + source.slice(node.declaration.start);
-  }
-  source += '\nmodule.exports = {' + names.join(',') + '};';
-  const context = { module: { exports: {} }, console, ...globals };
-  vm.runInNewContext(source, context, { filename: file });
-  return context.module.exports;
-}
 async function main() {
   let actor = 'alice';
   const calls = [];
   let transportFailure = null;
   let loginPrompts = 0;
   let respond = async () => ({ result: { success: true } });
-  const api = loadModule('api-cache/societies.js', {
+  const dependencies = {
+    cacheManager: loadModule('cache/core/manager.js'),
     uni: { getStorageSync: () => null, setStorageSync() {}, removeStorageSync() {} },
     getCurrentUserId: () => actor,
     requireLogin: async () => { loginPrompts++; return true; },
     cloudCall: async (name, payload, options) => { calls.push({ name, payload, options }); if (transportFailure) { const failure = transportFailure; transportFailure = null; throw failure; } return respond(); },
     unwrapResult(response) { if (!response.result.success) throw Object.assign(new Error(response.result.message), { result: response.result }); return response.result; },
     fileUrlCache: { getTempUrls: async () => ({}) }, hydrateTempUrls: async () => {}
-  }, ['societyRequest']);
+  };
+  const api = loadModule('api-cache/societies.js', dependencies, ['societyRequest']);
 
   await api.societyRequest('myApplication');
   assert.equal(calls.at(-1).payload.societyToken, undefined, 'no secondary credential is sent');
@@ -50,6 +37,12 @@ async function main() {
   assert.equal(loginPrompts, 1, 'a request without a logged-in account prompts login');
   await Promise.all([api.societyRequest('myApplication').catch(() => {}), api.societyRequest('mine').catch(() => {})]);
   assert.equal(loginPrompts, 2, 'parallel failures share one login prompt');
+  const publish = loadModule('api-cache/societies.js', dependencies, ['societyRequest']);
+  await Promise.all([
+    assert.rejects(api.societyRequest('mine'), { code: 'AUTH_REQUIRED' }),
+    assert.rejects(publish.societyRequest('submitWork'), { code: 'AUTH_REQUIRED' })
+  ]);
+  assert.equal(loginPrompts, 3, 'community and publish subpackages share the same pending login prompt');
 
   let reviews = 0;
   respond = async () => ++reviews === 1

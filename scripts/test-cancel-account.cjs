@@ -513,6 +513,7 @@ async function testSettingsFlow() {
   let cancelError = null;
   let pendingCancel = null;
   const page = loadVue('pages/settings/settings.vue', {
+    replayCommunity: () => {},
     versionName: '1.0.0',
     READ_FONT_LEVELS: { normal: { label: '标准' } },
     READ_FONT_LEVEL_NAMES: ['normal'],

@@ -140,7 +140,7 @@ async function main() {
     const add = load('pages-publish/add/add.vue', globals);
     const preview = load('pages-publish/preview/preview.vue', globals);
     const loadedBlocks = add.methods.buildDefaultBlocks({ content, poemFontSize: 18, poemTextStyles: spans });
-    const switched = { blocks: loadedBlocks, setData(data) { Object.assign(this, data); }, updatePlaceholder() {}, checkCanPublish() {}, scheduleWorkingDraftSave() {} };
+    const switched = { blocks: loadedBlocks, setData(data) { Object.assign(this, data); }, updatePlaceholder() {}, checkCanPublish() {}, scheduleWorkingDraftSave() {}, offerPractice() {} };
     add.methods.onModeSelect.call(switched, { mode: 'discussion', isOriginal: false });
     assert.deepEqual(plain(switched.poemTextStyles), spans, 'Switching a restored post to discussion retains its text formatting');
     const editor = { ...add.data(), publishMode: 'poem', isOriginal: true, content,

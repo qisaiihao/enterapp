@@ -1,4 +1,3 @@
-// pages/add/addPure.js
 // 把与界面无关的纯函数集中到这里，便于复用与单测
 import { remapPoemTextStyles } from '@/utils/poemTypography.js';
 
@@ -174,13 +173,29 @@ export function seriesBlocksToContent(blocks = []) {
 }
 
 /**
- * 根据高光行内容反推在原行数组中的索引
+ * 检查是否可以发布
+ * @param {Object} data - 数据对象
+ * @param {string} data.content - 内容
+ * @param {Array} data.images - 图片列表
+ * @param {string} data.publishMode - 发布模式
+ * @param {boolean} data.isOriginal - 是否原创
+ * @param {string} data.author - 作者
+ * @returns {boolean} 是否可以发布
  */
-export function deriveHighlightIndices(lines = [], highlightLines = []) {
-    const indices = [];
-    (highlightLines || []).forEach(hl => {
-        const idx = (lines || []).findIndex(line => (line || '').trim() === (hl || '').trim());
-        if (idx >= 0) indices.push(idx);
+export function canPublish(data) {
+    const hasImages = data.images && data.images.length > 0;
+    const hasSeriesBlocks = data.isSeries && Array.isArray(data.seriesBlocks) && data.seriesBlocks.some(b => {
+        if (!b) return false;
+        return (b.content && b.content.trim()) || (b.subtitle && b.subtitle.trim());
     });
-    return indices;
+    const hasContent = (data.content && data.content.trim()) || hasSeriesBlocks;
+    let canPublish = hasImages || hasContent;
+
+    // 如果是非原创诗歌，必须填写作者
+    if ((data.publishMode === 'poem' || data.isSeries) && !data.isOriginal) {
+        const hasAuthor = data.author && data.author.trim();
+        canPublish = canPublish && hasAuthor;
+    }
+
+    return canPublish;
 }

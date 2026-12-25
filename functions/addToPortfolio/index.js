@@ -1,27 +1,11 @@
+const { createPostsDatabase, withPostResponse } = require('./_lib/posts');
 const cloud = require('wx-server-sdk');
 
 cloud.init({
   env: cloud.DYNAMIC_CURRENT_ENV
 });
 
-const db = cloud.database();
-
-async function syncFolderCount(folderId) {
-  if (!folderId) return;
-
-  const countResult = await db.collection('portfolio_items').where({
-    folderId
-  }).count();
-  const exactCount = Number(countResult.total) || 0;
-
-  await db.collection('portfolio_folders').doc(folderId).update({
-    data: {
-      itemCount: exactCount,
-      postCount: exactCount,
-      updateTime: new Date()
-    }
-  });
-}
+const db = createPostsDatabase(cloud.database({ throwOnNotFound: false }));
 
 exports.main = async (event) => {
   const wxContext = cloud.getWXContext();
@@ -44,35 +28,31 @@ exports.main = async (event) => {
       };
     }
 
-    const existingPortfolio = await db.collection('portfolio_items').where({
-      _openid: openid,
-      postId,
-      folderId
-    }).get();
-
-    if (existingPortfolio.data.length > 0) {
-      return {
-        success: false,
-        message: '已经添加过了'
-      };
-    }
-
-    const result = await db.collection('portfolio_items').add({
-      data: {
-        _openid: openid,
-        postId,
-        folderId,
-        createTime: new Date()
+    return await db.runTransaction(async tx => {
+      const { data: post } = await tx.collection('posts').doc(postId).get();
+      if (!post || post.isDeleted) {
+        return { success: false, code: 'POST_NOT_FOUND', message: '帖子不存在' };
       }
+      const folderRef = tx.collection('portfolio_folders').doc(folderId);
+      const { data: folder } = await folderRef.get();
+      if (!folder || folder._openid !== openid) {
+        return { success: false, code: 'FOLDER_NOT_FOUND', message: '作品集不存在' };
+      }
+
+      // 旧 SDK 的事务不支持 where。先读文件夹，冲突重试时重新查重、核算条目数。
+      const items = db.collection('portfolio_items');
+      const existing = await items.where({ _openid: openid, postId, folderId }).limit(1).get();
+      if (existing.data.length) return { success: false, message: '已经添加过了' };
+      const count = await items.where({ folderId }).count();
+      const exactCount = Number(count.total) + 1;
+
+      const now = new Date();
+      const result = await tx.collection('portfolio_items').add({
+        data: { _openid: openid, postId, folderId, createTime: now }
+      });
+      await folderRef.update({ data: { itemCount: exactCount, postCount: exactCount, updateTime: now } });
+      return { success: true, portfolioId: result._id, message: '添加到作品集成功' };
     });
-
-    await syncFolderCount(folderId);
-
-    return {
-      success: true,
-      portfolioId: result._id,
-      message: '添加到作品集成功'
-    };
   } catch (error) {
     console.error('添加到作品集失败:', error);
     return {
@@ -82,3 +62,5 @@ exports.main = async (event) => {
     };
   }
 };
+
+exports.main = withPostResponse(exports.main);

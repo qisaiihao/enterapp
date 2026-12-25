@@ -125,8 +125,6 @@ import { resolveUserAvatar } from '@/utils/defaultAvatar.js';
 import { uploadFileCompat } from '@/utils/upload-compat.js';
 import { readFileAsBase64 } from '@/utils/fileReader.js';
 
-const app = getApp();
-
 export default {
     components: { AppMotion },
     data() {

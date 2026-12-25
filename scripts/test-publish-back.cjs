@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { parse } = require('@babel/parser');
+const { deferred, drain } = require('./test-splash-startup.cjs');
 process.env.NODE_ENV = 'production';
 const { createRenderer, h, nextTick } = require('vue');
 
@@ -13,6 +14,7 @@ let instance;
 let navigations = 0;
 let intercepted = 0;
 let saveRequests = 0;
+let workingDraftWrites = 0;
 let finishSave;
 let failSave;
 let savedDraft;
@@ -23,6 +25,12 @@ const plus = { os: { name: 'iOS' } };
 const lifecycleEvents = [];
 const navigationEvents = [];
 const callbackErrors = [];
+const postRequests = [];
+function requestPost(data, editingPostId = '') {
+  const request = deferred();
+  postRequests.push({ ...request, data, editingPostId });
+  return request.promise;
+}
 const copy = value => JSON.parse(JSON.stringify(value));
 const draftKeys = ['publish_working_draft_v1', 'publish_draft', 'editing_draft', 'preview_post'];
 const uni = {
@@ -33,7 +41,10 @@ const uni = {
   offKeyboardHeightChange: listener => keyboardListeners.delete(listener),
   getStorageSync: key => storage.get(key),
   // Real uni-app storage serializes the value rather than retaining Vue proxies.
-  setStorageSync: (key, value) => storage.set(key, copy(value)),
+  setStorageSync(key, value) {
+    if (key === 'publish_working_draft_v1') workingDraftWrites += 1;
+    storage.set(key, copy(value));
+  },
   removeStorageSync: key => storage.delete(key),
   navigateBack(options = {}) {
     // App/H5 call onBackPress synchronously, including navigation from modal callbacks.
@@ -115,6 +126,11 @@ function component(file) {
     colorPalettes: [], poemLines: [], tagCategories: [], module: { exports: {} },
     attachPoemDisplayFields: post => post,
     getRecentActivities: () => Promise.resolve({ activities: [] }),
+    getOpenid: () => 'test-user',
+    contentAudit: data => requestPost(data),
+    updatePostContent: (id, { data }) => requestPost(data, id),
+    getMountainPoems: async () => [{ author: '已知作者' }],
+    checkDuplicatePoemApi: async () => ({ isDuplicate: true, duplicateCount: 1 }),
     saveDraftApi(data) {
       saveRequests += 1;
       savedDraft = copy(data);
@@ -168,8 +184,9 @@ function exitPages(count) {
 }
 function mount(state = {}, { preserveStorage = false } = {}) {
   if (!preserveStorage) {
-    navigations = intercepted = saveRequests = 0;
+    navigations = intercepted = saveRequests = workingDraftWrites = 0;
     callbackErrors.length = 0;
+    postRequests.length = 0;
     lifecycleEvents.length = 0;
     navigationEvents.length = 0;
     savedDraft = null;
@@ -344,6 +361,69 @@ async function checkPublished(label, state, { fromPreview = true, redirectToPost
   assertReopensEmpty(app, label, { isActivityMode: !!state.isActivityMode, activityId: state.activityId || '' });
 }
 
+async function checkForegroundPublish({ image = false, edit = false, duplicate = false } = {}) {
+  const editingPostId = edit ? 'existing-post' : '';
+  const { app } = mount(richState({
+    publishMode: duplicate ? 'poem' : 'normal', isOriginal: false,
+    isEditMode: edit, editingPostId,
+    imageList: image ? [{ compressedPath: 'preview.jpg' }] : []
+  }));
+  instance.goToPreview();
+  const uploads = [], failures = [];
+  let modal;
+  const release = overlays.registerOverlayHost(previewInstance, request => { modal = request; });
+  previewInstance.uploadFile = () => {
+    const upload = deferred();
+    uploads.push(upload);
+    return upload.promise;
+  };
+  previewInstance.publishFail = error => failures.push(error.message);
+  const tap = async () => { previewInstance.goToPublish(); await drain(); };
+  await tap();
+  if (duplicate) {
+    assert.equal(modal?.options.title, '发现重复诗歌');
+    overlays.answerOverlay(previewInstance, modal, 'cancel');
+    await drain();
+    assert.equal(postRequests.length, 0, 'cancelling the duplicate prompt does not submit');
+    await tap();
+    assert.equal(modal?.options.title, '发现重复诗歌');
+    overlays.answerOverlay(previewInstance, modal, 'confirm');
+    await drain();
+  }
+  if (image) {
+    await tap();
+    assert.equal(uploads.length, 1, 'tapping during upload starts no second upload');
+    assert.equal(postRequests.length, 0);
+    uploads[0].reject(new Error('upload offline'));
+    await drain();
+    assert.deepEqual(failures, ['upload offline']);
+    await tap();
+    assert.equal(uploads.length, 2, 'failed upload can be retried');
+    uploads[1].resolve({ fileID: 'cloud://preview' });
+    await drain();
+  }
+  assert.equal(postRequests.length, 1);
+  assert.equal(postRequests[0].editingPostId, editingPostId);
+  if (image) assert.equal(postRequests[0].data.fileIDs[0], 'cloud://preview');
+  await tap();
+  assert.equal(postRequests.length, 1, 'tapping while awaiting create or edit does not resubmit');
+  assert.equal(uploads.length, image ? 2 : 0, 'no repeat upload during database write');
+  previewInstance.publishAnonymously();
+  assert.equal(modal, null, 'in-flight submit cannot open another confirmation dialog');
+  if (!image && !duplicate) {
+    postRequests[0].reject(new Error('write offline'));
+    await drain();
+    assert.deepEqual(failures, ['write offline']);
+    await tap();
+    assert.equal(postRequests.length, 2, 'failed database write can be retried');
+  }
+  postRequests.at(-1).resolve({ success: true, postId: 'created-post' });
+  await drain();
+  assert.equal(navigations, 1, 'successful foreground submit navigates once');
+  release();
+  closeApps(app);
+}
+
 async function checkLatePublication(label, { unloadEditor = false, startNewDraft = false } = {}) {
   const { app } = mount(richState());
   const sourceEditor = instance;
@@ -500,8 +580,16 @@ async function checkPreviewReturn(label, state, { manualSave = false } = {}) {
   assert.equal(instance.isPublished, false, `${label}: entering preview does not publish`);
   assert.equal(storage.has('publish_working_draft_v1'), true, `${label}: preview keeps recovery draft`);
   if (manualSave) {
+    const writesBefore = workingDraftWrites;
+    const buildSnapshot = instance.buildWorkingDraftData;
+    let builds = 0;
+    instance.buildWorkingDraftData = () => { builds += 1; return buildSnapshot(); };
     previewInstance.saveDraft();
     assert.equal(saveRequests, 1, `${label}: preview delegates cloud save to editor`);
+    previewInstance.saveDraft();
+    assert.equal(saveRequests, 1, `${label}: rapid taps delegate one cloud save to editor`);
+    assert.equal(workingDraftWrites - writesBefore, 1, `${label}: one local recovery write`);
+    assert.equal(builds, 1, `${label}: revision tracking reuses the local snapshot`);
     assert.equal(savedDraft.content, expected.content, `${label}: actual input sent to cloud`);
     finishSave({});
     await settle();
@@ -522,6 +610,49 @@ async function checkPreviewReturn(label, state, { manualSave = false } = {}) {
   assert.deepEqual(editableState(instance), expected, `${label}: recovery restores inputs`);
   assert.deepEqual(callbackErrors, []);
   reopened.app.unmount();
+}
+
+async function checkPreviewSaveRetry(withEditor) {
+  const { app } = mount(richState());
+  instance.goToPreview();
+  if (!withEditor) previewInstance.getAddPageVm = () => null;
+  previewInstance.saveDraft();
+  previewInstance.saveDraft();
+  assert.equal(saveRequests, 1, 'rapid taps share a single cloud save');
+  failSave(new Error('offline'));
+  await settle();
+  assert.equal(callbackErrors.length, 1, 'only one failed save is reported');
+  assert.equal(storage.has('publish_working_draft_v1'), true, 'failure keeps recovery data');
+  const oldRevision = instance.draftRevision;
+  previewInstance.onTitleInput({ detail: { value: '重试时的标题' } });
+  previewInstance.saveDraft();
+  assert.equal(saveRequests, 2, 'user can retry after failure');
+  assert.equal(savedDraft.title, '重试时的标题');
+  if (withEditor) {
+    const local = storage.get('publish_working_draft_v1');
+    assert.equal(local.draftRevision, oldRevision + 1, 'snapshot contains the new revision');
+    assert.equal(local.draftRevision, instance.draftRevision);
+    previewInstance.onTitleInput({ detail: { value: '保存期间继续修改' } });
+    instance.flushWorkingDraft();
+  }
+  finishSave({});
+  await settle();
+  if (withEditor) {
+    assert.equal(storage.get('publish_working_draft_v1')?.title, '保存期间继续修改',
+      'older cloud response leaves newer local changes intact');
+  }
+  previewInstance.saveDraft();
+  assert.equal(saveRequests, 3, 'a completed save does not block a later manual save');
+  if (withEditor) previewInstance.onTitleInput({ detail: { value: '等待自动保存的新标题' } });
+  finishSave({});
+  await settle();
+  if (withEditor) {
+    assert.ok(instance.workingDraftSaveTimer, 'older cloud response keeps a pending autosave');
+    instance.flushWorkingDraft();
+    assert.equal(storage.get('publish_working_draft_v1')?.title, '等待自动保存的新标题');
+  }
+  assert.equal(callbackErrors.length, 1);
+  closeApps(app);
 }
 
 async function checkFailedSaveExit() {
@@ -612,6 +743,9 @@ async function main() {
   await checkPublished('preview title changed before publish', richState(), { previewTitle: '预览页修改后的标题' });
   await checkPublished('direct publish', richState(), { fromPreview: false });
   await checkPublished('direct edit publish', richState({ isEditMode: true, editingPostId: 'existing-post' }), { fromPreview: false });
+  await checkForegroundPublish();
+  await checkForegroundPublish({ edit: true, image: true });
+  await checkForegroundPublish({ edit: true, duplicate: true });
   await checkLatePublication('publish response after preview return');
   await checkLatePublication('publish response after editor unload', { unloadEditor: true });
   await checkLatePublication('old publish response preserves new draft', { unloadEditor: true, startNewDraft: true });
@@ -621,12 +755,14 @@ async function main() {
   await checkPreviewReturn('discussion preview return', richState({ publishMode: 'discussion', isDiscussion: true }));
   await checkPreviewReturn('series preview return', richState({ publishMode: 'poem', isSeries: true }));
   await checkPreviewReturn('manual preview draft save', richState(), { manualSave: true });
+  await checkPreviewSaveRetry(true);
+  await checkPreviewSaveRetry(false);
 
   const { app, overlayHost } = mount();
   instance.goBack();
   assert.equal(navigations, 1, 'empty editor returns immediately');
   assert.equal(overlayHost.request, null, 'empty editor does not prompt');
   app.unmount();
-  console.log('[test-publish-back] PASS: Android keyboard footer, toolbar/native back, discard, cloud save success/failure, direct/preview publication, late publication after navigation, new draft isolation, all compose modes and draft recovery');
+  console.log('[test-publish-back] PASS: Android keyboard footer, toolbar/native back, discard, cloud save deduplication and retry, direct/preview publication, late publication after navigation, new draft isolation, all compose modes and draft recovery');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

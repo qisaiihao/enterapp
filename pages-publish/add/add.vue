@@ -1,5 +1,4 @@
 <template>
-    <!-- pages/add/add.wxml -->
     <view
         v-show="!practicing"
         class="container"
@@ -287,7 +286,6 @@
 <script>
 import WritingPractice from './WritingPractice.vue';
 import { guideStage, advanceGuide } from '@/utils/guideProgress.js';
-// pages/add/add.js
 import { hydrateTempUrls } from '@/_utils/hydrate-temp-urls';
 import { emitPostUpdated, emitPostCreated } from '@/utils/events.js';
 import { checkLoginOrPrompt } from '@/utils/authHelper.js';
@@ -296,7 +294,6 @@ import { checkLoginOrPrompt } from '@/utils/authHelper.js';
 import { getAllTags } from '@/api-cache/tags.js';
 import { getPostDetail, updatePostContent } from '@/api-cache/post.js';
 import { checkDuplicatePoem as checkDuplicatePoemApi, contentAudit, saveDraft as saveDraftApi } from '@/api-cache/publish.js';
-import { validatePublishData, canPublish, generateDraftData, generatePublishData, processUploadResults } from '@/utils/publishUtils.js';
 import { applyThemeMode, getThemeMode } from '@/utils/theme.js';
 import { createPublishDraftSessionId, clearPublishDraftStorage } from '@/utils/publishDraft.js';
 
@@ -339,6 +336,7 @@ import {
 
 // 纯函数工具
 import {
+    canPublish,
     computePlaceholder,
     hasAnyContent as hasAnyContentFn,
     hasDraftContent,
@@ -348,7 +346,6 @@ import {
     seriesBlocksToContent
 } from './addPure.js';
 import {
-    handleChooseImage as imagesHandleChoose,
     compressImage as imagesCompressImage,
     compressImageWithCanvasDual as imagesCompressCanvasDual,
     uploadImagesAndSubmit as imagesUploadAndSubmit,
@@ -957,8 +954,8 @@ export default {
             return hasDraftContent(draftData);
         },
 
-        syncWorkingDraftSession() {
-            const { draftSessionId, draftRevision, updatedAt, saveTime, ...state } = this.buildWorkingDraftData();
+        syncWorkingDraftSession(draftData = this.buildWorkingDraftData()) {
+            const { draftSessionId, draftRevision, updatedAt, saveTime, ...state } = draftData;
             const stateKey = JSON.stringify(state);
             if (this._workingDraftStateKey && this._workingDraftStateKey !== stateKey) {
                 this.draftRevision += 1;
@@ -1018,8 +1015,9 @@ export default {
                 return false;
             }
 
-            this.syncWorkingDraftSession();
             const draftData = this.buildWorkingDraftData();
+            this.syncWorkingDraftSession(draftData);
+            draftData.draftRevision = this.draftRevision;
             if (!this.hasWorkingDraftState(draftData)) {
                 try {
                     uni.removeStorageSync(WORKING_DRAFT_KEY);
@@ -1391,7 +1389,7 @@ export default {
 
   
         onContentInput: function (event) {
-            const { value, cursor } = event.detail;
+            const { value } = event.detail;
             // 将第一个正文块同步为主要正文，保持高光模式兼容
             const blocks = (this.blocks || []).slice();
             const firstContentIndex = blocks.findIndex(b => b.type === 'content');
@@ -2538,6 +2536,7 @@ export default {
         saveDraft: function () {
             return new Promise((resolve) => {
                 this.flushWorkingDraft();
+                const { draftSessionId, draftRevision } = this;
                 const draftData = {
                     title: this.title,
                     content: this.content,
@@ -2575,7 +2574,8 @@ export default {
                 saveDraftApi(draftData, { context: this, pageTag: 'add' }).then(() => {
                     uni.hideLoading();
                     uni.showToast({ title: "草稿已保存", icon: "success" });
-                    this.clearDraft();
+                    // 等待云端时可能已继续编辑，保留新版本及其待执行的自动保存。
+                    clearPublishDraftStorage(draftSessionId, draftRevision);
                     resolve(true);
                 }).catch((err) => {
                     uni.hideLoading();
@@ -2696,7 +2696,6 @@ export default {
 }
 .practice-invite image { width: 40px; height: 34px; }
 .practice-invite-close { font-size: 20px; padding: 4px; }
-/* pages/add/add.wxss */
 page {
     height: 100vh;
     overflow: hidden; /* 页面级别禁止滚动 */

@@ -207,7 +207,7 @@ import AppMotion from '@/components/overlay/AppMotion.vue';
 import AppActionSheet from '@/components/overlay/AppActionSheet.vue';
 // pages/favorite-folders/favorite-folders.js
 import { captureFavoriteRead } from '@/cache/favorites.js';
-import { getFavoriteFolders, createFavoriteFolder, updateFavoriteFolder, updateFavoriteFolderOrder, deleteFavoriteFolder, addFavorite } from '@/api-cache/favorite-actions.js';
+import { getFavoriteFolders, createFavoriteFolder, updateFavoriteFolder, updateFavoriteFolderOrder, deleteFavoriteFolder } from '@/api-cache/favorite-actions.js';
 import favoriteRefresh from '@/mixins/favoriteRefresh.js';
 import { cloudCall } from '../../utils/cloudCall.js';
 import { readFileAsBase64 } from '@/utils/fileReader.js';

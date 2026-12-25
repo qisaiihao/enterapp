@@ -2,8 +2,8 @@
     "name" : "poementer",
     "appid" : "__UNI__E0A1A41",
     "description" : "S",
-    "versionName" : "1.8.9",
-    "versionCode" : 189,
+    "versionName" : "1.9.0",
+    "versionCode" : 190,
     "transformPx" : false,
     "app-plus" : {
         "usingComponents" : true,

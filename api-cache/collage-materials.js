@@ -1,9 +1,10 @@
 import fileUrlCache from '@/cache/core/file-url.js';
+import cacheManager from '@/cache/core/manager.js';
 import { callCloudAndUnwrap } from './_shared/cloud-wrapper.js';
 
 const TTL_MS = 5 * 60 * 1000;
-const cache = new Map();
-const pending = new Map();
+// 管理页和拼贴工作室在不同分包，必须共享同一份内存缓存和在途请求。
+const cache = cacheManager.namespace('collage:materials', { persistent: false });
 
 async function resolveMaterialUrls(materials) {
   const fileIDs = materials.map(item => item.fileID).filter(Boolean);
@@ -51,18 +52,9 @@ async function fetchOfficialGroups({ type, context }) {
  */
 export async function getOfficialMaterials({ type = '', forceRefresh = false, context } = {}) {
   const key = type || 'all';
-  const cached = cache.get(key);
-  if (!forceRefresh && cached && Date.now() - cached.at < TTL_MS) return cached.items;
-  if (pending.has(key)) return pending.get(key);
-
-  const task = fetchOfficialGroups({ type, context })
-    .then(items => {
-      cache.set(key, { at: Date.now(), items });
-      return items;
-    })
-    .finally(() => pending.delete(key));
-  pending.set(key, task);
-  return task;
+  // delete 也会撤销在途请求，强制刷新只移除已有结果。
+  if (forceRefresh && cache.get(key) !== undefined) cache.delete(key);
+  return cache.getOrFetch(key, () => fetchOfficialGroups({ type, context }), { ttlMs: TTL_MS });
 }
 
 export function invalidateOfficialMaterials(type) {

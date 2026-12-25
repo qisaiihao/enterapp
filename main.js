@@ -8,7 +8,6 @@ import { appTabTransitionMixin } from '@/utils/appTabTransition.js';
 // #ifdef H5
 import { h5TabTransitionMixin } from '@/utils/h5TabTransition.js';
 // #endif
-import AppBackgroundPageRoot from '@/components/AppBackgroundPageRoot.vue';
 import AppOverlayHost from '@/components/app-overlay-host/app-overlay-host.vue';
 import { installAppOverlays, appOverlayPageMixin } from '@/utils/appOverlay.js';
 import cacheManager from '@/cache/core/manager.js';
@@ -333,7 +332,6 @@ export function createApp() {
       this._appLayoutChangedHandler = null;
     }
   });
-  app.component('app-background-page-root', AppBackgroundPageRoot);
   installLayoutListener();
   applyThemeMode(getThemeMode());
   applyReadFontSize(getReadFontSizeLevel());

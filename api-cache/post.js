@@ -183,9 +183,8 @@ function syncPostDetailCommentCount(postId, commentCount) {
   let updated = false;
   detailKeysFor(postId).forEach(key => {
     updated = nsDetail.update(key, (detail) => {
-      if (!detail || typeof detail !== 'object') {
-        return detail;
-      }
+      if (!detail || typeof detail !== 'object') return;
+      if (detail.commentCount === commentCount && (!detail.post || detail.post.commentCount === commentCount)) return;
 
       const nextPost = detail.post && typeof detail.post === 'object'
         ? { ...detail.post, commentCount }

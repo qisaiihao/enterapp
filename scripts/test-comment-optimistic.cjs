@@ -14,7 +14,7 @@ function fixture({ initial = [row('a'), row('b')], count = initial.length, anony
     getCurrentUser: () => ({ nickName: 'reader-name', avatarUrl: 'secret-avatar' }),
     emitCommentCountChanged: data => counts.push(data.commentCount),
     beginCommentRefresh: () => (_, data) => saved.push(data),
-    invalidatePostDetail() {}, clearTimeout() {},
+    invalidatePostDetail() {}, invalidateCommentPreview() {}, clearTimeout() {}, likeIcon: { getLikeIcon: () => 'seed' },
     uni: { showModal: modal => dialogs.push(modal), showToast: toast => notices.push(toast.title) },
     uploadFile(path, file) {
       const request = deferred();
@@ -249,8 +249,75 @@ async function lateFeedback() {
   assert.match(b.notices.at(-1), /原评论已删除/);
 }
 
+async function sendBeforeFirstPage() {
+  for (const parent of [null, 'a']) {
+    const { vm, calls, send } = fixture({ partial: true, initial: [row('a')], count: 40 });
+    const pending = send('最新发言', parent);
+    await drain();
+    const saved = { ...row('new'), parentId: parent, createTime: 99 };
+    calls[0].resolve({ success: true, comment: saved });
+    await pending;
+    calls[1].resolve({ success: true, comments: [{ ...row('a'), createTime: 1 }], hasMore: true,
+      nextCursor: { postId: 'p', id: 'a', createTime: 1 }, commentCount: 41 });
+    await drain();
+    const list = () => ids(parent ? vm.comments[0].replies : vm.comments);
+    assert.ok(list().includes('new'));
+    const more = vm.loadMoreComments();
+    calls[2].resolve({ success: true, comments: parent ? [] : [saved], detachedReplies: parent ? [saved] : [],
+      hasMore: false, commentCount: 41 });
+    await more;
+    assert.equal(list().filter(id => id === 'new').length, 1);
+  }
+}
+
+async function likeOnce() {
+  const { vm, calls } = fixture();
+  const tap = () => vm.toggleLikeComment({ currentTarget: { dataset: { commentId: 'a' } } });
+  const first = tap();
+  tap();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].data.isLiked, true);
+  calls[0].resolve({ success: true, likes: 1 });
+  await first;
+  assert.equal(vm.comments[0].liked, true);
+  const unlike = tap();
+  assert.equal(calls[1].data.isLiked, false);
+  calls[1].reject(new Error('offline'));
+  await unlike;
+  assert.equal(vm.comments[0].liked, true);
+  assert.equal(vm.comments[0].likes, 1);
+  const retry = tap();
+  calls[2].resolve({ success: true, likes: 0 });
+  await retry;
+  assert.equal(vm.comments[0].liked, false);
+}
+
+async function writeDuringPage() {
+  const { vm, calls, send } = fixture();
+  const first = vm.getComments('p');
+  const nextCursor = { postId: 'p', id: 'a', createTime: 1 };
+  calls[0].resolve({ success: true, comments: [{ ...row('a'), createTime: 1 }], hasMore: true, nextCursor, commentCount: 2 });
+  await first;
+  const more = vm.loadMoreComments();
+  const write = send('新评论');
+  await drain();
+  calls[1].resolve({ success: true, comments: [row('stale')], commentCount: 2 });
+  await more;
+  assert.equal(vm.comments[1].pending, true);
+  const saved = { ...row('new'), createTime: 3 };
+  calls[2].resolve({ success: true, comment: saved });
+  await write;
+  assert.deepEqual(calls[3].data.cursor, nextCursor);
+  calls[3].resolve({ success: true, comments: [{ ...row('b'), createTime: 2 }, saved], hasMore: false, commentCount: 3 });
+  await drain();
+  assert.deepEqual(ids(vm.comments), ['a', 'b', 'new']);
+  assert.equal(vm.loadingMoreComments, false);
+  assert.equal(vm.commentCount, 3);
+}
+
 (async () => {
-  for (const test of [concurrent, nestedWrites, mediaAndReview, retryAfterLostResponse, previewRace, isolation, lateFeedback]) {
+  for (const test of [concurrent, nestedWrites, mediaAndReview, retryAfterLostResponse, previewRace, isolation, lateFeedback,
+    sendBeforeFirstPage, writeDuringPage, likeOnce]) {
     await test();
     console.log('PASS optimistic comments:', test.name);
   }

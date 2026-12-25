@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { load: loadModule } = require('./test-splash-startup.cjs');
 
 function load(file, globals, exports, platform = 'H5') {
   let source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
@@ -112,13 +113,15 @@ async function testLibrary() {
   const cache = makeCache();
   const materials = fileIDs.map((fileID, i) => ({ id: `${i}`, fileID, name: `背景 ${i}` }));
   let fetches = 0;
-  const api = load('api-cache/collage-materials.js', {
+  const dependencies = {
+    cacheManager: loadModule('cache/core/manager.js'),
     fileUrlCache: cache,
     callCloudAndUnwrap: async () => {
       fetches++;
       return { groups: [{ id: 'g1', name: '背景', materials }] };
     }
-  }, 'getOfficialMaterials');
+  };
+  const api = loadModule('api-cache/collage-materials.js', dependencies);
   cache.setResolver(async () => ({}));
   const failed = api.getOfficialMaterials({ type: 'background' });
   const rejection = assert.rejects(failed, /素材地址解析失败/);
@@ -135,6 +138,24 @@ async function testLibrary() {
   assert.ok(groups[0].materials.every(item => item.url.startsWith('https://')));
   assert.equal(await api.getOfficialMaterials({ type: 'background' }), groups);
   assert.equal(fetches, 2);
+
+  // The admin and collage subpackages each load their own copy of this API.
+  const admin = loadModule('api-cache/collage-materials.js', dependencies);
+  assert.equal(await admin.getOfficialMaterials({ type: 'background' }), groups);
+  admin.invalidateOfficialMaterials();
+  const [updated, concurrent] = await Promise.all([
+    api.getOfficialMaterials({ type: 'background' }),
+    admin.getOfficialMaterials({ type: 'background' })
+  ]);
+  assert.notEqual(updated, groups, 'admin changes invalidate the studio cache');
+  assert.equal(updated, concurrent, 'both subpackages share the in-flight request');
+  assert.equal(fetches, 3);
+
+  const refresh = { type: 'background', forceRefresh: true };
+  const [fresh, other] = await Promise.all([api.getOfficialMaterials(refresh), admin.getOfficialMaterials(refresh)]);
+  assert.notEqual(fresh, updated);
+  assert.equal(fresh, other, 'a second refresh must not cancel a pending refresh');
+  assert.equal(fetches, 4);
 }
 
 async function testImport() {

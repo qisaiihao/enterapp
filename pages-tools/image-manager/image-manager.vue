@@ -92,7 +92,6 @@ export default {
                 const openIdResult = await this.callCloudFunction('getOpenId', {});
                 if (openIdResult.result && openIdResult.result.openid) {
                     const currentOpenid = openIdResult.result.openid;
-                    const adminOpenids = ['ojYBd1_A3uCbQ1LGcHxWxOAeA5SE', 'ojYBd14JG3-ghYuGCI2WHmkMc9nE']; // 管理员openid列表
                     const currentUser = getCurrentUserInfo() || {};
                     const isAdmin = isAdminUser(currentUser);
                     console.log('图片管理页面 - 当前用户:', currentOpenid);

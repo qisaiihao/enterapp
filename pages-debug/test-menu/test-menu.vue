@@ -156,7 +156,7 @@
 </template>
 
 <script>
-import adminManagerApi from '../../api-cache/admin-manager.js';
+import { callAdminManager } from '../../api-cache/admin-manager.js';
 import { isCurrentUserAdmin } from '../../utils/admin.js';
 const COLLECTION_NAME_REGEXP = /^[A-Za-z0-9_-]+$/;
 const FIELD_NAME_REGEXP = /^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$/;
@@ -399,11 +399,11 @@ export default {
       }
     },
     async callBatchReplaceAction(action, payload = {}, fallbackMessage = '操作失败') {
-      if (typeof adminManagerApi.callAdminManager !== 'function') {
+      if (typeof callAdminManager !== 'function') {
         throw new Error('admin-manager 模块未正确加载');
       }
 
-      return adminManagerApi.callAdminManager(
+      return callAdminManager(
         action,
         payload,
         {

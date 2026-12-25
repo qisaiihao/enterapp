@@ -242,7 +242,7 @@ import { togglePostLike } from '../../utils/likeService.js';
 import { changePortfolioItem } from '../../api-cache/portfolio.js';
 import { getOpenid } from '@/utils/app-state.js';
 import { attachPoemDisplayFields } from '../../utils/poemDisplay.js';
-import { syncLikeStatusForPosts, getLatestLikeStatus } from '../../utils/likeStatusSync.js';
+import { getLatestLikeStatus } from '../../utils/likeStatusSync.js';
 import { getWindowInfoCompat } from '@/utils/system-info.js';
 // authorSignature???????????????????ignatureCache
 
@@ -633,35 +633,17 @@ export default {
     syncLikeStatusFromCache() {
       try {
         const list = Array.isArray(this.postList) ? this.postList : [];
-        const ids = list.map(p => p && p._id).filter(Boolean);
-        if (!ids.length) return;
-        try { 
-          syncLikeStatusForPosts(ids); 
-        } catch (_) {}
-        let changed = false;
-        const next = list.slice();
-        for (let i = 0; i < next.length; i += 1) {
-          const p = next[i]; 
+        let next;
+        for (let i = 0; i < list.length; i += 1) {
+          const p = list[i];
           if (!p || !p._id) continue;
           const s = getLatestLikeStatus(p._id);
           if (s && ((p.votes || 0) !== s.votes || !!p.isVoted !== !!s.isVoted)) {
-            p.votes = s.votes; 
-            p.isVoted = s.isVoted; 
-            p.likeIcon = likeIcon.getLikeIcon(s.votes, s.isVoted);
-            changed = true;
+            if (!next) next = list.slice();
+            next[i] = { ...p, votes: s.votes, isVoted: s.isVoted, likeIcon: likeIcon.getLikeIcon(s.votes, s.isVoted) };
           }
         }
-        if (changed) {
-          const updates = {};
-          next.forEach((p, idx) => {
-            if (p && p._id) {
-              updates[`postList[${idx}].votes`] = p.votes;
-              updates[`postList[${idx}].isVoted`] = p.isVoted;
-              updates[`postList[${idx}].likeIcon`] = p.likeIcon;
-            }
-          });
-          this.setData(updates);
-        }
+        if (next) this.setData({ postList: next });
       } catch (err) { 
         console.warn('[portfolio-detail] syncLikeStatusFromCache failed', err); 
       }

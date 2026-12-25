@@ -4,9 +4,7 @@ import imageLoader from './imageLoader';
 class ImageOptimizer {
     constructor() {
         this.cache = new Map();
-        this.preloadQueue = [];
         this.maxPreloadCount = 3;
-        this.isH5 = typeof window !== 'undefined';
     }
 
     // 预加载图片

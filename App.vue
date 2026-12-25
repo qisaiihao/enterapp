@@ -329,9 +329,10 @@ export default {
                 try {
                     await ensureTcbAuthenticated(this.$tcb);
 
+                    // 恢复登录只读取资料，避免开屏等待默认 20 条帖子及其图片、评论和点赞。
                     const verifyRes = await this.$tcb.callFunction({
                         name: 'getUserProfile',
-                        data: { userId: cachedUserInfo._openid }
+                        data: { userId: cachedUserInfo._openid, onlyProfile: true }
                     });
 
                     if (verifyRes.result && verifyRes.result.success && verifyRes.result.userInfo) {

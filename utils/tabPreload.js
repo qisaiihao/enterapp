@@ -13,34 +13,27 @@ async function runBackgroundPreload(account) {
   const isCurrent = () => getOpenid() === account;
   const options = { silent: true, timeoutMs: REQUEST_TIMEOUT_MS };
   if (!isCurrent()) return;
-  // 优先准备诗人选择栏；图片与后续列表并行，互不等待。
-  try {
-    const poets = await withTimeout(getPoetList({ limit: 50, ...options }), REQUEST_TIMEOUT_MS);
-    if (isCurrent()) warmPoetAvatars(poets, isCurrent).catch(() => {});
-  } catch (_) {}
-
-  for (const load of [
-    () => getMountainPoems({ page: 0, pageSize: 10, ...options }),
-    () => {
-      let normalOnly = false;
-      try {
-        const saved = uni.getStorageSync('homeShowNormalPostsOnly');
-        if (typeof saved === 'boolean') normalOnly = saved;
-      } catch (_) {}
-      return getHomePosts({ page: 0, pageSize: 10, ...options,
-        ...(normalOnly ? { isPoem: false, isDiscussion: false } : {}) });
-    }
-  ]) {
+  async function preload(load, warm) {
     if (!isCurrent()) return;
     try {
-      const posts = await withTimeout(load(), REQUEST_TIMEOUT_MS);
-      if (!isCurrent()) return;
-      // 仅预热地址缓存，不改写持久列表；页面后续处理可复用这些地址。
-      withTimeout(hydrateTempUrls(posts.filter(Boolean).map(post => ({ ...post }))), REQUEST_TIMEOUT_MS).catch(() => {});
+      const data = await withTimeout(load(), REQUEST_TIMEOUT_MS);
+      if (isCurrent()) await withTimeout(warm(data), REQUEST_TIMEOUT_MS);
     } catch (_) {
-      // 某一页失败不影响后续页，也不向用户弹出后台错误。
+      // 后台预热失败时由对应页面正常加载。
     }
   }
+  // 只预热地址缓存，不改写持久列表。
+  const warmPosts = posts => hydrateTempUrls(posts.filter(Boolean).map(post => ({ ...post })));
+  let normalOnly = false;
+  try { normalOnly = uni.getStorageSync('homeShowNormalPostsOnly') === true; } catch (_) {}
+  const firstPage = { page: 0, pageSize: 10, ...options };
+  // 三组数据互不依赖，慢请求不应推迟其他标签页的首批预取。
+  await Promise.all([
+    preload(() => getPoetList({ limit: 50, ...options }), poets => warmPoetAvatars(poets, isCurrent)),
+    preload(() => getMountainPoems(firstPage), warmPosts),
+    preload(() => getHomePosts({ ...firstPage,
+      ...(normalOnly ? { isPoem: false, isDiscussion: false } : {}) }), warmPosts)
+  ]);
 }
 
 /** 广场首屏加载结束后调用。只调度，不返回需要页面等待的 Promise。 */

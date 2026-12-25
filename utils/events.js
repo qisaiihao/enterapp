@@ -6,7 +6,7 @@ export const EVENTS = {
   POST_CREATED: 'post-created',
   POST_UPDATED: 'post-updated', // { postId }
   FAVORITE_CHANGED: 'favorite-changed', // { userId, postId?, favored }
-  LIKE_CHANGED: 'like-changed', // { postId, votes, isLiked, pageTag? }
+  LIKE_CHANGED: 'like-changed', // { postId, votes, isLiked, pageTag?, cacheSynced? }
   COMMENT_LIKE_CHANGED: 'comment-like-changed', // { postId, commentId, likes, liked }
   COMMENT_COUNT_CHANGED: 'comment-count-changed', // { postId, commentCount }
   // 消息未读数变化（统一驱动各处小红点即时更新）
@@ -44,10 +44,10 @@ export function emitFavoriteChanged(payload = {}) {
   try { if (typeof uni !== 'undefined' && uni.$emit) uni.$emit(EVENTS.FAVORITE_CHANGED, payload); } catch (_) {}
 }
 
-export function emitLikeChanged({ postId, votes, isLiked, pageTag }) {
+export function emitLikeChanged({ postId, votes, isLiked, pageTag, cacheSynced }) {
   try {
     if (postId && typeof uni !== 'undefined' && uni.$emit) {
-      uni.$emit(EVENTS.LIKE_CHANGED, { postId, votes, isLiked: !!isLiked, pageTag });
+      uni.$emit(EVENTS.LIKE_CHANGED, { postId, votes, isLiked: !!isLiked, pageTag, cacheSynced: !!cacheSynced });
     }
   } catch (_) {}
 }
