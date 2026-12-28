@@ -156,6 +156,8 @@ async function main() {
     assert.equal(editor.poemVertical, false);
     add.methods.setPoemVertical.call(editor, true);
     assert.equal(editor.saves, 2, 'Changing card orientation schedules a draft save');
+    const signatureLayout = { excerpt: { size: 35, visible: false, position: null }, full: { size: 75, visible: true, position: { x: 0.3, y: 0.7 } } };
+    editor.signatureLayout = signatureLayout;
     const draft = add.methods.buildWorkingDraftData.call(editor);
     assert.deepEqual(plain(draft.poemTextStyles), spans);
     assert.equal(draft.poemVertical, true);
@@ -165,6 +167,7 @@ async function main() {
     add.methods.restoreDraftState.call(restored, draft);
     assert.deepEqual(plain(restored.poemTextStyles), spans);
     assert.equal(restored.poemVertical, true);
+    assert.deepEqual(plain(restored.signatureLayout), signatureLayout);
     const prepare = { getAddPageVm: () => null };
     assert.equal(preview.methods.preparePreviewPost.call(prepare, { content: editor.content, editData: { publishMode: 'poem', poemFontSize: 22 } }).poemFontSize, 22);
     const prepared = preview.methods.preparePreviewPost.call(prepare, { content, editData: { publishMode: 'poem', poemTextStyles: spans, poemVertical: true } });
@@ -178,6 +181,7 @@ async function main() {
             if (entry === 'add') await add.methods.submitToDatabase.call(data, []);
             else await preview.methods.submitToDatabase.call({ post: {}, publishSuccess() {}, publishFail(error) { throw error; } }, data, []);
             assert.equal(requests.length, 1);
+            assert.deepEqual(plain(requests[0].signatureLayout), signatureLayout);
             assert.deepEqual(plain(requests[0].poemTextStyles), spans, `${entry} edit=${edit}`);
             assert.equal(requests[0].poemVertical, true, `${entry} edit=${edit} sends the card orientation`);
         }
@@ -187,13 +191,14 @@ async function main() {
     assert.equal(expandFields({ content: true }).poemFontSize, true, 'Feed projections retain typography');
     assert.equal(expandFields({ content: true }).poemTextStyles, true);
     assert.equal(expandFields({ content: true }).poemVertical, true);
+    assert.equal(expandFields({ content: true }).signatureLayout, true);
     const previous = process.env.POSTS_WRITE_SCHEMA;
     try {
         for (const version of ['1', '2']) {
             process.env.POSTS_WRITE_SCHEMA = version;
             const mem = memoryDb({ users: [{ _openid: 'owner', nickName: '作者' }], posts: [], votes_log: [], activities: [] }, command);
             for (const name of ['contentCheck', 'createPost']) {
-                const result = await backend(mem, name)({ publishMode: 'poem', isOriginal: true, content, poemFontSize: 24, poemTextStyles: spans, poemVertical: true });
+                const result = await backend(mem, name)({ publishMode: 'poem', isOriginal: true, content, signatureLayout, poemFontSize: 24, poemTextStyles: spans, poemVertical: true });
                 assert.ok(result.postId, JSON.stringify(result));
                 assert.equal(mem.tables.posts.find(post => post._id === result.postId).poemFontSize, 24, `${name} schema=${version}`);
                 assert.deepEqual(plain(mem.tables.posts.find(post => post._id === result.postId).poemTextStyles), spans);
@@ -202,6 +207,10 @@ async function main() {
                 const detail = await backend(mem, 'getPostDetail')({ postId: result.postId });
                 assert.equal(detail.post.content, content, 'Publishing and reopening detail retains the original whitespace');
                 assert.equal(detail.post.poemFontSize, 18);
+                assert.deepEqual(plain(detail.post.signatureLayout), signatureLayout, name + ' retains both placements');
+                const changed = { ...signatureLayout, full: { size: 100, visible: true, position: null } };
+                assert.equal((await update({ postId: result.postId, data: { signatureLayout: changed } })).success, true);
+                assert.deepEqual(plain((await backend(mem, 'getPostDetail')({ postId: result.postId })).post.signatureLayout), changed);
                 assert.equal(detail.post.poemVertical, true, 'An unrelated edit retains the existing orientation');
                 assert.deepEqual(plain(detail.post.poemTextStyles), spans);
                 assert.equal((await update({ postId: result.postId, data: { poemVertical: false } })).success, true);
@@ -214,12 +223,13 @@ async function main() {
                 assert.equal((await update({ postId: result.postId, data: { publishMode: 'normal' } })).success, true);
                 assert.equal((await backend(mem, 'getPostDetail')({ postId: result.postId })).post.poemVertical, false);
             }
-            const seriesResult = await backend(mem, 'createPost')({ publishMode: 'poem', isOriginal: true, content, poemVertical: true,
+            const seriesResult = await backend(mem, 'createPost')({ publishMode: 'poem', isOriginal: true, content, poemVertical: true, signatureLayout,
                 isSeries: true, seriesBlocks: [{ id: 'part-one', content, poemTextStyles: spans }, { id: 'part-two', content: '下一首' }] });
             assert.ok(seriesResult.postId, JSON.stringify(seriesResult));
             const feed = await backend(mem, 'getPostList')({ openid: 'owner', isPoem: true, isOriginal: true, limit: 20 });
             assert.equal(feed.success, true, JSON.stringify(feed));
             assert.equal(feed.posts.find(post => post._id === seriesResult.postId).poemVertical, true);
+            assert.deepEqual(plain(feed.posts.find(post => post._id === seriesResult.postId).signatureLayout), signatureLayout);
             assert.deepEqual(plain(feed.posts.find(post => post._id === seriesResult.postId).seriesBlocks[0].poemTextStyles), spans, 'Series list cards retain per-poem styles');
             const richPost = await backend(mem, 'contentCheck')({ publishMode: 'poem', isOriginal: true, content: richContent, poemTextStyles: richStyles });
             assert.ok(richPost.postId, JSON.stringify(richPost));

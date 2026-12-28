@@ -10,7 +10,7 @@ const bool = value => value === true || value === 'true';
 const isAnonymousPost = post => !!post && (bool(post.isAnonymous) || post._openid === '123456');
 const FIELDS = new Set(`_openid title content createTime updateTime publishMode isOriginal
   votes commentCount viewCount discussionCount author authorName authorAvatar authorSignature
-  backgroundColor textColor poemFontSize poemTextStyles poemVertical tags highlightLines sentenceGroups seriesBlocks isSeries
+  backgroundColor textColor poemFontSize poemTextStyles poemVertical signatureLayout tags highlightLines sentenceGroups seriesBlocks isSeries
   creationDate creationLocation showCreationDate showCreationLocation
   isFoundPoetry isAnonymous realAuthorOpenid isHidden visibility visibilitySocietyId hideAfterDays hideAt activityId activityTitleSnapshot
   activityPublishTime joinedActivityId joinedActivityTitleSnapshot joinedActivityAt
@@ -22,6 +22,20 @@ const ALIASES = ['isPoem', 'isDiscussion', 'isActivityPost', 'authorNameSnapshot
   'seriesBlockCount', 'seriesCoverImage', 'seriesCoverHighlight', 'imageUrl',
   'originalImageUrl', 'createdAt', 'updatedAt', 'isVoted', 'isAuthor', 'fileIDs', 'originalFileIDs'];
 const SPARSE = new Set(['isSeries', 'isFoundPoetry', 'isAnonymous', 'isHidden', 'showCreationDate', 'showCreationLocation', 'poemVertical']);
+
+function normalizeSignatureLayout(layout) {
+  function card(input = {}) {
+    const { size, visible, position } = input || {};
+    const fraction = value => Math.max(0, Math.min(1, value));
+    return {
+      size: Number.isFinite(size) ? Math.max(25, Math.min(150, Math.round(size))) : 100,
+      visible: visible !== false,
+      position: position && Number.isFinite(position.x) && Number.isFinite(position.y)
+        ? { x: fraction(position.x), y: fraction(position.y) } : null
+    };
+  }
+  return { excerpt: card(layout.excerpt), full: card(layout.full) };
+}
 
 function normalizePoemFontSize(value) {
   const size = Number(value);
@@ -170,6 +184,7 @@ function compactCreate(input) {
   if (source.publishMode !== 'poem' || !bool(source.isOriginal)) {
     for (const key of ['creationDate', 'creationLocation', 'showCreationDate', 'showCreationLocation']) delete source[key];
   }
+  if (!bool(source.isOriginal) || bool(source.isAnonymous)) delete source.signatureLayout;
   if (!bool(source.isAnonymous)) delete source.realAuthorOpenid;
   if (bool(source.isAnonymous)) {
     source._openid = '123456';
@@ -229,6 +244,7 @@ function compactPatch(input, command) {
     for (const key of ['imageUrl', 'originalImageUrl', 'poemBgImage']) out[key] = command.remove();
     if (!has(source, 'originalImageUrls') || JSON.stringify(source.originalImageUrls) === JSON.stringify(source.imageUrls)) out.originalImageUrls = command.remove();
   }
+  if (bool(source.isAnonymous) || (has(source, 'isOriginal') && !bool(source.isOriginal)) || (has(source, 'publishMode') && source.publishMode !== 'poem')) out.signatureLayout = command.remove();
   if (source.isAnonymous === false) out.realAuthorOpenid = command.remove();
   return out;
 }
@@ -283,4 +299,4 @@ function toPostView(post) {
 const resolveOwner = post => post && (isAnonymousPost(post)
   ? (post.realAuthorOpenid || (post._openid !== '123456' ? post._openid : undefined))
   : post._openid);
-module.exports = { FIELDS, ALIASES, SPARSE, has, compactCreate, compactPatch, toPostView, resolveOwner, isAnonymousPost, normalizePoemFontSize, normalizePoemTextStyles, normalizeDiscussionGroups, mergeDiscussionTextStyles };
+module.exports = { FIELDS, ALIASES, SPARSE, has, compactCreate, compactPatch, toPostView, resolveOwner, isAnonymousPost, normalizeSignatureLayout, normalizePoemFontSize, normalizePoemTextStyles, normalizeDiscussionGroups, mergeDiscussionTextStyles };

@@ -1,5 +1,5 @@
 const { createPostsDatabase, withPostResponse } = require('./_lib/posts');
-const { normalizePoemFontSize, normalizePoemTextStyles } = require('./_lib/posts/schema');
+const { normalizeSignatureLayout, normalizePoemFontSize, normalizePoemTextStyles } = require('./_lib/posts/schema');
 const cloud = require('wx-server-sdk');
 
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV });
@@ -86,6 +86,8 @@ exports.main = async (event, context) => {
     textColor: (seriesBlocks[0] && seriesBlocks[0].textColor) || '#333',
     authorName: userNickName,
     authorAvatar: userAvatar,
+    authorSignature: userDoc.signatureUrl || '',
+    ...(event.signatureLayout ? { signatureLayout: normalizeSignatureLayout(event.signatureLayout) } : {}),
     createTime: now,
     votes: 0,
     commentCount: 0,

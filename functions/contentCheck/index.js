@@ -1,5 +1,5 @@
 const { createPostsDatabase, withPostResponse, prepareVisibility, insertPublishedPost, requirePublicationSociety } = require('./_lib/posts');
-const { normalizePoemFontSize, normalizePoemTextStyles, normalizeDiscussionGroups, mergeDiscussionTextStyles } = require('./_lib/posts/schema');
+const { normalizeSignatureLayout, normalizePoemFontSize, normalizePoemTextStyles, normalizeDiscussionGroups, mergeDiscussionTextStyles } = require('./_lib/posts/schema');
 const { createModerationService, collectImages } = require('./moderation');
 const { checkModerationBatches } = require('./_lib/moderation-gate');
 const { queueModerationReview } = require('./_lib/moderation-review');
@@ -446,6 +446,7 @@ exports.main = async (event, context) => {
       backgroundColor: backgroundColor || '',
       ...((isPoem || event.poemFontSize !== undefined) ? { poemFontSize: normalizePoemFontSize(event.poemFontSize) } : {}),
       ...((isPoem || event.poemTextStyles !== undefined) ? { poemTextStyles: isDiscussion ? mergeDiscussionTextStyles(normalizedSentenceGroups, content) : normalizePoemTextStyles(event.poemTextStyles, content) } : {}),
+      ...(isPoem && isOriginal && !isAnonymous && event.signatureLayout ? { signatureLayout: normalizeSignatureLayout(event.signatureLayout) } : {}),
       ...(isPoem && event.poemVertical === true ? { poemVertical: true } : {}),
       textColor: textColor || '#000000',
       highlightSentence: highlightSentenceValue || '',

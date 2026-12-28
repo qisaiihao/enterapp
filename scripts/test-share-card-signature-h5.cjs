@@ -49,32 +49,185 @@ async function main() {
       ctx.fillRect(20, 20, 200, 40);
       const signatureDataUrl = canvas.toDataURL('image/png');
       window.signatureCalls = [];
-      const tcb = uni.$tcb || getApp().$tcb;
-      tcb.__skipAuth = true;
+      const user = { _openid: 'viewer', nickName: '林夕', poemId: '12345', signatureUrl: origin + '/allowed.png' };
+      uni.setStorageSync('userInfo', user);
+      (await import('/utils/app-state.js')).setUserSession(user, user._openid);
+      uni.$ensureTcbAuthenticated = async () => {};
+      const tcb = { __skipAuth: true };
+      getCurrentPages().at(-1).$vm.$.appContext.config.globalProperties.$tcb = tcb;
+      uni.$tcb = getApp().$tcb = tcb;
       tcb.callFunction = async ({ name, data }) => {
+        if (name === 'contentCheck') {
+          window.published = { ...data, _id: 'allowed', _openid: 'viewer', authorSignature: user.signatureUrl };
+          return { result: { success: true, code: 0, postId: 'allowed' } };
+        }
+        if (name === 'getPostList' && window.published) return { result: { success: true, posts: [window.published] } };
         if (name === 'getPostDetail' && data.action === 'getCardSignature') {
           window.signatureCalls.push(data.postId);
           return { result: { success: true, signatureDataUrl } };
         }
         if (name === 'getPostDetail') return { result: { success: true, post: {
-          _id: data.postId, _openid: 'author', isPoem: true, isOriginal: true, authorName: '测试作者',
-          title: '测试诗歌', content: '测试诗句', backgroundColor: '#a4c4bd', textColor: '#333333',
-          authorSignature: `${origin}/${data.postId}.png`
+          ...window.published, _id: data.postId, authorName: '林夕',
+          signatureLayout: data.postId === 'allowed' ? window.published.signatureLayout :
+            data.postId === 'hidden' ? { full: { size: 100, visible: false, position: null } } : null,
+          authorSignature: origin + '/' + data.postId + '.png'
         } } };
-        return { result: { success: true, openid: 'viewer', comments: [] } };
+        return { result: { success: true, openid: 'viewer', userInfo: user, config: { enabled: false }, comments: [], tags: [], activities: [], notices: [], posts: [] } };
       };
       return signatureDataUrl;
     }, imageOrigin);
     signatureBytes = Buffer.from(signature.split(',')[1], 'base64');
 
-    for (const postId of ['denied', 'allowed']) {
+    const route = name => page.waitForFunction(path => getCurrentPages().at(-1)?.route === path && !!getCurrentPages().at(-1)?.$vm, {}, name);
+    await page.evaluate(() => uni.switchTab({ url: '/pages/index/index' }));
+    await route('pages/index/index');
+    await page.evaluate(() => uni.navigateTo({ url: '/pages-publish/add/add' }));
+    await route('pages-publish/add/add');
+    await page.waitForSelector('.floating-action-btn');
+    const preview = async () => {
+      await page.evaluate(() => getCurrentPages().at(-1).$vm.goToPreview());
+      await route('pages-publish/preview/preview');
+      await page.waitForSelector('.signature-edit', { visible: true });
+      await page.waitForSelector('.signature-image-small img');
+      await page.tap('.full-tab');
+      await page.waitForSelector('.signature-image img');
+    };
+    await page.evaluate(() => {
+      Object.assign(getCurrentPages().at(-1).$vm, {
+        title: '晚风', content: '月光落在院子里\n雨打在窗前\n一盏灯，留住了傍晚\n\n树梢微微摇晃\n晚风捎来一封信',
+        publishMode: 'poem', isOriginal: true, author: '林夕', highlightLines: ['月光落在院子里', '雨打在窗前']
+      });
+    });
+    const cardSettings = () => page.evaluate(() => JSON.parse(JSON.stringify(getCurrentPages().at(-1).$vm.post.signatureLayout)));
+    const handle = () => page.$eval('.signature-handle', el => {
+      const card = el.closest('.signature-plane').getBoundingClientRect();
+      const rect = el.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, width: rect.width, height: rect.height,
+        relativeX: (rect.left - card.left) / (card.width - rect.width),
+        relativeY: (rect.top - card.top) / (card.height - rect.height) };
+    });
+    const drag = async (dx, dy) => {
+      const start = await handle();
+      await page.touchscreen.touchStart(start.x, start.y);
+      await page.touchscreen.touchMove(start.x + dx / 2, start.y + dy / 2);
+      await page.touchscreen.touchMove(start.x + dx, start.y + dy);
+      await page.touchscreen.touchEnd();
+      const end = await handle();
+      assert.ok(Math.abs(end.x - start.x - dx) < 2 && Math.abs(end.y - start.y - dy) < 2,
+        'The signature follows the finger in both directions');
+      return end;
+    };
+    const resizeCorner = async (factor, mouse = false) => {
+      const start = await handle();
+      const knob = await page.$eval('.signature-resize', el => {
+        const rect = el.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      });
+      const x = knob.x + start.width * (factor - 1);
+      const y = knob.y + start.height * (factor - 1);
+      if (mouse) {
+        await page.mouse.move(knob.x, knob.y);
+        await page.mouse.down();
+        await page.mouse.move(x, y, { steps: 4 });
+        await page.mouse.up();
+      } else {
+        await page.touchscreen.touchStart(knob.x, knob.y);
+        await page.touchscreen.touchMove(x, y);
+        await page.touchscreen.touchEnd();
+      }
+      const end = await handle();
+      for (const dim of ['width', 'height']) assert.ok(Math.abs(end[dim] - start[dim] * factor) < 2, dim + ' scales in proportion');
+      assert.ok(Math.abs(end.x - end.width / 2 - (start.x - start.width / 2)) < 2, 'Corner resize keeps the left edge fixed');
+      assert.ok(Math.abs(end.y - end.height / 2 - (start.y - start.height / 2)) < 2, 'Corner resize keeps the top edge fixed');
+    };
+    const pinch = async () => {
+      const { x, y, width } = await handle();
+      const client = await page.createCDPSession();
+      const points = radius => [-1, 1].map((sign, id) => ({ id, x: Math.round(x) + sign * radius, y: Math.round(y) }));
+      await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points(40) });
+      await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: points(20) });
+      await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await client.detach();
+      const end = await handle();
+      assert.ok(Math.abs(end.width * 2 - width) < 2, 'Pinching scales the selected signature');
+      assert.ok(Math.abs(end.x - x) < 2 && Math.abs(end.y - y) < 2, 'Pinching in place keeps the center fixed');
+    };
+    await preview();
+    const initial = await handle();
+    await page.tap('.signature-handle');
+    await page.waitForSelector('.signature-resize', { visible: true });
+    assert.deepEqual(await handle(), initial, 'Selecting does not move the card');
+    assert.match(await page.$eval('.signature-tools', el => getComputedStyle(el).fontFamily), /Huiwen-mincho/);
+    assert.equal(await page.$('.signature-slider, .signature-value'), null);
+    assert.doesNotMatch(await page.$eval('.signature-tools', el => el.textContent), /%/);
+    await resizeCorner(0.65);
+    await resizeCorner(1.3, true);
+    await page.tap('.signature-reset');
+    await pinch();
+    assert.ok(Math.abs((await handle()).width * 2 - initial.width) < 2);
+    await page.tap('.signature-switch');
+    await page.waitForSelector('.signature-handle', { hidden: true });
+    assert.equal((await cardSettings()).full.visible, false);
+    await page.tap('.signature-switch');
+    assert.equal((await cardSettings()).full.size, 50);
+    await page.waitForSelector('.signature-handle', { visible: true });
+    const beforeDeselect = await handle();
+    await page.tap('.signature-plane');
+    await page.waitForSelector('.signature-resize', { hidden: true });
+    assert.deepEqual(await handle(), beforeDeselect, 'Tapping outside clears selection without moving the signature');
+    await drag(-8, -6);
+    await page.tap('.signature-reset');
+    assert.deepEqual((await cardSettings()).full, { size: 100, visible: true, position: null });
+    await pinch();
+    const full = await drag(-135, -36);
+    await page.tap('.excerpt-tab');
+    await page.waitForSelector('.signature-image-small');
+    assert.doesNotMatch(await page.$eval('.preview-poem', el => el.textContent), /晚风捎来/);
+    assert.equal((await cardSettings()).excerpt.size, 100);
+    await resizeCorner(0.23);
+    assert.equal((await cardSettings()).excerpt.size, 25);
+    await drag(-16, 0);
+    assert.equal((await cardSettings()).excerpt.size, 25, 'The smallest signature can still be moved independently');
+    await resizeCorner(2);
+    await page.tap('.signature-reset');
+    const excerpt = await drag(-185, -30);
+    const layout = await cardSettings();
+    assert.deepEqual(await page.evaluate(() => uni.getStorageSync('publish_working_draft_v1').signatureLayout), layout);
+    await page.tap('.full-tab');
+    await page.waitForSelector('.signature-image');
+    assert.deepEqual(await handle(), full);
+    await page.evaluate(() => uni.navigateBack());
+    await route('pages-publish/add/add');
+    await preview();
+    assert.deepEqual(await cardSettings(), layout, 'Returning from composition keeps both layouts');
+    await page.tap('.bottom-buttons .button-item:last-child');
+    await page.waitForFunction(() => !!window.published);
+    assert.deepEqual(await page.evaluate(() => window.published.signatureLayout), layout, 'Publishing includes both layouts');
+    await route('pages/index/index');
+    await page.evaluate(() => uni.switchTab({ url: '/pages/poem-square/poem-square' }));
+    await route('pages/poem-square/poem-square');
+    await page.waitForSelector('.poem-card .signature-image-small', { visible: true });
+    assert.equal(await page.$('.poem-card .signature-resize'), null, 'Published signatures have no editing controls');
+    for (const expected of [excerpt, full]) {
+      if (expected === full) {
+        await page.tap('.poem-card .post-content');
+        await page.waitForSelector('.poem-card .signature-image', { visible: true });
+        await page.$eval('.poem-card', el => Promise.all(el.getAnimations().map(animation => animation.finished.then(() => true))));
+      }
+      const actual = await handle();
+      for (const axis of ['relativeX', 'relativeY']) assert.ok(Math.abs(actual[axis] - expected[axis]) < 0.005, axis + ' matches preview');
+      assert.equal(actual.width, expected.width);
+    }
+    let original;
+    let published;
+    for (const postId of ['denied', 'allowed', 'hidden', 'allowed']) {
       await page.evaluate(id => new Promise((resolve, reject) => uni.navigateTo({
         url: `/pages/post-detail/post-detail?id=${id}`, success: resolve, fail: reject
       })), postId);
       await page.waitForFunction(id => getCurrentPages().at(-1)?.$vm?.post?._id === id, {}, postId);
       await page.tap('uni-page-body .share-icon-container');
       await page.waitForFunction(() => getCurrentPages().at(-1)?.$vm?.shareImageFilePath?.startsWith('data:image/jpeg'));
-      const pixels = await page.evaluate(async () => {
+      const readExport = () => page.evaluate(async () => {
         const detail = getCurrentPages().at(-1).$vm;
         const saved = new Image();
         saved.src = detail.shareImageFilePath;
@@ -86,20 +239,49 @@ async function main() {
         ctx.drawImage(saved, 0, 0);
         const rgba = ctx.getImageData(0, 0, saved.width, saved.height).data;
         let signaturePixels = 0;
+        let left = saved.width, right = -1, top = saved.height, bottom = -1;
         for (let i = 0; i < rgba.length; i += 4) {
-          if (rgba[i] > 170 && rgba[i + 1] < 60 && rgba[i + 2] > 95) signaturePixels += 1;
+          if (rgba[i] > 170 && rgba[i + 1] < 60 && rgba[i + 2] > 95) {
+            signaturePixels += 1;
+            const x = (i / 4) % saved.width;
+            const y = Math.floor(i / 4 / saved.width);
+            left = Math.min(left, x);
+            right = Math.max(right, x);
+            top = Math.min(top, y);
+            bottom = Math.max(bottom, y);
+          }
         }
-        return { signaturePixels, sharedPreview: detail.shareImageUrl === detail.shareImageFilePath };
+        window.lastExport = detail.shareImageFilePath;
+        return { signaturePixels, height: saved.height, sharedPreview: detail.shareImageUrl === detail.shareImageFilePath,
+          signatureWidth: right - left + 1, signatureHeight: bottom - top + 1,
+          centerX: (left + right + 1) / (2 * saved.width), centerY: (top + bottom + 1) / (2 * saved.height) };
       });
-      assert.ok(pixels.signaturePixels > 1000, `${postId} exported JPEG is missing the signature pixels`);
+      const pixels = await readExport();
       assert.ok(pixels.sharedPreview, 'Preview and save must use the same generated image');
+      assert.equal(await page.$('.signature-btn'), null, 'Signature placement belongs to publication');
+      if (postId === 'hidden') {
+        assert.equal(pixels.signaturePixels, 0);
+      } else if (postId === 'denied') {
+        assert.ok(pixels.signaturePixels > 1000 && pixels.centerX > 0.7, 'Another poem uses the default layout');
+        original = pixels;
+      } else {
+        assert.ok(pixels.signaturePixels > original.signaturePixels * 0.22 && pixels.signaturePixels < original.signaturePixels * 0.28);
+        assert.equal(pixels.signatureWidth, original.signatureWidth / 2);
+        assert.equal(pixels.signatureHeight, original.signatureHeight / 2);
+        assert.ok(pixels.height < original.height);
+        const { x, y } = layout.full.position;
+        assert.ok(Math.abs(pixels.centerX - (x * 630 + 60) / 750) < 0.005);
+        assert.ok(Math.abs(pixels.centerY - (y * (pixels.height - 80) + 40) / pixels.height) < 0.005);
+        if (published) assert.deepEqual(pixels, published, 'Reopening restores the same signature size and placement');
+        published = pixels;
+      }
       await page.evaluate(() => new Promise((resolve, reject) => uni.navigateBack({ success: resolve, fail: reject })));
     }
     assert.deepEqual(await page.evaluate(() => window.signatureCalls), ['denied']);
     for (const id of ['denied', 'allowed']) {
       assert.ok(requests.some(req => req.path === `/${id}.png` && req.origin === appUrl.origin), `${id} must try a browser CORS request`);
     }
-    console.log('[test-share-card-signature-h5] PASS: detail-page JPEG includes the signature with and without storage CORS');
+    console.log('[test-share-card-signature-h5] PASS: selection, corner resize, pinch, dragging, both layouts, drafts, publication, per-poem JPEG position, typeface, size, visibility, reset and CORS');
   } finally {
     if (browser) await browser.close();
     await new Promise(resolve => imageServer.close(resolve));

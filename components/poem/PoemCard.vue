@@ -1,8 +1,8 @@
 <template>
   <view
     v-if="post"
-    :class="['poem-card', isSeries && !seriesExpanded ? 'stacked-series-card' : '']"
-    :style="[readFontVars, poemFontVars, { backgroundColor: cardBackgroundColor }]"
+    :class="['poem-card', { 'poem-card--preview': preview }, isSeries && !seriesExpanded ? 'stacked-series-card' : '']"
+    :style="[preview ? {} : readFontVars, preview ? {} : poemFontVars, { backgroundColor: cardBackgroundColor }]"
   >
     <view
       v-if="isSeries && !seriesExpanded"
@@ -13,7 +13,7 @@
     <block v-if="seriesExpanded && currentSeriesPoem">
       <view class="series-expanded-wrapper">
         <view
-          class="series-single-card"
+          class="series-single-card" :class="{ 'post-content-navigator': preview }"
           :style="{ backgroundColor: cardBackgroundColor }"
           @tap="emitCardTap"
           @longpress="emitLongpress"
@@ -37,26 +37,17 @@
 
             <PoemCreationMeta v-if="showCreationMeta" :post="post" :color="cardTextColor" />
 
-            <view v-if="canShowSignature" :class="['user-signature', { 'user-signature--vertical': post.poemVertical }]">
-              <image
-                v-if="mediaSrc(post.authorSignature, 'optional')"
-                class="signature-image"
-                :src="mediaSrc(post.authorSignature, 'optional')"
-                @load="mediaReady(post.authorSignature)"
-                @error="mediaError(post.authorSignature)"
-                mode="aspectFit"
-                :webp="true"
-                :show-menu-by-longpress="false"
-              ></image>
-            </view>
+            <PoemSignature v-if="canShowSignature" :src="post.authorSignature" :settings="post.signatureLayout?.full"
+              :vertical="post.poemVertical" :creation="showCreationMeta" series :editable="preview" :editing="editingSignature"
+              @select="$emit('signature-select', $event)" @change="$emit('signature-change', $event)" />
           </view>
         </view>
 
-        <view class="series-page-indicator">
+        <view class="series-page-indicator" :class="{ 'preview-series-pagination': preview }">
           {{ currentSeriesIndex + 1 }} / {{ seriesPoems.length }}
         </view>
 
-        <view class="vote-section" :style="{ backgroundColor: cardBackgroundColor }">
+        <view v-if="!preview" class="vote-section" :style="{ backgroundColor: cardBackgroundColor }">
           <view class="actions-left"></view>
           <view class="button-group">
             <view class="like-icon-container" @tap.stop.prevent="emitVote">
@@ -77,7 +68,7 @@
     <block v-if="!seriesExpanded">
       <view
         class="post-content-navigator"
-        :class="{ 'has-vote-section': post.isExpanded && !isSeries }"
+        :class="{ 'has-vote-section': !preview && post.isExpanded && !isSeries }"
         :style="{ backgroundColor: cardBackgroundColor }"
         @tap="emitCardTap"
         @longpress="emitLongpress"
@@ -112,36 +103,16 @@
 
           <PoemCreationMeta v-if="showCreationMeta" :post="post" :color="cardTextColor" />
 
-          <view v-if="post.isExpanded && canShowSignature" :class="['user-signature', { 'user-signature--vertical': post.poemVertical }]">
-            <image
-              v-if="mediaSrc(post.authorSignature, 'optional')"
-              class="signature-image"
-              :src="mediaSrc(post.authorSignature, 'optional')"
-              @load="mediaReady(post.authorSignature)"
-              @error="mediaError(post.authorSignature)"
-              mode="aspectFit"
-              :webp="true"
-              :show-menu-by-longpress="false"
-            ></image>
-          </view>
-
-          <view v-if="!post.isExpanded && canShowSignature" :class="['user-signature-small', { 'user-signature-small--vertical': post.poemVertical }]">
-            <image
-              v-if="mediaSrc(post.authorSignature, 'optional')"
-              class="signature-image-small"
-              :src="mediaSrc(post.authorSignature, 'optional')"
-              @load="mediaReady(post.authorSignature)"
-              @error="mediaError(post.authorSignature)"
-              mode="aspectFit"
-              :webp="true"
-              :show-menu-by-longpress="false"
-            ></image>
-          </view>
+          <PoemSignature v-if="canShowSignature" :key="post.isExpanded ? 1 : 0" :src="post.authorSignature"
+            :settings="post.isExpanded ? post.signatureLayout?.full : post.signatureLayout?.excerpt"
+            :small="!post.isExpanded" :vertical="post.poemVertical" :creation="showCreationMeta"
+            :editable="preview" :editing="editingSignature"
+            @select="$emit('signature-select', $event)" @change="$emit('signature-change', $event)" />
         </view>
       </view>
 
       <view
-        v-if="post.isExpanded && !isSeries"
+        v-if="!preview && post.isExpanded && !isSeries"
         class="vote-section"
         :style="{ backgroundColor: cardBackgroundColor }"
       >
@@ -166,6 +137,7 @@
 <script>
 import { getPostLikeIcon } from '@/utils/postLikeIcon.js';
 import { getReadableTextColor, getThemedCardBackgroundColor } from '@/utils/uiHelpers.js';
+import PoemSignature from './PoemSignature.vue';
 import PoemCreationMeta from './PoemCreationMeta.vue';
 import { getCreationLabel } from '@/utils/poemCreation.js';
 import { getPoemFontVars } from '@/utils/poemTypography.js';
@@ -235,17 +207,21 @@ const mouseLongpress = {
 
 export default {
   name: 'PoemCard',
-  components: { PoemRichText, PoemCreationMeta },
+  components: { PoemRichText, PoemCreationMeta, PoemSignature },
   // #ifdef H5
   directives: { mouseLongpress },
   // #endif
   emits: [
     'card-tap',
+    'signature-select',
+    'signature-change',
     'vote',
     'comment',
     'longpress'
   ],
   props: {
+    preview: Boolean,
+    editingSignature: Boolean,
     post: {
       type: Object,
       required: true
@@ -307,7 +283,7 @@ export default {
     },
     canShowSignature() {
       const signature = this.post.authorSignature;
-      return this.showSignature && !this.post.isAnonymous && !!signature && !String(signature).startsWith('cloud://');
+      return this.showSignature && !this.post.isAnonymous && this.post.isOriginal !== false && !!signature && !String(signature).startsWith('cloud://');
     }
   },
   methods: {
@@ -461,6 +437,7 @@ export default {
 .comment-count { display: flex; align-items: center; gap: 8rpx; padding: 10rpx 15rpx; color: var(--app-post-action-color, #999); }
 .comment-icon { width: 60rpx; height: 60rpx; filter: var(--app-post-action-icon-filter, none); opacity: var(--app-post-action-icon-opacity, 1); }
 .like-icon { width: 60rpx; height: 60rpx; margin-top: 5px; }
+
 .like-icon--voted { filter: none; opacity: 1; }
 .like-icon--seed:not(.like-icon--voted),
 .like-icon--leaf:not(.like-icon--voted),
@@ -470,68 +447,7 @@ export default {
   opacity: 1;
 }
 
-.user-signature {
-  position: absolute;
-  bottom: 10rpx;
-  right: 60rpx;
-  z-index: 10;
-  pointer-events: none;
-}
-
-.user-signature.user-signature--vertical {
-  left: 60rpx;
-  right: auto;
-}
-
-.signature-image {
-  width: 180rpx;
-  height: 90rpx;
-  opacity: 0.8;
-  filter: drop-shadow(0 2rpx 4rpx rgba(0, 0, 0, 0.1));
-  display: block;
-  background: transparent;
-  /* #ifdef MP-WEIXIN */
-  image-rendering: -webkit-optimize-contrast;
-  /* #endif */
-}
-
-.series-single-card .user-signature { bottom: 20rpx; }
-
-.post-item--creation .user-signature,
-.post-item--creation .user-signature-small {
-  position: static;
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 12rpx;
-}
-
-.post-item--creation .user-signature--vertical,
-.post-item--creation .user-signature-small--vertical {
-  justify-content: flex-start;
-}
-
-.user-signature-small {
-  position: absolute;
-  bottom: 30rpx;
-  right: 60rpx;
-  z-index: 10;
-  pointer-events: none;
-}
-
-.user-signature-small.user-signature-small--vertical {
-  left: 60rpx;
-  right: auto;
-}
-
-.signature-image-small {
-  width: 100rpx;
-  height: 50rpx;
-  opacity: 0.6;
-  filter: drop-shadow(0 1rpx 2rpx rgba(0, 0, 0, 0.1));
-  display: block;
-  background: transparent;
-  /* #ifdef MP-WEIXIN */
-  image-rendering: -webkit-optimize-contrast;
-  /* #endif */
-}
+.poem-card--preview { margin-bottom: 0; box-shadow: none; }
+.poem-card--preview .post-content-navigator { overflow: visible; }
+.poem-card--preview:active { transform: none; }
 </style>

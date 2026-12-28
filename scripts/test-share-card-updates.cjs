@@ -4,7 +4,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { parse } = require('@babel/parser');
 
-function loadModule(file, globals = {}) {
+function loadModule(file, globals = {}, named = []) {
   let source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   if (file.endsWith('.vue')) source = source.match(/<script>([\s\S]*?)<\/script>/)[1];
   const bindings = {};
@@ -23,6 +23,7 @@ function loadModule(file, globals = {}) {
     console: { log() {}, warn() {}, error() {} }, ...globals
   };
   vm.runInNewContext(source, sandbox, { filename: file });
+  for (const name of named) sandbox.module.exports[name] = sandbox[name];
   return sandbox.module.exports;
 }
 
@@ -90,6 +91,7 @@ function createPage(globals = {}) {
 
 async function main() {
   await checkPendingFontPreview();
+  await checkWeeklySignatureSettings();
   await checkLatestRequestAndClose();
   await checkSingleColorEvent();
   await checkLateCanvasAndExport();
@@ -97,6 +99,57 @@ async function main() {
   await checkPaintedSignature('mp-weixin');
   await checkPaintedSignature('app');
   console.log('[test-share-card-updates] PASS: card colors, render cancellation and App/WeChat signature images');
+}
+
+async function checkWeeklySignatureSettings() {
+  const clock = fakeClock();
+  let account = 'reader';
+  const settings = loadModule('utils/shareSignatureSettings.js', {
+    getActiveAccountId: () => account,
+    uni: { getStorageSync: key => key === 'share-signature:reader:poem' ? { signatureSize: 50, signatureVisible: false } : null }
+  }, ['readShareSignature']);
+  const options = loadModule('pages-content/components/weekly/WeeklyShareCardModal.vue', {
+    ...settings, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout
+  });
+  const generated = [];
+  const page = {
+    ...options.data(), ...options.methods, post: { isAnonymous: true, authorSignature: 'private.png' },
+    $nextTick(callback) { Promise.resolve().then(callback); },
+    generateShareImage() { generated.push(plain(this.shareConfig)); }
+  };
+  page.sharePost = options.computed.sharePost.call(page);
+  assert.equal(options.computed.shouldShowSignature.call(page), false, 'Anonymous weekly posts keep their privacy setting');
+  page.post = { _id: 'weekly-snapshot', postId: 'poem', authorSignature: 'signed.png' };
+  page.sharePost = options.computed.sharePost.call(page);
+  page.resetAndRender();
+  await clock.advance(500);
+  assert.equal(page.shareConfig.signatureSize, 50);
+  assert.equal(page.shareConfig.signatureVisible, false);
+  const detail = createPage(settings).page;
+  detail.post = { ...detail.post, isPoem: true, authorSignature: 'signed.png' };
+  detail.onShare();
+  assert.equal(detail.shareConfig.signatureSize, 50, 'Old weekly and detail cards share the legacy poem ID');
+  account = 'another-reader';
+  assert.equal(settings.readShareSignature(detail.post).signatureSize, 100, 'Old preferences stay local to the reader');
+  const layout = {
+    excerpt: { size: 35, visible: false, position: null },
+    full: { size: 75, visible: true, position: { x: 0.25, y: 0.46 } }
+  };
+  page.sharePost.signatureLayout = layout;
+  detail.post.signatureLayout = layout;
+  for (account of ['reader', 'another-reader']) {
+    page.resetAndRender();
+    await clock.advance(500);
+    page.onFontSizePreview(44);
+    await clock.advance(500);
+    detail.onShare();
+    for (const config of [detail.shareConfig, generated.at(-1)]) {
+      assert.equal(config.signatureSize, 75, 'Published size overrides the reader’s export history');
+      assert.equal(config.signatureVisible, true);
+      assert.deepEqual(plain(config.signaturePosition), layout.full.position);
+    }
+    assert.equal(generated.at(-1).fontSize, 44);
+  }
 }
 
 async function checkPendingFontPreview() {
@@ -258,10 +311,14 @@ async function checkPaintedSignature(platform) {
   const painted = [];
   const imageRequests = [];
   const ctx = createPaintContext(painted);
+  let signatureBottom;
+  let signaturePoint;
   ctx.drawImage = (image, x, y, width, height) => {
     if (platform === 'mp-weixin' && typeof image === 'string') {
       throw new TypeError('2D canvas requires an image created by its canvas node');
     }
+    signatureBottom = y + height;
+    signaturePoint = { x, y };
     painted.push({ kind: 'image', path: typeof image === 'string' ? image : image.src, width, height });
   };
   const canvasNode = {
@@ -318,6 +375,41 @@ async function checkPaintedSignature(platform) {
     `${platform} must export the signature image at its original aspect ratio`);
   assert.ok(!painted.some(item => item.text === post.authorName), 'A loaded signature replaces the author name');
   assert.equal(imageRequests.filter(src => src === remotePath).length, 1, 'Measurement and drawing share the fetched image');
+
+  const originalHeight = exports[0][1];
+  const originalPoint = signaturePoint;
+  page.shareConfig.signaturePosition = { x: 0.25, y: 0.4 };
+  await drawPost();
+  assert.deepEqual(signaturePoint, { x: Math.round((750 - 240) * 0.25), y: Math.round((originalHeight - 60) * 0.4) });
+  page.shareConfig.signaturePosition = { x: 0, y: 1 };
+  await drawPost();
+  assert.ok(signaturePoint.x >= 0 && signatureBottom <= originalHeight && signatureBottom > originalHeight - 24,
+    'The lower left area beside the watermark is available');
+  page.shareConfig.signaturePosition = { x: 1, y: 1 };
+  await drawPost();
+  assert.ok(signatureBottom <= originalHeight - 180 - 24 && signaturePoint.x + 240 <= 750,
+    'A drag into the lower right corner keeps the image inside the card and clear of the watermark');
+  page.shareConfig.signaturePosition = null;
+  await drawPost();
+  assert.deepEqual(signaturePoint, originalPoint);
+  for (const size of [25, 50, 150]) {
+    page.shareConfig.signatureSize = size;
+    await drawPost();
+    assert.deepEqual(painted.find(item => item.kind === 'image'),
+      { kind: 'image', path: localPath, width: 240 * size / 100, height: 60 * size / 100 });
+    assert.equal(exports[0][1], originalHeight - 60 + 60 * size / 100, 'Adjust canvas height with the signature');
+  }
+  page.shareConfig.signatureVisible = false;
+  await drawPost();
+  assert.deepEqual(imageRequests, [], 'Hidden signatures must not fetch the image');
+  assert.ok(!painted.some(item => item.kind === 'image'));
+  assert.ok(painted.some(item => item.text === post.authorName), 'Keep text attribution when handwriting is hidden');
+  assert.equal(exports[0][1], originalHeight - 60 + 28, 'Only reserve space for the text attribution');
+  page.shareConfig.signatureVisible = true;
+  await drawPost();
+  assert.equal(painted.find(item => item.kind === 'image').width, 360, 'Showing a signature restores its size');
+  await drawPost({ content: '一行\n二行\n三行' });
+  assert.ok(signatureBottom < exports[0][1] - 180 - 24, 'Signature must end above the top edge of the watermark');
 
   await drawPost({ authorSignature: 'https://storage.example.test/missing.png' });
   assert.ok(painted.some(item => item.text === post.authorName), 'An unavailable signature falls back to the author name');

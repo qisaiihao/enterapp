@@ -1,5 +1,5 @@
 const { createPostsDatabase, withPostResponse, prepareVisibility, insertPublishedPost, requirePublicationSociety } = require('./_lib/posts');
-const { normalizePoemFontSize, normalizePoemTextStyles, normalizeDiscussionGroups, mergeDiscussionTextStyles } = require('./_lib/posts/schema');
+const { normalizeSignatureLayout, normalizePoemFontSize, normalizePoemTextStyles, normalizeDiscussionGroups, mergeDiscussionTextStyles } = require('./_lib/posts/schema');
 const { moderateBeforeWrite } = require('./_lib/moderation-gate');
 const { queueModerationReview } = require('./_lib/moderation-review');
 // 云函数：createPost
@@ -75,6 +75,9 @@ exports.main = async (event, context) => {
     };
     if (postData.isPoem || event.poemFontSize !== undefined) postData.poemFontSize = normalizePoemFontSize(event.poemFontSize);
     if (postData.isPoem || event.poemTextStyles !== undefined) postData.poemTextStyles = normalizePoemTextStyles(event.poemTextStyles, postData.content);
+    if (postData.isPoem && postData.isOriginal && !isAnonymous && event.signatureLayout) {
+      postData.signatureLayout = normalizeSignatureLayout(event.signatureLayout);
+    }
     if (postData.isPoem && event.poemVertical === true) postData.poemVertical = true;
 
     // 添加颜色信息

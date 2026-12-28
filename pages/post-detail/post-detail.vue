@@ -404,6 +404,7 @@ import { rpxToPx } from '@/utils/layout.js';
 
 // API函数导入
 import { getPostCardSignature } from '@/api-cache/post.js';
+import { readShareSignature } from '@/utils/shareSignatureSettings.js';
 import { togglePostVisibility, deletePost as deletePostApi, saveDraft as saveDraftApi } from '@/api-cache/profile-actions.js';
 import { likeComment } from '@/api-cache/comment.js';
 
@@ -1144,7 +1145,7 @@ export default {
                 return;
             }
 
-            // 初始化shareConfig使用帖子的实际颜色
+            Object.assign(this.shareConfig, readShareSignature(this.post));
             this.shareConfig.backgroundColor = this.post.backgroundColor || '#FFFFFF';
             this.shareConfig.textColor = this.post.textColor || '#000000';
             this.shareConfig.fontSize = this.post.poemFontSize ? Math.round(38 * this.post.poemFontSize / 14) : 38;
@@ -1480,6 +1481,7 @@ export default {
                 });
 
             } catch (error) {
+                if (renderToken !== this.shareRenderToken) return;
                 console.error('【post-detail】绘制过程中出现严重错误:', error);
                 uni.showToast({ title: '图片生成失败，请重试', icon: 'none' });
             }

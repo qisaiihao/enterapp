@@ -13,6 +13,9 @@ const LEGACY_FONT_MAP = {
 };
 
 const signaturePreprocessCache = new Map();
+const WATERMARK_WIDTH = 220;
+const WATERMARK_HEIGHT = 180;
+const WATERMARK_MARGIN = 24;
 
 function isMiniProgramEnv() {
     return typeof wx !== 'undefined' && !!wx;
@@ -548,9 +551,9 @@ function drawRoundedRect(ctx, x, y, width, height, radius) {
  * 绘制右下角水印
  */
 function drawCornerWatermark(ctx, canvasWidth, canvasHeight) {
-    const margin = 24;
-    const w = 220;
-    const h = 180;
+    const margin = WATERMARK_MARGIN;
+    const w = WATERMARK_WIDTH;
+    const h = WATERMARK_HEIGHT;
     const stepX = 0.55;
     const stepY = 0.60;
     const x0 = canvasWidth - w - margin;
@@ -669,13 +672,14 @@ async function calculateShareCardHeight(options) {
 
     // 计算签名高度
     const signatureTopGap = 40;
-    const fixedSignatureWidth = 240; // 签名宽度（从 120 增加到 240，两倍大小）
+    const showSignatureImage = shouldShowSignature && post.authorSignature && shareConfig.signatureVisible !== false;
+    const fixedSignatureWidth = Math.round(240 * (shareConfig.signatureSize || 100) / 100);
     const signatureTextFontSize = 28;
     let signatureDrawHeight = 0;
     let preparedSignatureUrl = '';
     let signatureImageInfo = null;
     
-    if (post.authorSignature && shouldShowSignature) {
+    if (showSignatureImage) {
         try {
             preparedSignatureUrl = await prepareSignatureForCard(post.authorSignature, { postId: post._id, loadSignatureFallback });
             const sigInfo = await getImageInfoSafe(preparedSignatureUrl || post.authorSignature);
@@ -695,16 +699,18 @@ async function calculateShareCardHeight(options) {
     const isNonOriginalPoem = post.isPoem && post.isOriginal === false && post.author;
     const needsAuthorSpace = shouldShowSignature || isNonOriginalPoem;
 
-    let finalCanvasHeight = textTopPadding + titleHeight + titleBottomSpacing + contentHeight + creationHeight
-        + (post.authorSignature && shouldShowSignature
-            ? (signatureTopGap + signatureDrawHeight)
-            : (needsAuthorSpace && ((post.authorName && post.authorName.trim()) || (post.author && post.author.trim())))
-                ? (signatureTopGap + signatureTextFontSize)
-                : 0)
-        + textBottomPadding + 10;
-
+    const hasAuthor = needsAuthorSpace && (post.authorName?.trim() || post.author?.trim());
+    const authorHeight = showSignatureImage ? signatureTopGap + signatureDrawHeight
+        : hasAuthor ? signatureTopGap + signatureTextFontSize : 0;
     const safetyMargin = Math.max(60, Math.ceil(lineHeight * 1.5));
-    finalCanvasHeight += safetyMargin;
+    const bodyTop = textTopPadding + titleHeight + titleBottomSpacing;
+    let finalCanvasHeight = bodyTop + contentHeight + creationHeight + authorHeight + textBottomPadding + 10 + safetyMargin;
+    if (post.authorSignature && shouldShowSignature && authorHeight) {
+        // 普通横排从首行基线起绘。短诗已有的留白可用于容纳右下角水印。
+        const baselineOffset = verticalLayout || styledLines ? 0 : fontSize;
+        const signatureBottom = bodyTop + baselineOffset + wrappedContentHeight + creationHeight + authorHeight;
+        finalCanvasHeight = Math.max(finalCanvasHeight, signatureBottom + 20 + WATERMARK_HEIGHT + WATERMARK_MARGIN);
+    }
 
     return {
         canvasHeight: Math.ceil(finalCanvasHeight),
@@ -732,6 +738,24 @@ async function calculateShareCardHeight(options) {
         preparedSignatureUrl,
         signatureImageInfo
     };
+}
+
+// 坐标按签名可移动的宽高保存，换字号或缩放签名后仍能贴近原来的边缘。
+function getSignaturePoint(layer, position) {
+    const { canvasWidth, canvasHeight, width, height, defaultX, defaultY } = layer;
+    if (!position) return { x: defaultX, y: defaultY };
+    const gap = 12;
+    const maxX = canvasWidth - width;
+    const maxY = canvasHeight - height;
+    let x = Math.max(gap, Math.min(maxX - gap, position.x * maxX));
+    let y = Math.max(gap, Math.min(maxY - gap, position.y * maxY));
+    const left = maxX - WATERMARK_WIDTH - WATERMARK_MARGIN - gap;
+    const above = maxY - WATERMARK_HEIGHT - WATERMARK_MARGIN - gap;
+    if (x > left && y > above) {
+        if (x - left < y - above) x = left;
+        else y = above;
+    }
+    return { x: Math.round(x), y: Math.round(y) };
 }
 
 /**
@@ -867,13 +891,16 @@ async function drawShareCardContent(options) {
     }
 
     // 绘制签名
-    if (post.authorSignature && shouldShowSignature) {
-        const signatureMargin = 40;
-        const signatureX = canvasWidth - fixedSignatureWidth - signatureMargin;
-        const signatureY = Math.min(y + signatureTopGap, canvasHeight - signatureDrawHeight - signatureMargin);
+    if (shouldShowSignature && signatureDrawHeight > 0) {
+        const layout = {
+            canvasWidth, canvasHeight, width: fixedSignatureWidth, height: signatureDrawHeight,
+            defaultX: canvasWidth - fixedSignatureWidth - 40,
+            defaultY: Math.min(y + signatureTopGap, canvasHeight - signatureDrawHeight - 40)
+        };
+        const src = preparedSignatureUrl || post.authorSignature;
+        const point = getSignaturePoint(layout, shareConfig.signaturePosition);
         try {
-            await drawImageAsync(ctx, preparedSignatureUrl || post.authorSignature,
-                signatureX, signatureY, fixedSignatureWidth, signatureImageInfo);
+            await drawImageAsync(ctx, src, point.x, point.y, fixedSignatureWidth, signatureImageInfo);
         } catch (e) {
             console.warn('draw signature image failed, fallback to text signature', e);
             drawTextSignature(post.authorName || post.author);

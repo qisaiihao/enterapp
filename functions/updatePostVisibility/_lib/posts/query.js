@@ -135,6 +135,7 @@ function expandFields(fields) {
     out.poemFontSize = true;
     out.poemTextStyles = true;
     out.poemVertical = true;
+    out.signatureLayout = true;
   }
   // Type/privacy information must survive selective projections.
   for (const key of ['publishMode', 'isPoem', 'isDiscussion', 'isAnonymous', 'realAuthorOpenid', 'isSeries', 'isOriginal', 'activityId', 'isActivityPost', 'visibility', 'hideAt']) out[key] = true;

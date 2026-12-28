@@ -471,6 +471,7 @@ async function fetchCandidatePosts({ excludePostIds, blockedUserIds, limit, time
       originalImageUrl: true,
       originalImageUrls: true,
       authorAvatar: true,
+      authorSignature: true,
       poemBgImage: true,
       _openid: true,
       realAuthorOpenid: true,
@@ -503,6 +504,7 @@ async function processPostsData(posts) {
       post.imageUrl,
       post.originalImageUrl,
       post.authorAvatar,
+      post.authorSignature,
       post.poemBgImage
     ].filter((url) => url && url.startsWith && url.startsWith('cloud://'));
 
@@ -525,6 +527,7 @@ async function processPostsData(posts) {
         if (post.imageUrl) post.imageUrl = convertUrl(post.imageUrl);
         if (post.originalImageUrl) post.originalImageUrl = convertUrl(post.originalImageUrl);
         if (post.authorAvatar) post.authorAvatar = convertUrl(post.authorAvatar);
+        if (post.authorSignature) post.authorSignature = convertUrl(post.authorSignature);
         if (post.poemBgImage) post.poemBgImage = convertUrl(post.poemBgImage);
 
         if (Array.isArray(post.imageUrls)) {

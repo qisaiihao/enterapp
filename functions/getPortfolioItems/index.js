@@ -181,6 +181,7 @@ exports.main = async (event, context) => {
         textColor: post.textColor || null,
         poemFontSize: post.poemFontSize,
         poemVertical: post.poemVertical,
+        signatureLayout: post.signatureLayout,
         poemTextStyles: post.poemTextStyles || [],
         // 高光行信息
         highlightLines: post.highlightLines || []
