@@ -29,81 +29,32 @@
 
         </view>
 
-        <!-- 诗歌模式：使用折叠卡片样式（与poem-square完全一致） -->
-
-        <view v-if="post.editData && post.editData.publishMode === 'poem'" class="post-item-wrapper" :class="{ 'poem-horizontal': !post.poemVertical }" :style="[poemFontVars, { backgroundColor: post.backgroundColor }]">
-
-          <view class="post-content-navigator" @tap="togglePostExpansion">
-
-            <view class="post-item" :class="{ 'post-item--creation': creationLabel }" :style="{ backgroundColor: post.backgroundColor }">
-
-              <block v-if="currentPreviewSeriesPoem">
-                <view v-if="currentPreviewSeriesPoem.subtitle" class="preview-series-subtitle" :style="{ color: post.textColor || '#222' }">{{ currentPreviewSeriesPoem.subtitle }}</view>
-                <view class="post-content expanded" :style="{ color: post.textColor || '#222', whiteSpace: 'pre-wrap' }"><PoemRichText :text="currentPreviewSeriesPoem.content" :styles="currentPreviewSeriesPoem.poemTextStyles || []" :source-text="currentPreviewSeriesPoem.sourceContent || currentPreviewSeriesPoem.content" :base-font-size="post.poemFontSize" :vertical="post.poemVertical" /></view>
-              </block>
-              <view v-else-if="post.poemVertical" class="post-content" :style="{ color: post.textColor || '#222' }">
-                <PoemRichText
-                  :text="post.isExpanded || !getPreviewHighlightLines().length ? previewCardContent : getPreviewHighlightLines().join('\n')"
-                  :styles="post.poemTextStyles || []"
-                  :source-text="post.content"
-                  :base-font-size="post.poemFontSize"
-                  :max-vertical-columns="post.isExpanded || getPreviewHighlightLines().length ? 0 : 3"
-                  vertical
-                />
+        <block v-if="post.editData && post.editData.publishMode === 'poem'">
+          <view v-if="canSignPoem" class="signature-tools" @tap.stop>
+            <view class="signature-tabs">
+              <view class="signature-views">
+                <view class="signature-tab excerpt-tab" :class="{ selected: !previewFull }" @tap="selectSignatureView(false)">首页卡片</view>
+                <view class="signature-tab full-tab" :class="{ selected: previewFull }" @tap="selectSignatureView(true)">完整卡片</view>
               </view>
-              <view v-else :class="['post-content', post.isExpanded ? 'expanded' : 'collapsed', !post.isExpanded && getPreviewHighlightLines().length === 0 ? 'no-highlight' : '']" :style="{ color: post.textColor || '#222', whiteSpace: 'pre-wrap' }"><block v-if="post.isExpanded"><PoemRichText :text="previewCardContent" :styles="post.poemTextStyles || []" :source-text="post.content" :base-font-size="post.poemFontSize" /></block><block v-else><block v-if="getPreviewHighlightLines().length > 0"><view v-for="(highlightLine, index) in getPreviewHighlightLines()" :key="index" style="font-weight: 700;"><PoemRichText :text="highlightLine" :styles="post.poemTextStyles || []" :source-text="post.content" :base-font-size="post.poemFontSize" /></view></block><block v-else><PoemRichText :text="previewCardContent" :styles="post.poemTextStyles || []" :source-text="post.content" :base-font-size="post.poemFontSize" /></block></block></view>
-
-
-
-              <PoemCreationMeta :post="post" :color="post.textColor || '#222'" />
-
-              <!-- 作者签名 - 匿名不显示 -->
-
-              <view v-if="(post.isExpanded || currentPreviewSeriesPoem) && post.authorSignature && !post.isAnonymous" :class="['user-signature', { 'user-signature--vertical': post.poemVertical }]">
-
-                <image v-if="mediaSrc(post.authorSignature, 'optional')" class="signature-image" :src="mediaSrc(post.authorSignature, 'optional')" @load="mediaReady(post.authorSignature)" @error="mediaError(post.authorSignature)" mode="aspectFit"></image>
-
+              <view v-if="previewSignature" class="signature-actions">
+                <view v-if="!signatureSettings.visible" class="signature-switch" @tap="toggleSignature">显示签名</view>
+                <template v-else-if="editingSignature">
+                  <view class="signature-switch" @tap="toggleSignature">隐藏</view>
+                  <view class="signature-reset" @tap="updateSignature({ size: 100, position: null })">恢复默认</view>
+                  <view class="signature-edit" @tap="editingSignature = false">完成</view>
+                </template>
+                <view v-else class="signature-edit" @tap="editingSignature = true">编辑签名</view>
               </view>
-
+              <view v-else-if="signatureStatus === 'empty'" class="signature-edit" @tap="openProfileSignature">添加签名</view>
+              <view v-else-if="signatureStatus === 'failed'" class="signature-edit" @tap="loadPreviewSignature">重试加载签名</view>
             </view>
-
           </view>
-
-
-
-          <view v-if="currentPreviewSeriesPoem" class="preview-series-pagination">
-            {{ post.currentSeriesIndex + 1 }} / {{ previewSeriesPoems.length }}
+          <view class="post-item-wrapper preview-poem" :class="{ 'poem-horizontal': !post.poemVertical, 'preview-poem--signed': !!previewSignature, 'preview-poem--editing': editingSignature }" :style="poemFontVars">
+            <PoemCard :post="previewPoemCard" :enable-series="isPreviewSeries" :show-signature="canSignPoem"
+              preview hide-creation-meta-when-collapsed :editing-signature="editingSignature"
+              @card-tap="togglePostExpansion" @signature-select="editingSignature = $event" @signature-change="updateSignature" />
           </view>
-
-          <!-- 交互区（展开时显示） - 预览页面隐藏 -->
-
-          <!-- <view class="vote-section" v-if="post.isExpanded" :style="{ backgroundColor: post.backgroundColor }">
-
-            <view class="actions-left">
-
-            </view>
-
-            <view class="button-group">
-
-              <view class="like-icon-container" @tap.stop.prevent="onVote">
-
-                <image class="like-icon" :src="post.likeIcon || '/static/images/seed.png'" mode="aspectFit" @error="onLikeIconError" />
-
-              </view>
-
-              <view class="comment-count" @tap.stop.prevent="onCommentClick">
-
-                <image class="comment-icon" src="/static/images/comment.png" mode="aspectFit" />
-
-              </view>
-
-            </view>
-
-          </view> -->
-
-        </view>
-
-
+        </block>
 
         <!-- 普通帖子和讨论帖子：使用index页面样式 -->
 
@@ -479,7 +430,9 @@ import { queuePoem } from '@/utils/poemOutbox.js';
 import { getOpenid } from '@/utils/app-state.js';
 import { submitPublishedPoemToSociety } from '@/utils/societySubmission.js';
 import { societyRequest } from '@/api-cache/societies.js';
-import PoemCreationMeta from '@/components/poem/PoemCreationMeta.vue';
+import PoemCard from '@/components/poem/PoemCard.vue';
+import { getMyInfo } from '@/api-cache/my.js';
+import fileUrlCache from '@/cache/core/file-url.js';
 import PoemCreationEditor from '@/components/add/PoemCreationEditor.vue';
 import { getCreationFields, getCreationLabel } from '@/utils/poemCreation.js';
 import { getPoemTypographyFields, getPoemFontVars } from '@/utils/poemTypography.js';
@@ -496,14 +449,24 @@ const poemVisibilityOptions = [
 ];
 
 
+function defaultSignatureLayout() {
+  return {
+    excerpt: { size: 100, visible: true, position: null },
+    full: { size: 100, visible: true, position: null }
+  };
+}
+
 export default {
-  components: { PoemRichText, PoemCreationMeta, PoemCreationEditor, AppDialog },
+  components: { PoemRichText, PoemCard, PoemCreationEditor, AppDialog },
 
   data() {
 
     return {
 
       post: null,
+      editingSignature: false,
+      profileSignature: '',
+      signatureStatus: '',
       showNewPoetConfirm: false,
       poemVisibilityOptions,
       visibilitySocieties: [],
@@ -534,6 +497,27 @@ export default {
   },
 
   computed: {
+    canSignPoem() {
+      return !!(this.post?.isPoem && this.post.isOriginal && !this.post.isAnonymous);
+    },
+    previewSignature() {
+      if (!this.canSignPoem) return '';
+      return this.signatureStatus === 'empty' ? '' : this.profileSignature || this.post.authorSignature || '';
+    },
+    previewFull() {
+      return this.isPreviewSeries ? this.post.seriesExpanded : this.post?.isExpanded;
+    },
+    signatureSettings() {
+      return this.post.signatureLayout[this.previewFull ? 'full' : 'excerpt'];
+    },
+    previewPoemCard() {
+      const poems = this.previewSeriesPoems.slice();
+      if (this.currentPreviewSeriesPoem) poems[this.post.currentSeriesIndex] = this.currentPreviewSeriesPoem;
+      return {
+        ...this.post, authorSignature: this.previewSignature, displayContent: this.previewCardContent,
+        displayHighlightLines: this.getPreviewHighlightLines(), seriesPoems: poems
+      };
+    },
     poemFontVars() { return getPoemFontVars(this.post, this.readFontVars); },
     creationLabel() { return getCreationLabel(this.post || {}); },
 
@@ -617,6 +601,10 @@ export default {
   },
 
   watch: {
+    canSignPoem(eligible) {
+      if (eligible) this.loadPreviewSignature();
+      else this.editingSignature = false;
+    },
     showPoemVisibility(visible) {
       if (visible) this.loadVisibilitySocieties();
     }
@@ -816,10 +804,56 @@ export default {
   onShow() {
 
     this.appThemeMode = applyThemeMode(getThemeMode());
+    if (this._returningFromProfile) {
+      this._returningFromProfile = false;
+      this.loadPreviewSignature(true);
+    }
 
   },
 
   methods: {
+    async loadPreviewSignature(forceRefresh = false) {
+      if (!this.canSignPoem || this.signatureStatus === 'loading') return;
+      this.signatureStatus = 'loading';
+      try {
+        const user = await getMyInfo(this, { forceRefresh: forceRefresh === true });
+        const src = user?.signatureUrl || '';
+        this.profileSignature = src.startsWith('cloud://') ? await fileUrlCache.getTempUrl(src) : src;
+        this.signatureStatus = !src ? 'empty' : this.profileSignature ? 'ready' : 'failed';
+      } catch (error) {
+        this.signatureStatus = 'failed';
+        console.warn('预览签名加载失败', error);
+      }
+    },
+    openProfileSignature() {
+      this._returningFromProfile = true;
+      uni.navigateTo({ url: '/pages-user/profile-edit/profile-edit' });
+    },
+    selectSignatureView(full) {
+      if (this.isPreviewSeries) {
+        this.post.seriesExpanded = full;
+        if (!full) this.post.currentSeriesIndex = 0;
+      } else {
+        this.post.isExpanded = full;
+      }
+      if (!this.signatureSettings.visible) this.editingSignature = false;
+    },
+    toggleSignature() {
+      const visible = !this.signatureSettings.visible;
+      this.updateSignature({ visible });
+      this.editingSignature = visible;
+    },
+    updateSignature(change) {
+      const key = this.previewFull ? 'full' : 'excerpt';
+      const layout = { ...this.post.signatureLayout, [key]: { ...this.signatureSettings, ...change } };
+      this.post.signatureLayout = layout;
+      this.post.editData.signatureLayout = layout;
+      const editor = this.getAddPageVm();
+      if (editor?.flushWorkingDraft) {
+        editor.signatureLayout = layout;
+        editor.flushWorkingDraft();
+      }
+    },
 
     updateVisibilitySelection(changes) {
       const selection = { ...this.visibilitySelection, ...changes };
@@ -867,6 +901,7 @@ export default {
 
     onPageTap() {
 
+      this.editingSignature = false;
       uni.hideKeyboard();
 
     },
@@ -946,7 +981,9 @@ export default {
       post.isSeries = typeof post.isSeries === 'boolean' ? post.isSeries : !!editData.isSeries;
 
       post.isPoem = typeof post.isPoem === 'boolean' ? post.isPoem : editData.publishMode === 'poem';
-      post.isOriginal = typeof post.isOriginal === 'boolean' ? post.isOriginal : !!editData.isOriginal;
+      post.isOriginal = post.isOriginal ?? editData.isOriginal ?? (post.isSeries && !!post.authorSignature);
+      post.signatureLayout = post.signatureLayout || editData.signatureLayout || editingPost?.signatureLayout || defaultSignatureLayout();
+      post.authorSignature = post.authorSignature || editingPost?.authorSignature || '';
       post.isDiscussion = post.isDiscussion === true || editData.publishMode === 'discussion';
       Object.assign(post, getCreationFields({ ...editData, ...post }));
       post.sentenceGroups = post.sentenceGroups || editData.sentenceGroups || [];
@@ -1111,7 +1148,7 @@ export default {
 
     togglePostExpansion() {
 
-      if (!this.post) return;
+      if (!this.post || this.editingSignature) return;
       if (this.isPreviewSeries) {
         if (!this.post.seriesExpanded) {
           this.post.seriesExpanded = true;
@@ -1868,6 +1905,7 @@ export default {
         isPoem: normalizedIsPoem,
 
         isOriginal: normalizedIsOriginal,
+        signatureLayout: normalizedIsOriginal && !this.post.isAnonymous ? this.post.signatureLayout : null,
         visibility,
         visibilitySocietyId: visibility === 'society' ? this.visibilitySelection.societyId : undefined,
         ...getCreationFields(addData),
@@ -2470,6 +2508,7 @@ export default {
         const payload = {
 
           title: addData.title || '组诗',
+          signatureLayout: addData.signatureLayout,
           ...getPoemTypographyFields(addData),
 
           blocks: seriesBlocks.map((block, order) => ({
@@ -2583,6 +2622,7 @@ export default {
           isPoem: normalizedIsPoem,
 
           isOriginal: normalizedIsOriginal,
+          signatureLayout: addData.signatureLayout,
           ...getCreationFields(addData),
           ...getPoemTypographyFields(addData),
 
@@ -2795,6 +2835,7 @@ export default {
       // 调用云函数提交数据
 
       const payload = {
+        signatureLayout: addData.signatureLayout,
         ...getCreationFields(addData),
         ...getPoemTypographyFields(addData),
         ...(addData.visibility ? { visibility: addData.visibility } : {}),
@@ -3510,17 +3551,6 @@ page {
 
 .post-content-navigator { display: block; cursor: pointer; }
 
-.post-item--creation .user-signature {
-  position: static;
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 12rpx;
-}
-
-.post-item--creation .user-signature--vertical {
-  justify-content: flex-start;
-}
-
 .post-item { padding: 40rpx 50rpx; position: relative; }
 
 .post-content { font-size: 32rpx; line-height: 1.6; margin: 30rpx 0; width: 100%; }
@@ -3557,11 +3587,6 @@ page {
   font-weight: 500;
 }
 
-.user-signature { position: absolute; bottom: -25rpx; right: 60rpx; z-index: 10; pointer-events: none; }
-
-.user-signature.user-signature--vertical { left: 50rpx; right: auto; }
-
-.signature-image { width: 180rpx; height: 90rpx; opacity: 0.8; filter: drop-shadow(0 2rpx 4rpx rgba(0,0,0,0.1)); display: block; background: transparent; }
 
 
 
@@ -4102,43 +4127,32 @@ page {
 
 
 
-/* 用户签名样式 */
-
-.user-signature {
-
-  position: absolute;
-
-  bottom: -25rpx; /* 从15rpx往下移动40rpx */
-
-  right: 60rpx;
-
-  z-index: 10;
-
-  pointer-events: none; /* 防止签名影响点击事件 */
-
+.post-item-wrapper.preview-poem { width: 100%; margin: 0 auto 40rpx; }
+/* 首页单列诗卡两侧各留 100rpx，预览页容器已有 40rpx。 */
+.post-item-wrapper.preview-poem--signed { width: calc(100% - 120rpx); }
+.post-item-wrapper.preview-poem--editing { overflow: visible; }
+.post-item-wrapper.preview-poem:active { transform: none; }
+.signature-tools {
+  width: 100%;
+  margin: 0 auto 32rpx;
+  color: var(--app-post-title-color, #222);
+  font-family: 'Huiwen-mincho', '汇文明朝', serif;
+  font-size: 28rpx;
 }
-
-
-
-.signature-image {
-
-  width: 180rpx;
-
-  height: 90rpx;
-
-  opacity: 0.8; /* 稍微透明，不抢夺主要内容的注意力 */
-
-  filter: drop-shadow(0 2rpx 4rpx rgba(0, 0, 0, 0.1)); /* 添加轻微阴影 */
-
-  display: block; /* 确保图片正确显示 */
-
-  background: transparent; /* 确保背景透明 */
-
+.signature-tabs, .signature-actions, .signature-views {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
-
-
-
-/* 普通帖子和讨论帖子的样式（从index页面复制） */
+.signature-views { padding: 6rpx; background: rgba(128,128,128,.12); border-radius: 16rpx; }
+.signature-tab { padding: 14rpx 22rpx; border-radius: 12rpx; }
+.signature-tab.selected { background: var(--app-surface-bg, #fff); box-shadow: 0 2rpx 8rpx rgba(0,0,0,.09); }
+.signature-actions { gap: 26rpx; }
+.signature-edit, .signature-reset, .signature-switch { color: #28705c; padding: 16rpx 0; }
+.signature-reset, .signature-switch { color: var(--app-secondary-text, #555); font-size: 26rpx; }
+.preview-page--dark .signature-tools { color: #eee; }
+.preview-page--dark .signature-tab.selected { background: #424644; }
+.preview-page--dark .signature-edit { color: #8cc9b9; }
 
 .post-item-wrapper.normal-mode {
 
@@ -4534,7 +4548,7 @@ page {
 .preview-page--dark .square-mode-container,
 .preview-page--dark .normal-mode,
 .preview-page--dark .author-info-outside,
-.preview-page--dark .post-item {
+.preview-page--dark .normal-mode .post-item {
 
   background: #0f1115;
 

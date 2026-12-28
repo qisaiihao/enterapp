@@ -2,6 +2,7 @@
   <view class="weekly-share-card-modal">
     <!-- 与诗歌详情页相同的分享弹窗，用户可自行“保存到相册” -->
     <ShareModal
+      :key="sharePost._id"
       :show="true"
       :image-url="shareImageUrl"
       :image-urls="[]"
@@ -44,6 +45,8 @@
 
 <script>
 import ShareModal from '@/components/ShareModal.vue';
+import { getPostCardSignature } from '@/api-cache/post.js';
+import { readShareSignature } from '@/utils/shareSignatureSettings.js';
 import {
   calculateShareCardHeight,
   drawShareCardContent,
@@ -192,7 +195,7 @@ export default {
         title: raw.title || '',
         isPoem: true,
         isOriginal: raw.isOriginal !== false,
-        isAnonymous: false,
+        isAnonymous: !!raw.isAnonymous,
         author: raw.author || raw.authorName || '',
         authorName: raw.authorName || raw.author || '',
         authorSignature: raw.authorSignature || '',
@@ -264,7 +267,10 @@ export default {
     resetAndRender() {
       const post = this.sharePost;
       const platform = getCurrentPlatform();
+      this.clearRegenerateTimeout();
+      this.shareRenderToken++;
       this.shareConfig = {
+        ...readShareSignature(post),
         fontSize: 38,
         titleFontSize: 46,
         fontFamily: '汇文明朝',
@@ -537,12 +543,14 @@ export default {
           ? this.createShareMeasureContext(canvasWidth)
           : uni.createCanvasContext(CANVAS_ID, this);
 
+        const postId = this.sharePost._id;
         const heightResult = await calculateShareCardHeight({
           measureCtx,
           post: this.sharePost,
           shareConfig: effectiveShareConfig,
           canvasWidth,
-          shouldShowSignature: this.shouldShowSignature
+          shouldShowSignature: this.shouldShowSignature,
+          loadSignatureFallback: platform === 'h5' && postId ? () => getPostCardSignature(postId) : undefined
         });
 
         const canvasHeight = heightResult.canvasHeight;
@@ -585,6 +593,7 @@ export default {
           shouldShowSignature: this.shouldShowSignature,
           ...heightResult
         });
+        if (renderToken !== this.shareRenderToken) return;
 
         if (canvasRuntime && canvasRuntime.canvas) {
           await new Promise(r => setTimeout(r, 60));
@@ -601,6 +610,7 @@ export default {
           }, 150);
         });
       } catch (error) {
+        if (renderToken !== this.shareRenderToken) return;
         console.error('【WeeklyShareCard】绘制过程中出现严重错误:', error);
         uni.showToast({ title: '图片生成失败，请重试', icon: 'none' });
       }
@@ -889,14 +899,16 @@ export default {
     },
 
     debouncedRegenerateImage(tempConfig) {
+      this.shareConfig = tempConfig;
       clearTimeout(this.regenerateTimeout);
       this.regenerateTimeout = setTimeout(() => {
-        this.shareConfig = tempConfig;
         this.regenerateShareImage();
       }, 300);
     },
 
-    regenerateShareImage() {
+    regenerateShareImage(delay = 50) {
+      this.clearRegenerateTimeout();
+      const token = ++this.shareRenderToken;
       console.log('【WeeklyShareCard】重新生成分享图片，新配置:', this.shareConfig);
       this.shareImageUrl = '';
       this.shareImageFilePath = '';
@@ -904,22 +916,13 @@ export default {
       this.shareCanvasHeight = 1000;
       this.$nextTick(() => {
         setTimeout(() => {
-          this.generateShareImage();
-        }, 50);
+          if (token === this.shareRenderToken) this.generateShareImage();
+        }, delay);
       });
     },
 
     forceRegenerateCanvas() {
-      console.log('【WeeklyShareCard】强制重新生成Canvas');
-      this.shareImageUrl = '';
-      this.shareImageFilePath = '';
-      this.shareImageRetryCount = 0;
-      this.shareCanvasHeight = 1000;
-      this.$nextTick(() => {
-        setTimeout(() => {
-          this.generateShareImage();
-        }, 200);
-      });
+      this.regenerateShareImage(200);
     }
   }
 };

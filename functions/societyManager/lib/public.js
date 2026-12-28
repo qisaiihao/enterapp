@@ -54,7 +54,7 @@ async function presentWorks(db, relations, viewerId = '', userId = '', memberSoc
       (post.publishMode ? post.publishMode !== 'poem' : post.isPoem !== true) ||
       post._openid !== relation.authorId || (userId && post._openid !== userId) || blockedIds.has(post._openid) || seen.has(post._id)) return;
     seen.add(post._id);
-    result.push({ ...pick(post, ['_id', '_openid', 'title', 'content', 'authorName', 'authorAvatar', 'authorSignature',
+    result.push({ ...pick(post, ['_id', '_openid', 'title', 'content', 'authorName', 'authorAvatar', 'authorSignature', 'signatureLayout',
       'createTime', 'backgroundColor', 'textColor', 'highlightLines', 'isSeries', 'seriesBlocks', 'votes', 'commentCount', 'isOriginal', 'visibility', 'hideAt']),
       isPoem: true, displayContent: post.content || '', displayHighlightLines: post.highlightLines || [],
       societyId: relation.societyId, societyPublishedAt: relation.publishedAt });

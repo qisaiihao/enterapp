@@ -1,5 +1,5 @@
 const { createPostsDatabase, withPostResponse, resolveOwner } = require('./_lib/posts');
-const { normalizePoemFontSize, normalizePoemTextStyles, normalizeDiscussionGroups, mergeDiscussionTextStyles } = require('./_lib/posts/schema');
+const { normalizeSignatureLayout, normalizePoemFontSize, normalizePoemTextStyles, normalizeDiscussionGroups, mergeDiscussionTextStyles } = require('./_lib/posts/schema');
 const { moderateBeforeWrite } = require('./_lib/moderation-gate');
 const { queueModerationReview } = require('./_lib/moderation-review');
 const cloud = require('wx-server-sdk');
@@ -171,6 +171,11 @@ exports.main = async (event, context) => {
       updateData.isDiscussion = false;
     }
 
+    if (!updateData.isOriginal || updateData.isAnonymous) {
+      if (post.signatureLayout) updateData.signatureLayout = null;
+    } else if (input.signatureLayout !== undefined) {
+      updateData.signatureLayout = input.signatureLayout ? normalizeSignatureLayout(input.signatureLayout) : null;
+    }
     if (input.poemFontSize !== undefined) updateData.poemFontSize = normalizePoemFontSize(input.poemFontSize);
     if (input.poemVertical !== undefined || (!updateData.isPoem && post.poemVertical)) {
       updateData.poemVertical = updateData.isPoem && input.poemVertical === true;
