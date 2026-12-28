@@ -12,11 +12,19 @@ async function callAdminManager(action, payload = {}, { pageTag, context, fallba
   });
 }
 
-function listAdminPosts({ page = 0, pageSize = 20, postType = 'all', context } = {}) {
+function listAdminPosts({ page = 0, pageSize = 20, postType = 'all', onlyNotRecommended = false, context } = {}) {
   return callAdminManager(
     'getAllPosts',
-    { page, pageSize, postType },
+    { page, pageSize, postType, onlyNotRecommended },
     { pageTag: 'admin-posts', context, fallbackMessage: '加载失败' }
+  );
+}
+
+function setAdminPostRecommendation({ postId, recommendationDisabled, context } = {}) {
+  return callAdminManager(
+    'setPostRecommendation',
+    { postId, recommendationDisabled },
+    { pageTag: 'admin-posts:recommendation', context, fallbackMessage: '更新推荐状态失败' }
   );
 }
 
@@ -113,6 +121,7 @@ function setPostingBan({ poemId, banned, context } = {}) {
 const adminManagerApi = {
   callAdminManager,
   listAdminPosts,
+  setAdminPostRecommendation,
   updateAdminPostType,
   deleteAdminPost,
   listAdminPoets,
@@ -130,6 +139,7 @@ const adminManagerApi = {
 export {
   callAdminManager,
   listAdminPosts,
+  setAdminPostRecommendation,
   updateAdminPostType,
   deleteAdminPost,
   listAdminPoets,

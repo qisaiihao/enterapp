@@ -47,6 +47,7 @@ async function presentWorks(db, relations, viewerId = '', userId = '', memberSoc
   const result = [];
   relations.forEach((relation, index) => {
     const post = posts[index];
+    if (!userId && post?.recommendationDisabled === true) return;
     const memberWork = memberSocietyId && post?.visibility === 'society' && post.visibilitySocietyId === memberSocietyId;
     if (!post || societies[index]?.status !== 'active' || (!memberWork && (post.isHidden === true || isRestricted(post))) || post.isDeleted === true ||
       post.isAnonymous === true || post.isAnonymous === 'true' || post._openid === '123456' ||

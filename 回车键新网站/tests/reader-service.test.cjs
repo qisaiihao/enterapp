@@ -4,6 +4,7 @@ const vm = require("node:vm");
 const fs = require("node:fs");
 const path = require("node:path");
 const { createRequire } = require("node:module");
+const { expr, matches } = require("../../scripts/helpers/posts-memory-db.cjs");
 const domain = require("../cloudfunctions/webReader/domain.js");
 const cloudFilename = path.resolve(__dirname, "../cloudfunctions/webReader/index.js");
 const localRequire = createRequire(cloudFilename);
@@ -12,7 +13,7 @@ function harness() {
   let caller = "browser-a";
   let nextId = 0;
   const state = { failAuditWrite: false };
-  const now = new Date();
+  const now = new Date("2025-01-01T16:00:30Z");
   const rows = {
     users: [
       {
@@ -66,14 +67,14 @@ function harness() {
         authorSignature: "https://example.com/private-signature.png",
         isPoem: true,
         isOriginal: true,
-        createTime: now,
+        createTime: new Date(+now - 1000),
       },
       {
         _id: "public-b",
         _openid: "owner-b",
         isPoem: true,
         isOriginal: false,
-        createTime: now,
+        createTime: new Date(+now - 2000),
       },
     ],
     blocks: [],
@@ -87,29 +88,15 @@ function harness() {
     login_logs: [],
   };
   const mutations = [];
-  function op(predicate) {
-    predicate.and = (other) => op((value) => predicate(value) && other(value));
-    return predicate;
-  }
-  const getPath = (row, key) =>
-    key.split(".").reduce((obj, part) => obj?.[part], row);
-  function matches(row, condition) {
-    if (typeof condition === "function") return condition(row);
-    return Object.entries(condition).every(([key, value]) => {
-      const actual = getPath(row, key);
-      if (typeof value === "function") return value(actual);
-      if (value instanceof RegExp) return value.test(String(actual || ""));
-      return actual === value;
-    });
-  }
+  // Keep predicates inspectable by the shared posts schema and visibility adapter.
   const command = {
-    neq: (target) => op((value) => value !== target),
-    gte: (target) => op((value) => value >= target),
-    lt: (target) => op((value) => value < target),
-    in: (targets) => op((value) => targets.includes(value)),
-    nin: (targets) => op((value) => !targets.includes(value)),
-    and: (conditions) => (row) => conditions.every((c) => matches(row, c)),
-    or: (conditions) => (row) => conditions.some((c) => matches(row, c)),
+    neq: (target) => ({ $ne: target }),
+    gte: (target) => ({ and: (other) => ({ $gte: target, ...other }) }),
+    lt: (target) => ({ $lt: target }),
+    in: (targets) => ({ $in: targets }),
+    nin: (targets) => ({ $nin: targets }),
+    and: (conditions) => ({ $and: conditions }),
+    or: (conditions) => ({ $or: conditions }),
     inc: (value) => ({ $inc: value }),
     aggregate: { dateToString: (v) => v, sum: (v) => v },
   };
@@ -120,6 +107,7 @@ function harness() {
         )
       : { ...row };
   function collection(name) {
+    const sortKeys = [];
     let condition = {},
       fields,
       skip = 0,
@@ -133,7 +121,8 @@ function harness() {
         fields = value;
         return query;
       },
-      orderBy() {
+      orderBy(field, order) {
+        sortKeys.push([field, order === "desc" ? -1 : 1]);
         return query;
       },
       skip(value) {
@@ -148,6 +137,13 @@ function harness() {
         return {
           data: rows[name]
             .filter((r) => matches(r, condition))
+            .sort((a, b) => {
+              for (const [key, direction] of sortKeys) {
+                if (a[key] > b[key]) return direction;
+                if (a[key] < b[key]) return -direction;
+              }
+              return 0;
+            })
             .slice(skip, skip + limit)
             .map((r) => project(r, fields)),
         };
@@ -194,35 +190,38 @@ function harness() {
         };
       },
       aggregate() {
+        let batch = rows[name];
         return {
           match(value) {
-            condition = value;
+            batch = batch.filter((row) => matches(row, value));
             return this;
           },
-          group() {
+          addFields(fields) {
+            batch = batch.map((row) => ({
+              ...row,
+              ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, expr(value, row)])),
+            }));
             return this;
           },
-          limit() {
+          group({ _id, count }) {
+            assert.equal(_id.format, "%Y-%m-%d");
+            assert.equal(_id.timezone, "+08:00");
+            const counts = {};
+            for (const row of batch) {
+              const key = new Date(+expr(_id.date, row) + 8 * 3600000)
+                .toISOString()
+                .slice(0, 10);
+              counts[key] = (counts[key] || 0) + count;
+            }
+            batch = Object.entries(counts).map(([_id, count]) => ({ _id, count }));
+            return this;
+          },
+          limit(value) {
+            batch = batch.slice(0, value);
             return this;
           },
           async end() {
-            const counts = {};
-            rows[name]
-              .filter((r) => matches(r, condition))
-              .forEach((r) => {
-                const key = new Date(
-                  new Date(r.createTime).getTime() + 8 * 3600000,
-                )
-                  .toISOString()
-                  .slice(0, 10);
-                counts[key] = (counts[key] || 0) + 1;
-              });
-            return {
-              list: Object.entries(counts).map(([key, count]) => ({
-                _id: key,
-                count,
-              })),
-            };
+            return { list: batch };
           },
         };
       },
@@ -232,7 +231,7 @@ function harness() {
   const db = {
     command,
     collection,
-    RegExp: ({ regexp, options }) => new RegExp(regexp, options),
+    RegExp: ({ regexp, options }) => ({ $regex: regexp, $options: options }),
     runTransaction: (fn) => fn({ collection }),
   };
   const cloud = {
@@ -246,6 +245,7 @@ function harness() {
     require: (name) => name === "wx-server-sdk" ? cloud : localRequire(name),
     process: { env: {} },
     Buffer,
+    Date,
     console: { error() {} },
   };
   vm.runInNewContext(
@@ -297,6 +297,57 @@ test("public listing and direct links never return hidden, deleted, private or n
   );
   assert.equal(h.mutations.length, 0);
 });
+
+test("recommendation exclusions affect discovery before pagination, but not details or the author's library", async () => {
+  const h = harness();
+  const original = h.rows.posts[0];
+  original.recommendationDisabled = true;
+  const modern = {
+    _id: "public-v2",
+    _openid: original._openid,
+    schemaVersion: 2,
+    publishMode: "poem",
+    isOriginal: true,
+    title: original.title,
+    createTime: new Date(+original.createTime + 1000),
+    recommendationDisabled: true,
+  };
+  h.rows.posts.push(modern, { ...modern, _id: "self", visibility: "self" });
+
+  const page = await h.main({ action: "list", limit: 1 });
+  assert.equal(page.total, 2);
+  assert.equal(page.hasMore, true);
+  assert.deepEqual(Array.from(page.posts, (p) => p._id), ["anonymous-a"]);
+  const search = await h.main({ action: "list", scope: "all", query: "月亮" });
+  assert.equal(search.total, 0);
+  assert.equal(search.posts.length, 0);
+  for (const id of [original._id, modern._id]) {
+    const detail = await h.main({ action: "detail", id });
+    assert.equal(detail.post._id, id);
+    assert.equal("recommendationDisabled" in detail.post, false);
+  }
+  assert.equal((await h.main({ action: "detail", id: "self" })).code, "NOT_FOUND");
+
+  const { token } = await h.main({
+    action: "login",
+    poemId: "poet-a",
+    password: "correct-password",
+  });
+  const mine = await h.main({
+    action: "list", token, scope: "mine", kind: "original", day: "2025-01-02",
+  });
+  assert.deepEqual(Array.from(mine.posts, (p) => p._id), ["public-v2", "public-a", "anonymous-a"]);
+  const calendar = await h.main({ action: "activity", token, year: 2025 });
+  assert.deepEqual({ ...calendar.counts }, { "2025-01-02": 3 });
+  assert.equal((await h.main({ action: "list", token, query: "月亮" })).total, 0);
+  assert.equal((await h.main({ action: "list", scope: "mine", token, query: "月亮" })).total, 0);
+
+  delete original.recommendationDisabled;
+  modern.recommendationDisabled = false;
+  const restored = await h.main({ action: "list", query: "月亮" });
+  assert.deepEqual(Array.from(restored.posts, (p) => p._id), ["public-v2", "public-a"]);
+});
+
 test("openid injection cannot access personal profile, poems or calendar", async () => {
   const h = harness();
   for (const event of [
@@ -458,6 +509,7 @@ test("personal folders enforce ownership, paginate past unavailable poems and ne
     ].forEach((postId, i) => {
       h.rows[itemCollection].push({
         _id: String(i),
+        createTime: new Date(1700000000000 - i),
         _openid: "owner-a",
         folderId: "own",
         postId,

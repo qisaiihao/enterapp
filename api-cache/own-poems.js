@@ -11,7 +11,7 @@ export async function getOwnPoemPage({ page, pageSize, context, forceRefresh = f
   do {
     const rows = await withFeedTimeout(getMyPosts({ page, pageSize, originalOnly: true, context, forceRefresh }));
     if (!isCurrent() || viewerId !== getActiveAccountId()) return { posts: [], hasMore: false };
-    posts = rows.filter(post => isPublicPreview(post) && post._openid === viewerId &&
+    posts = rows.filter(post => isPublicPreview(post) && post.recommendationDisabled !== true && post._openid === viewerId &&
       !post.isAnonymous && post.isOriginal === true &&
       (post.publishMode === 'poem' || post.isPoem === true || post.isSeries === true));
     hasMore = rows.length === pageSize;

@@ -210,7 +210,10 @@ async function filters(event, owner) {
 
 async function list(event, owner) {
   const { skip, limit } = validateQuery(event);
-  const where = await filters(event, owner);
+  const visible = await filters(event, owner);
+  const where = event.scope === "mine" && !event.query?.trim()
+    ? visible
+    : _.and([visible, { recommendationDisabled: _.neq(true) }]);
   const [posts, count] = await Promise.all([
     db
       .collection("posts")

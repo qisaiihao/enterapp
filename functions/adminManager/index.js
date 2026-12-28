@@ -93,6 +93,7 @@ const actionHandlers = {
   updateContactConfig: (event, openid) => updateContactConfig(event, openid),
   getAllPosts: (event) => getAllPosts(event),
   updatePostType: (event) => updatePostType(event),
+  setPostRecommendation: (event) => setPostRecommendation(event),
   deletePost: (event) => deletePost(event),
   listPostReports: (event) => listPostReports(db, event),
   getPostReport: (event) => getPostReport(db, event),
@@ -702,6 +703,7 @@ async function getAllPosts(data) {
   // 与下方展示分类一致：讨论优先，其次按诗歌/原创标志分类。
   // neq(true) 同时兼容旧帖缺少布尔字段的情况。
   const filters = {}
+  if (data.onlyNotRecommended === true) filters.recommendationDisabled = true
   if (postType === 'discussion') {
     filters.isDiscussion = true
   } else if (postType !== 'all') {
@@ -735,6 +737,7 @@ async function getAllPosts(data) {
       
       return {
         ...post,
+        recommendationDisabled: post.recommendationDisabled === true,
         postType
       }
     })
@@ -751,6 +754,24 @@ async function getAllPosts(data) {
       error: '获取帖子列表失败'
     }
   }
+}
+
+// 只修改管理员的分发开关。作者的可见范围、审核状态、发帖及编辑时间均保持不变。
+async function setPostRecommendation(data) {
+  const postId = typeof data.postId === 'string' ? data.postId.trim() : ''
+  const { recommendationDisabled } = data
+  if (!postId || postId.length > 128 || typeof recommendationDisabled !== 'boolean') {
+    return { success: false, error: '帖子 ID 或推荐设置无效' }
+  }
+  const target = db.collection('posts').where({ _id: postId, isDeleted: _.neq(true) })
+  const result = await target.update({
+    data: { recommendationDisabled: recommendationDisabled ? true : _.remove() }
+  })
+  // 重试同一设置时，数据库可能报告没有变更。
+  if (!result.stats.updated && !(await target.count()).total) {
+    return { success: false, error: '帖子不存在或已删除' }
+  }
+  return { success: true, postId, recommendationDisabled }
 }
 
 // 更新帖子类型
@@ -1648,9 +1669,7 @@ async function fetchPostsByIds(postIds = []) {
   const result = await db.collection('posts')
     .where({
       _id: _.in(ids),
-      isHidden: _.neq(true),
-      isDeleted: _.neq(true),
-      $and: [publicVisibilityWhere()]
+      ...weeklyPostWhere()
     })
     .limit(ids.length)
     .get()
@@ -2062,17 +2081,19 @@ async function buildWeeklyIssuePayload(data = {}, { current = {}, requireTitle =
   return { data: payload }
 }
 
+function weeklyPostWhere() {
+  return { recommendationDisabled: _.neq(true), isHidden: _.neq(true), isDeleted: _.neq(true), $and: [publicVisibilityWhere()] }
+}
+
 function weeklyPoemWhere() {
-  return { isPoem: true, isOriginal: true, isHidden: _.neq(true), isDeleted: _.neq(true), $and: [publicVisibilityWhere()] }
+  return { ...weeklyPostWhere(), isPoem: true, isOriginal: true }
 }
 
 async function listWeeklyCandidatePosts(data = {}, { submissionsOnly = false, folderOwner = '' } = {}) {
   const skip = Math.max(0, Number(data.skip) || 0)
   const limit = Math.min(200, Math.max(1, Number(data.limit) || 20))
   const keyword = String(data.keyword || '').trim()
-  const where = submissionsOnly
-    ? { isHidden: _.neq(true), isDeleted: _.neq(true), $and: [publicVisibilityWhere()] }
-    : weeklyPoemWhere()
+  const where = submissionsOnly ? weeklyPostWhere() : weeklyPoemWhere()
   if (submissionsOnly) {
     const activityId = String(data.activityId || '').trim()
     where.joinedActivityId = activityId || { $exists: true, $nin: ['', null] }
@@ -2148,11 +2169,7 @@ async function listWeeklyRankingCandidatePosts(bounds = {}) {
   for (let skip = 0; ; skip += pageSize) {
     const res = await db.collection('posts')
       .where({
-        isPoem: true,
-        isOriginal: true,
-        isHidden: _.neq(true),
-        isDeleted: _.neq(true),
-        $and: [publicVisibilityWhere()],
+        ...weeklyPoemWhere(),
         createTime: _.gte(bounds.start).and(_.lte(bounds.end))
       })
       .orderBy('createTime', 'desc')

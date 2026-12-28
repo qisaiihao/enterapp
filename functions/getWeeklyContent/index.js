@@ -1,9 +1,11 @@
-const { createPostsDatabase, withPostResponse } = require('./_lib/posts');
+const { createPostsDatabase, withPostResponse, isRestricted } = require('./_lib/posts');
 const cloud = require('wx-server-sdk')
 
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 
-const db = createPostsDatabase(cloud.database(), { publicOnly: true })
+const rawDb = cloud.database()
+const db = createPostsDatabase(rawDb, { publicOnly: true })
+const snapshotDb = createPostsDatabase(rawDb)
 const _ = db.command
 const $ = _.aggregate
 
@@ -154,38 +156,27 @@ function normalizePostIds(postIds = []) {
   return Array.from(new Set((postIds || []).filter(Boolean)))
 }
 
-async function getCachedPostStatsMap(postIds = []) {
+// 旧刊可能只剩快照。缺少原帖时保留存档，确实存在但停推或私密的原帖用 null 标记并排除。
+async function getSnapshotSources(postIds = [], fields = {}) {
   const ids = normalizePostIds(postIds)
-  const statsMap = new Map()
-  if (!ids.length) return statsMap
-
+  const sources = new Map()
   for (let index = 0; index < ids.length; index += 100) {
     const chunk = ids.slice(index, index + 100)
-    const res = await db.collection('posts')
-      .where({
-        _id: _.in(chunk)
-      })
-      .field({
-        _id: true,
-        votes: true,
-        comments: true,
-        commentCount: true,
-        views: true,
-        viewCount: true,
-        viewScore: true,
-        imageUrl: true,
-        imageUrls: true,
-        originalImageUrl: true,
-        originalImageUrls: true,
-        poemBgImage: true
-      })
+    const res = await snapshotDb.collection('posts')
+      .where({ _id: _.in(chunk) })
+      .field({ _id: true, recommendationDisabled: true, isHidden: true, visibility: true, hideAt: true, ...fields })
+      .limit(chunk.length)
       .get()
     ;(res.data || []).forEach(post => {
-      statsMap.set(post._id, getPostStats(post))
+      const excluded = post.recommendationDisabled === true || post.isHidden === true || isRestricted(post)
+      sources.set(post._id, excluded ? null : post)
     })
   }
+  return sources
+}
 
-  return statsMap
+function recommendedSnapshots(snapshots, sources) {
+  return (Array.isArray(snapshots) ? snapshots : []).filter(snapshot => sources.get(getSnapshotPostId(snapshot)) !== null)
 }
 
 async function aggregatePostCountMap(collectionName, postIds = [], extraMatch = {}) {
@@ -329,8 +320,11 @@ async function getPostStatsMap(postIds = []) {
   const statsMap = new Map()
   if (!ids.length) return statsMap
 
-  const [cachedStatsMap, voteStats, commentStats, viewEventStats, viewLogStats] = await Promise.all([
-    getCachedPostStatsMap(ids),
+  const [sources, voteStats, commentStats, viewEventStats, viewLogStats] = await Promise.all([
+    getSnapshotSources(ids, {
+      votes: true, comments: true, commentCount: true, views: true, viewCount: true, viewScore: true,
+      imageUrl: true, imageUrls: true, originalImageUrl: true, originalImageUrls: true, poemBgImage: true
+    }),
     safeAggregatePostCountMap('votes_log', ids, { type: 'post' }),
     safeAggregatePostCountMap('comments', ids),
     safeAggregatePostCountMap('view_events', ids),
@@ -338,7 +332,12 @@ async function getPostStatsMap(postIds = []) {
   ])
 
   ids.forEach(postId => {
-    const cached = cachedStatsMap.get(postId) || {}
+    const source = sources.get(postId)
+    if (source === null) {
+      statsMap.set(postId, null)
+      return
+    }
+    const cached = getPostStats(source)
     const hasViewEvents = viewEventStats.ok && viewEventStats.map.has(postId)
     const hasViewLogs = viewLogStats.ok && viewLogStats.map.has(postId)
     const realViews = getMapNumber(viewEventStats.map, postId) + getMapNumber(viewLogStats.map, postId)
@@ -358,7 +357,7 @@ async function getPostStatsMap(postIds = []) {
 }
 
 function applyFreshStatsToSnapshots(snapshots = [], statsMap = new Map()) {
-  return (Array.isArray(snapshots) ? snapshots : []).map(snapshot => {
+  return recommendedSnapshots(snapshots, statsMap).map(snapshot => {
     const postId = getSnapshotPostId(snapshot)
     const stats = postId ? statsMap.get(postId) : null
     if (!stats) return snapshot
@@ -414,6 +413,7 @@ async function listWeeklyRankingCandidatePosts(bounds) {
         isPoem: true,
         isHidden: _.neq(true),
         isDeleted: _.neq(true),
+        recommendationDisabled: _.neq(true),
         createTime: _.gte(bounds.start).and(_.lte(bounds.end))
       })
       .orderBy('createTime', 'desc')
@@ -453,7 +453,7 @@ async function computeRecentWeeklyRanking({ limit = WEEKLY_RANKING_LIMIT, now = 
 function rankWeeklyPosts(posts, statsMap, limit) {
   const rankingLimit = Math.min(20, Math.max(1, Number(limit) || WEEKLY_RANKING_LIMIT))
 
-  return posts
+  return recommendedSnapshots(posts, statsMap)
     .map((post) => {
       const stats = statsMap.get(post._id) || getPostStats(post)
       const votes = safeNumber(stats.votes)
@@ -688,11 +688,11 @@ async function listPublishedTopics({ skip = 0, limit = 20, fields } = {}) {
 }
 
 // 首页只展示封面和标题。保留精选快照作为旧刊的封面来源，跳过详情统计和用户点赞查询。
-function previewIssue(issue) {
+function previewIssue(issue, sources) {
   return {
     id: issue._id,
     title: issue.title,
-    coverImage: getIssueCoverImage(issue, issue.featuredSnapshots)
+    coverImage: getIssueCoverImage(issue, recommendedSnapshots(issue.featuredSnapshots, sources))
   }
 }
 
@@ -707,11 +707,17 @@ async function getWeeklyHomePreview() {
     })
   ])
   const current = latest[0]
+  const issues = (featured.length ? featured : latest).slice(0, 3)
+  // 只有缺少独立封面的旧刊才需核对候选封面对应的原帖。
+  const coverIds = [current, ...issues]
+    .filter(issue => issue && !issue.coverImage && Array.isArray(issue.featuredSnapshots))
+    .flatMap(issue => issue.featuredSnapshots.filter(getSnapshotCoverImage).map(getSnapshotPostId))
+  const sources = await getSnapshotSources(coverIds)
   return {
     success: true,
-    currentIssue: current ? previewIssue(current) : null,
+    currentIssue: current ? previewIssue(current, sources) : null,
     heroItems: current && Array.isArray(current.heroItems) ? current.heroItems : [],
-    issues: (featured.length ? featured : latest).slice(0, 3).map(previewIssue),
+    issues: issues.map(issue => previewIssue(issue, sources)),
     topics: topics.map(topic => ({
       id: topic._id,
       title: topic.title || 'Weekly Topic',
@@ -798,26 +804,11 @@ async function hydrateSnapshotCardData(snapshots = []) {
   if (!ids.length) return list
 
   try {
-    const sourceById = new Map()
-    for (let index = 0; index < ids.length; index += 100) {
-      const res = await db.collection('posts')
-        .where({
-          _id: _.in(ids.slice(index, index + 100))
-        })
-        .field({
-          _id: true,
-          backgroundColor: true,
-          textColor: true,
-          highlightLines: true,
-          highlightSentence: true,
-          seriesBlocks: true,
-          seriesPoems: true
-        })
-        .limit(100)
-        .get()
-      ;(res.data || []).forEach(post => sourceById.set(post._id, post))
-    }
-    return list.map(item => {
+    const sourceById = await getSnapshotSources(ids, {
+      backgroundColor: true, textColor: true, highlightLines: true,
+      highlightSentence: true, seriesBlocks: true, seriesPoems: true
+    })
+    return recommendedSnapshots(list, sourceById).map(item => {
       const source = sourceById.get(item.postId)
       if (!source) return item
       const highlightLines = getSnapshotHighlightLines(source)

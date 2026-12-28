@@ -41,6 +41,7 @@ exports.main = async (event, context) => {
 
     // 构建查询条件
     const matchConditions = {
+      recommendationDisabled: _.neq(true),
       author: normalizedName,
       isOriginal: false,
       isPoem: true,

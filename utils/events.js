@@ -12,6 +12,7 @@ export const EVENTS = {
   // 消息未读数变化（统一驱动各处小红点即时更新）
   UNREAD_CHANGED: 'unread-changed', // { count?, delta? }
   POST_VISIBILITY_CHANGED: 'post-visibility-changed', // { postId, isHidden }
+  POST_RECOMMENDATION_CHANGED: 'post-recommendation-changed', // { postId, recommendationDisabled }
 };
 
 export function emitAvatarUpdated(userId, avatar = {}) {
@@ -96,6 +97,7 @@ export default {
   emitCommentCountChanged,
   emitUnreadChanged,
   emitPostVisibilityChanged,
+  emitPostRecommendationChanged,
 };
 
 
@@ -104,6 +106,15 @@ export function emitPostVisibilityChanged({ postId, isHidden }) {
   try {
     if (postId && typeof uni !== 'undefined' && uni.$emit) {
       uni.$emit(EVENTS.POST_VISIBILITY_CHANGED, { postId, isHidden: !!isHidden });
+    }
+  } catch (_) {}
+}
+
+export function emitPostRecommendationChanged({ postId, recommendationDisabled } = {}) {
+  if (!postId || typeof recommendationDisabled !== 'boolean') return;
+  try {
+    if (typeof uni !== 'undefined' && uni.$emit) {
+      uni.$emit(EVENTS.POST_RECOMMENDATION_CHANGED, { postId, recommendationDisabled });
     }
   } catch (_) {}
 }

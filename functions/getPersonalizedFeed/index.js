@@ -103,6 +103,7 @@ exports.main = async (event, context) => {
 
     // 构建推荐条件
     const matchConditions = {
+      recommendationDisabled: _.neq(true),
       _id: _.nin(interactedPostIds), // 排除已互动过的帖子
       isOriginal: true, // 只推荐原创内容
       isActivityPost: _.neq(true)

@@ -2,6 +2,10 @@
     <view class="admin-container" :data-app-theme="appThemeMode" :style="appThemeVars">
         <view class="admin-header">
             <text class="admin-title">管理帖子</text>
+            <label class="recommendation-filter">
+                只看不推荐
+                <switch :checked="onlyNotRecommended" color="#409eff" @change="changeRecommendationFilter" />
+            </label>
         </view>
 
         <view class="type-filters">
@@ -14,6 +18,7 @@
             <view class="post-item" v-for="(post, index) in posts" :key="post._id">
                 <view class="post-header" @tap="navigateToDetail" :data-id="post._id">
                     <text class="post-title">{{ post.title }}</text>
+                    <text v-if="post.recommendationDisabled" class="post-type-badge not-recommended">不推荐</text>
                     <view class="post-type-badge" :class="'type-' + (post.postType || 'normal')">
                         {{ getPostTypeText(post.postType || 'normal') }}
                     </view>
@@ -27,10 +32,14 @@
                 </view>
 
                 <view class="post-actions">
-                    <button class="action-btn change-type-btn" @tap="showTypeSelector" :data-index="index">
+                    <button class="action-btn change-type-btn" :disabled="!!savingRecommendationId" @tap="showTypeSelector" :data-index="index">
                         更改类型
                     </button>
-                    <button class="action-btn delete-btn" @tap="confirmDelete" :data-id="post._id">
+                    <button class="action-btn recommendation-btn" :class="{ restore: post.recommendationDisabled }"
+                        :disabled="!!savingRecommendationId" @tap="confirmRecommendation(post)">
+                        {{ savingRecommendationId === post._id ? '更新中…' : post.recommendationDisabled ? '恢复推荐' : '不推荐' }}
+                    </button>
+                    <button class="action-btn delete-btn" :disabled="!!savingRecommendationId" @tap="confirmDelete" :data-id="post._id">
                         删除
                     </button>
                 </view>
@@ -42,7 +51,7 @@
         </view>
 
         <view v-else-if="!loadError" class="empty-tip">
-            <text>{{ activePostType === 'all' ? '暂无帖子' : '该类型下暂无帖子' }}</text>
+            <text>{{ onlyNotRecommended ? '当前筛选下没有不推荐的帖子' : activePostType === 'all' ? '暂无帖子' : '该类型下暂无帖子' }}</text>
         </view>
         <view v-if="loadError" class="loading-tip" @tap="loadPosts(posts.length === 0)">{{ loadError }} · 点击重试</view>
         <view v-else-if="posts.length && loading" class="loading-tip">加载中...</view>
@@ -72,13 +81,16 @@
             </view>
         </view>
     </view>
+    <AppActionSheet :visible="!!recommendationTarget" title="调整推荐状态" :items="recommendationActions"
+        @cancel="hideRecommendationConfirm" @select="handleRecommendationConfirm" />
     <AppActionSheet :visible="!!deletePostId" title="确认删除" :items="deleteActions"
         @cancel="hideDeleteConfirm" @select="handleDeleteConfirm" />
     <app-overlay-host />
 </template>
 
 <script>
-import { listAdminPosts, updateAdminPostType, deleteAdminPost } from '../../api-cache/admin-manager.js';
+import { listAdminPosts, setAdminPostRecommendation, updateAdminPostType, deleteAdminPost } from '../../api-cache/admin-manager.js';
+import { emitPostRecommendationChanged } from '@/utils/events.js';
 import AppActionSheet from '@/components/overlay/AppActionSheet.vue';
 
 export default {
@@ -91,6 +103,9 @@ export default {
             pageSize: 20,
             hasMore: true,
             activePostType: 'all',
+            onlyNotRecommended: false,
+            recommendationTarget: null,
+            savingRecommendationId: '',
             loadRequestId: 0,
             loadError: '',
             showTypePicker: false,
@@ -109,6 +124,13 @@ export default {
             ]
         };
     },
+    computed: {
+        recommendationActions() {
+            const target = this.recommendationTarget;
+            if (!target) return [];
+            return [{ text: target.recommendationDisabled ? '确认不推荐' : '确认恢复推荐' }];
+        }
+    },
     onLoad() {
         this.loadPosts();
     },
@@ -122,8 +144,10 @@ export default {
     },
     onUnload() {
         this.loadRequestId++;
+        this.savingRecommendationId = '';
     },
     onHide() {
+        this.hideRecommendationConfirm();
         this.hideDeleteConfirm();
     },
     methods: {
@@ -132,10 +156,15 @@ export default {
             this.activePostType = type;
             return this.loadPosts(true);
         },
+        changeRecommendationFilter(e) {
+            this.onlyNotRecommended = e.detail.value;
+            return this.loadPosts(true);
+        },
         async loadPosts(reset = false) {
             if (this.loading && !reset) return;
             if (reset) {
                 this.hideTypeSelector();
+                this.hideRecommendationConfirm();
                 this.hideDeleteConfirm();
                 this.posts = [];
                 this.page = 0;
@@ -151,6 +180,7 @@ export default {
                     page,
                     pageSize: this.pageSize,
                     postType: this.activePostType,
+                    onlyNotRecommended: this.onlyNotRecommended,
                     context: this
                 });
                 if (requestId !== this.loadRequestId) return;
@@ -222,6 +252,42 @@ export default {
             }
         },
         
+        confirmRecommendation(post) {
+            if (!post || this.savingRecommendationId) return;
+            this.recommendationTarget = {
+                postId: post._id,
+                recommendationDisabled: !post.recommendationDisabled
+            };
+        },
+
+        hideRecommendationConfirm() {
+            this.recommendationTarget = null;
+        },
+
+        async handleRecommendationConfirm(index) {
+            if (index !== 0 || !this.recommendationTarget || this.savingRecommendationId) return;
+            const { postId, recommendationDisabled } = this.recommendationTarget;
+            this.hideRecommendationConfirm();
+            this.savingRecommendationId = postId;
+            try {
+                await setAdminPostRecommendation({ postId, recommendationDisabled, context: this });
+                emitPostRecommendationChanged({ postId, recommendationDisabled });
+                if (this.savingRecommendationId !== postId) return;
+                // 恢复推荐会改变筛选结果的分页偏移。刷新时也要丢弃修改前发出的请求。
+                if (this.onlyNotRecommended || this.loading) {
+                    await this.loadPosts(true);
+                } else {
+                    const post = this.posts.find(item => item._id === postId);
+                    if (post) post.recommendationDisabled = recommendationDisabled;
+                }
+                uni.showToast({ title: recommendationDisabled ? '已设为不推荐' : '已恢复推荐', icon: 'success' });
+            } catch (err) {
+                uni.showToast({ title: err.message || '更新推荐状态失败', icon: 'none' });
+            } finally {
+                this.savingRecommendationId = '';
+            }
+        },
+
         confirmDelete(e) {
             this.deletePostId = e.currentTarget.dataset.id;
         },
@@ -281,8 +347,8 @@ export default {
 </script>
 
 <style scoped>
-.type-filters { display: flex; flex-wrap: wrap; gap: 16rpx; margin-bottom: 24rpx; }
-.filter-option { padding: 14rpx 22rpx; border-radius: 28rpx; font-size: 26rpx; background: var(--app-surface-bg, #fff); color: var(--app-secondary-text, #666); border: 1rpx solid var(--app-border-color, #ddd); }
+.type-filters { display: flex; flex-wrap: wrap; gap: 12rpx; margin-bottom: 24rpx; }
+.filter-option { padding: 14rpx 16rpx; border-radius: 28rpx; font-size: 26rpx; background: var(--app-surface-bg, #fff); color: var(--app-secondary-text, #666); border: 1rpx solid var(--app-border-color, #ddd); }
 .filter-option.active { background: var(--app-primary-text, #333); color: var(--app-surface-bg, #fff); border-color: var(--app-primary-text, #333); }
 .admin-container {
     min-height: 100vh;
@@ -291,10 +357,21 @@ export default {
 }
 
 .admin-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     background: white;
     padding: 30rpx;
     margin-bottom: 20rpx;
     border-radius: 10rpx;
+}
+
+.recommendation-filter {
+    display: flex;
+    align-items: center;
+    gap: 12rpx;
+    font-size: 26rpx;
+    color: #555;
 }
 
 .admin-title {
@@ -319,11 +396,14 @@ export default {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 12rpx;
     margin-bottom: 20rpx;
     cursor: pointer;
 }
 
 .post-title {
+    min-width: 0;
+    word-break: break-all;
     font-size: 32rpx;
     font-weight: bold;
     color: #333;
@@ -331,6 +411,7 @@ export default {
 }
 
 .post-type-badge {
+    flex-shrink: 0;
     padding: 8rpx 16rpx;
     border-radius: 8rpx;
     font-size: 24rpx;
@@ -381,6 +462,8 @@ export default {
 
 .action-btn {
     flex: 1;
+    min-width: 0;
+    padding: 0;
     height: 60rpx;
     line-height: 60rpx;
     font-size: 28rpx;
@@ -391,6 +474,16 @@ export default {
 .change-type-btn {
     background-color: #409eff;
     color: white;
+}
+
+.recommendation-btn, .not-recommended {
+    background-color: #fff0d9;
+    color: #8c4d05;
+}
+
+.recommendation-btn.restore {
+    background-color: #e4f5ee;
+    color: #17694b;
 }
 
 .delete-btn {

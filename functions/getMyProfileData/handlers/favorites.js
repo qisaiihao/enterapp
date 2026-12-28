@@ -612,6 +612,7 @@ async function getAllFavorites(openid, skip, limit) {
       return {
         ...favorite,
         _id: post._id,
+        recommendationDisabled: post.recommendationDisabled === true,
         title: post.title,
         content: post.content,
         imageUrls: post.imageUrls,

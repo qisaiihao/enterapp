@@ -28,7 +28,10 @@ const db = {
   }
 };
 const server = { exports: {}, console: { warn() {} }, require(name) {
-  if (name === './_lib/posts') return { createPostsDatabase: database => database, withPostResponse: value => value };
+  if (name === './_lib/posts') return {
+    createPostsDatabase: database => database, withPostResponse: value => value,
+    isRestricted: require('../functions/getWeeklyContent/_lib/posts').isRestricted
+  };
   assert.equal(name, 'wx-server-sdk');
   return { init() {}, database: () => db };
 } };

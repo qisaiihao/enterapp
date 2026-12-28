@@ -1,6 +1,7 @@
 const clone = value => structuredClone(value);
 const field = (value, key) => key.split('.').reduce((row, part) => Array.isArray(row) ? row.map(item => item && item[part]) : row && row[part], value);
 function literal(value) {
+  if (Object.prototype.toString.call(value) === '[object RegExp]') return { $regex: value.source, $options: value.flags };
   if (value && value.operator && Array.isArray(value.operands)) {
     const op = value.operator === 'neq' ? 'ne' : value.operator;
     return { ['$' + op]: literal(['and', 'or', 'nor', 'in', 'nin', 'all'].includes(op) ? value.operands : value.operands[0]) };

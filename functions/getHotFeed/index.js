@@ -32,6 +32,7 @@ exports.main = async (event, context) => {
 
     // 1. 构建查询条件
     let matchConditions = {
+      recommendationDisabled: _.neq(true),
       isOriginal: true, // 只推荐原创内容
       isActivityPost: _.neq(true)
     };

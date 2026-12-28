@@ -250,6 +250,9 @@ export default {
         };
     },
     onLoad: function (options) {
+        // 其他设备的管理操作不会触发本机事件。每次重新进入搜索页都从云端取首屏。
+        searchCache.clear();
+        uni.$on?.('post-recommendation-changed', this.invalidateSearchResults);
         this.setupHeaderLayout();
         // 加载搜索历史
         this.loadSearchHistory();
@@ -258,8 +261,13 @@ export default {
     onShow: function () {
         const mode = applyThemeMode(getThemeMode());
         this.appThemeMode = mode;
+        if (this._refreshSearch) {
+            this._refreshSearch = false;
+            this.performSearch();
+        }
     },
     onUnload() {
+        uni.$off?.('post-recommendation-changed', this.invalidateSearchResults);
         this._unloaded = true;
         this.cancelSearch();
     },
@@ -299,6 +307,15 @@ export default {
             });
         },
 
+        invalidateSearchResults() {
+            if (!this._search) return;
+            // 停止旧请求写回结果和建议，返回搜索页后再按原关键词重查。
+            this.cancelSearch();
+            this.searchResults = [];
+            this.searchSuggestions = [];
+            this._refreshSearch = true;
+        },
+
         cancelSearch() {
             clearTimeout(this._searchTimer);
             this._searchTimer = null;
@@ -322,6 +339,9 @@ export default {
         },
 
         onSearchConfirm(e) {
+            if (this._search?.keyword === e.detail.value.trim() && !this.isSearching && !this.isLoadingMore) {
+                searchCache.clearByKeyword(this._search.keyword);
+            }
             return this.performSearch(e.detail.value);
         },
 

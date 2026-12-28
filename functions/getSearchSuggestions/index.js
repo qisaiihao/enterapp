@@ -74,15 +74,13 @@ exports.main = async (event) => {
     console.log('获取搜索建议，关键词:', keyword);
 
     const suggestions = new Set();
+    const discoverable = { recommendationDisabled: _.neq(true), isActivityPost: _.neq(true) };
     const escapedKeyword = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const searchRegex = new RegExp(escapedKeyword, 'i');
 
     try {
       const titleResult = await db.collection('posts')
-        .where({
-          title: searchRegex,
-          isActivityPost: _.neq(true)
-        })
+        .where({ ...discoverable, title: searchRegex })
         .field({
           title: true
         })
@@ -98,10 +96,7 @@ exports.main = async (event) => {
 
     try {
       const tagsResult = await db.collection('posts')
-        .where({
-          tags: searchRegex,
-          isActivityPost: _.neq(true)
-        })
+        .where({ ...discoverable, tags: searchRegex })
         .field({
           tags: true
         })
@@ -123,10 +118,7 @@ exports.main = async (event) => {
 
     try {
       const authorResult = await db.collection('posts')
-        .where({
-          authorName: searchRegex,
-          isActivityPost: _.neq(true)
-        })
+        .where({ ...discoverable, authorName: searchRegex })
         .field({
           authorName: true
         })

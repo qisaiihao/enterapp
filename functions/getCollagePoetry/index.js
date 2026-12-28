@@ -72,6 +72,7 @@ exports.main = async (event, context) => {
 
     // 构建查询条件
     const queryConditions = {
+      recommendationDisabled: _.neq(true),
       isFoundPoetry: true
     };
     

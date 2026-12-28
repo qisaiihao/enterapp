@@ -2,8 +2,56 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { memoryDb } = require('./helpers/posts-memory-db.cjs');
 
 const source = fs.readFileSync(path.join(__dirname, '../functions/getWeeklyContent/index.js'), 'utf8');
+async function checkRecommendations() {
+  const snapshots = [
+    { postId: 'private', imageUrl: 'cloud://private', content: '曾经公开的作品' },
+    { postId: 'disabled', imageUrl: 'cloud://disabled', content: '不推荐的作品' },
+    { postId: 'legacy', imageUrl: 'cloud://legacy' },
+    { postId: 'archive', content: '仅存于旧刊' }
+  ];
+  const memory = memoryDb({
+    posts: [
+      { _id: 'disabled', schemaVersion: 2, recommendationDisabled: true },
+      { _id: 'private', visibility: 'self', isHidden: true, recommendationDisabled: true, highlightSentence: '私人高光句' },
+      { _id: 'legacy' }
+    ],
+    votes_log: [{ type: 'post', postId: 'disabled' }, { type: 'post', postId: 'legacy' }],
+    weekly_issues: [{ _id: 'issue', status: 'published', featuredSnapshots: snapshots, rankingSnapshot: snapshots }],
+    weekly_topics: [{ _id: 'topic', status: 'published', selectedSnapshots: snapshots }]
+  }, { neq: value => ({ $ne: value }), in: ids => ({ $in: ids }), aggregate: { sum: value => ({ $sum: value }) } });
+  const server = { exports: {}, console, require: name => name === 'wx-server-sdk'
+    ? { init() {}, database: () => memory.db }
+    : require(path.join(__dirname, '../functions/getWeeklyContent', name)) };
+  vm.runInNewContext(source, server);
+  const read = server.exports.main;
+  const preview = await read({ mode: 'home', homePreview: true });
+  assert.equal(preview.currentIssue.coverImage, 'cloud://legacy');
+  assert.equal(preview.issues[0].coverImage, 'cloud://legacy');
+  assert.equal(memory.calls.filter(call => call.name === 'posts').length, 1, '旧刊封面只需一次批量核对');
+  for (const id of ['issue', 'topic']) {
+    const detailOf = async () => (await read({ mode: id + 'Detail', id })).detail;
+    const detail = await detailOf();
+    assert.deepEqual(Array.from(detail.posts, post => post.postId), ['legacy', 'archive']);
+    assert.equal(detail.likes, 1, '停推作品不参与公开互动统计');
+    assert.equal(detail.workCount, 2);
+    assert.doesNotMatch(JSON.stringify(detail), /disabled|private|不推荐的作品|曾经公开的作品|私人高光句|recommendationDisabled/);
+    delete memory.tables.posts[0].recommendationDisabled;
+    delete memory.tables.posts[1].recommendationDisabled;
+    const restored = await detailOf();
+    assert.equal(restored.posts[0].postId, 'disabled');
+    assert.equal(restored.likes, 2);
+    assert.equal(restored.workCount, 3);
+    assert.doesNotMatch(JSON.stringify(restored), /private|曾经公开的作品|私人高光句|recommendationDisabled/, '恢复推荐不能公开已转为私密的作品');
+    memory.tables.posts[0].recommendationDisabled = true;
+    memory.tables.posts[1].recommendationDisabled = true;
+  }
+  assert.deepEqual(memory.tables.weekly_issues[0].featuredSnapshots, snapshots);
+  assert.deepEqual(memory.tables.weekly_topics[0].selectedSnapshots, snapshots);
+}
+
 const context = {
   exports: {}, console,
   require: name => name === 'wx-server-sdk'
@@ -28,6 +76,7 @@ Object.assign(context, {
 });
 
 (async () => {
+  await checkRecommendations();
   let result = await context.exports.main({ mode: 'home' });
   assert.equal(result.success, true);
   assert.equal(result.issues[0].id, 'latest', '精选配置全部失效时回退到最新已发布周刊');

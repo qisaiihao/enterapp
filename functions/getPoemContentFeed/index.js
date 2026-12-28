@@ -428,6 +428,7 @@ async function fetchPostsByIds(ids = []) {
 
 async function fetchCandidatePosts({ excludePostIds, blockedUserIds, limit, timeRangeDays }) {
   const match = {
+    recommendationDisabled: _.neq(true),
     isPoem: true
   };
 

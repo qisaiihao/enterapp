@@ -521,6 +521,8 @@ export default {
             if (uni.getStorageSync('shouldRefreshBlockedFeeds')) {
                 uni.removeStorageSync('shouldRefreshBlockedFeeds');
                 this.resetFollowingFeed();
+                this.resetDiscussionFeed();
+                if (this.currentPage === 'discussion') this.loadDiscussionPosts();
                 this.refreshIndexData();
                 return;
             }
@@ -661,6 +663,7 @@ export default {
             try { uni.$on && uni.$on('follow-changed', this.onFollowChanged); } catch (_) {}
             try { uni.$on && uni.$on('post-created', this.onPublishedPoem); } catch (_) {}
             try { uni.$on && uni.$on('post-visibility-changed', this.onPublishedVisibility); } catch (_) {}
+            try { uni.$on && uni.$on('post-recommendation-changed', this.onPublishedVisibility); } catch (_) {}
             try { uni.$on && uni.$on('like-changed', this._likeChangedHandler); } catch (_) {}
             try { uni.$on && uni.$on('comment-count-changed', this._commentCountChangedHandler); } catch (_) {}
             this._globalEventsBound = true;
@@ -673,6 +676,7 @@ export default {
             try { uni.$off && uni.$off('follow-changed', this.onFollowChanged); } catch (_) {}
             try { uni.$off && uni.$off('post-created', this.onPublishedPoem); } catch (_) {}
             try { uni.$off && uni.$off('post-visibility-changed', this.onPublishedVisibility); } catch (_) {}
+            try { uni.$off && uni.$off('post-recommendation-changed', this.onPublishedVisibility); } catch (_) {}
             try { uni.$off && this._likeChangedHandler && uni.$off('like-changed', this._likeChangedHandler); } catch (_) {}
             try { uni.$off && this._commentCountChangedHandler && uni.$off('comment-count-changed', this._commentCountChangedHandler); } catch (_) {}
             this._globalEventsBound = false;
@@ -683,11 +687,11 @@ export default {
             if (this.resumePublishedPoems()) uni.removeStorageSync('shouldRefreshIndex');
         },
 
-        onPublishedVisibility({ postId, isHidden } = {}) {
-            if (!isHidden || !postId) return;
+        onPublishedVisibility({ postId, isHidden, recommendationDisabled } = {}) {
+            if (!postId || (!isHidden && recommendationDisabled !== true)) return;
             this.publishedPoems = this.publishedPoems.filter(post => post._id !== postId);
             this.postList = this.postList.filter(post => post._id !== postId);
-            if (this.showingOwnPoems) {
+            if (this.showingOwnPoems || recommendationDisabled === true) {
                 this.followingPostList = this.followingPostList.filter(post => post._id !== postId);
             }
             const row = poemOutboxRows().find(item => item.postId === postId);
@@ -751,7 +755,10 @@ export default {
                     post = list?.find(item => item._id === postId);
                 }
                 if (!post) { entry.failed = true; return; }
-                if (!isPublicPreview(post)) return this.onPublishedVisibility({ postId, isHidden: true });
+                // 详情仍能从作者主页打开，不代表这条作品可以置前到广场。
+                if (post.recommendationDisabled === true || !isPublicPreview(post)) {
+                    return this.onPublishedVisibility({ postId, isHidden: true });
+                }
                 const [card] = processPostListSync([post], { useCachedLikeStatus: true });
                 if (!current()) return;
                 if (!this.canShowPublishedPoems) {
@@ -2101,6 +2108,18 @@ export default {
             });
         },
 
+        resetDiscussionFeed() {
+            this._discussionRequestId = (this._discussionRequestId || 0) + 1;
+            this.setData({
+                discussionPostList: [],
+                discussionPage: 0,
+                discussionHasMore: true,
+                discussionHasEverLoaded: false,
+                discussionIsLoading: false,
+                discussionIsLoadingMore: false
+            });
+        },
+
         // 刷新讨论页数据
         refreshDiscussionPosts: function (callback) {
             console.log('刷新讨论页数据');
@@ -2112,13 +2131,7 @@ export default {
                 console.warn('清理讨论页缓存失败:', e);
             }
 
-            this.setData({
-                discussionPostList: [],
-                discussionPage: 0,
-                discussionHasMore: true,
-                discussionIsLoading: false,
-                discussionIsLoadingMore: false
-            });
+            this.resetDiscussionFeed();
 
             // 强制刷新
             this.loadDiscussionPosts(callback, true);

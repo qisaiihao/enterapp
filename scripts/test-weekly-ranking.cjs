@@ -14,6 +14,7 @@ posts.push(
   { _id: 'expired', isPoem: true, createTime: new Date(start.getTime() - 1) },
   { _id: 'future', isPoem: true, createTime: new Date(now.getTime() + 1) },
   { _id: 'hidden', isPoem: true, isHidden: true, createTime: now },
+  { _id: 'disabled', isPoem: true, recommendationDisabled: true, createTime: now },
   { _id: 'deleted', isPoem: true, isDeleted: true, createTime: now },
   { _id: 'non-poem', isPoem: false, createTime: now }
 );
@@ -36,6 +37,7 @@ const db = {
         assert.equal(where.createTime.end.getTime() - where.createTime.start.getTime(), 7 * 86400000);
         return { data: posts.filter(post => post.isPoem === where.isPoem &&
           post.isHidden !== where.isHidden.neq && post.isDeleted !== where.isDeleted.neq &&
+          post.recommendationDisabled !== where.recommendationDisabled.neq &&
           (!where.isOriginal || post.isOriginal === where.isOriginal) &&
           post.createTime >= where.createTime.start && post.createTime <= where.createTime.end
         ).sort((a, b) => b.createTime - a.createTime).slice(skip, skip + limit) };
@@ -91,7 +93,7 @@ context.getPostStatsMap = async ids => {
   assert.equal(ranking[2].postId, 'poem-2');
   assert.equal(ranking[0].score, 3000);
   assert.ok(queriedIds.includes('boundary'), '七天边界包含在内');
-  for (const id of ['expired', 'future', 'hidden', 'deleted', 'non-poem']) assert.ok(!queriedIds.includes(id), id);
+  for (const id of ['expired', 'future', 'hidden', 'disabled', 'deleted', 'non-poem']) assert.ok(!queriedIds.includes(id), id);
   assert.equal(new Set(queriedIds).size, 1102, '全部候选都统计热度');
 
   const recent = context.recentRankingPosts;

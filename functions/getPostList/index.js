@@ -260,7 +260,7 @@ exports.main = async (event, context) => {
     let query = db.collection('posts').aggregate();
 
     // 构建筛选条件
-    const matchConditions = { isHidden: _.neq(true) };
+    const matchConditions = { isHidden: _.neq(true), recommendationDisabled: _.neq(true) };
 
     if (isActivityQuery) {
       matchConditions.$or = [
@@ -433,21 +433,10 @@ exports.main = async (event, context) => {
     
       // 即使没有时间顺序的帖子，也尝试获取随机帖子
       try {
-        // 构建随机帖子查询条件（排除已获取的时间顺序帖子）
-        const randomPostsMatchConditions = {
-          isHidden: _.neq(true),
-          isActivityPost: _.neq(true)
-        };
-        
-        // 复制所有筛选条件（虽然这里理论上没有筛选条件，但为了保险仍保留）
-        // 如果有时间顺序的帖子，排除它们
+        // 随机补位沿用同一套可见性、推荐和屏蔽条件，排除已展示的帖子。
+        const randomPostsMatchConditions = { ...matchConditions };
         if (timeOrderedPostIds.length > 0) {
           randomPostsMatchConditions._id = _.nin(timeOrderedPostIds);
-        }
-        
-        // 排除被屏蔽的用户
-        if (blockedUserIds.length > 0) {
-          randomPostsMatchConditions._openid = _.nin(blockedUserIds);
         }
         
         // 先统计符合条件的帖子总数

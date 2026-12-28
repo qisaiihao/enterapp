@@ -26,6 +26,7 @@ exports.main = async (event, context) => {
     // 获取所有帖子的标签
     const postsRes = await db.collection('posts')
       .where({
+        recommendationDisabled: _.neq(true),
         isActivityPost: _.neq(true)
       })
       .field({

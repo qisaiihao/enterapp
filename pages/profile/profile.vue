@@ -809,7 +809,7 @@ export default {
             const results = [];
             const seen = new Set();
             const add = (post, type) => {
-                if (!post) return;
+                if (!post || post.recommendationDisabled === true) return;
                 const id = post.postId || post._id;
                 const title = String(post.title || post.poemTitle || '无标题');
                 const excerpt = String(post.content || post.text || '').replace(/\s+/g, ' ').slice(0, 100);
@@ -1154,6 +1154,7 @@ export default {
                     }
                 };
             }
+            try { uni.$on && uni.$on('post-recommendation-changed', this.syncRecommendation); } catch (_) {}
             try { uni.$on && uni.$on('comment-count-changed', this._commentCountChangedHandler); } catch (_) {}
             try { uni.$on && uni.$on('portfolio-updated', this._portfolioUpdatedHandler); } catch (_) {}
             try { uni.$on && uni.$on('avatar-updated', this._avatarUpdatedHandler); } catch (_) {}
@@ -1161,10 +1162,17 @@ export default {
             try { uni.$on && uni.$on('favorite-changed', this._favoriteChangedHandler); } catch (_) {}
             this._globalEventsBound = true;
         },
+        syncRecommendation({ postId, recommendationDisabled }) {
+            // 保留主页和收藏原帖，仅在搜索这些已加载的内容时排除。
+            for (const post of [...this.myPosts, ...this.favoriteList]) {
+                if (post && (post.postId || post._id) === postId) post.recommendationDisabled = recommendationDisabled;
+            }
+        },
         releaseGlobalEventBindings: function () {
             if (!this._globalEventsBound) {
                 return;
             }
+            try { uni.$off && uni.$off('post-recommendation-changed', this.syncRecommendation); } catch (_) {}
             try { uni.$off && this._commentCountChangedHandler && uni.$off('comment-count-changed', this._commentCountChangedHandler); } catch (_) {}
             try { uni.$off && this._portfolioUpdatedHandler && uni.$off('portfolio-updated', this._portfolioUpdatedHandler); } catch (_) {}
             try { uni.$off && this._avatarUpdatedHandler && uni.$off('avatar-updated', this._avatarUpdatedHandler); } catch (_) {}

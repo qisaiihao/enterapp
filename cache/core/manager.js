@@ -367,6 +367,23 @@ class CacheManager {
     return ns && ns.update ? ns.update(key, updater) : false; 
   }
 
+  // 同时处理本次运行尚未打开的持久缓存，不提前注册句柄覆盖模块自己的容量配置。
+  clearMatchingNamespaces(matches) {
+    const names = new Set(this._nss.keys());
+    try {
+      const keys = hasUniStorage() ? uni.getStorageInfoSync().keys : Object.keys(tryLocalStorage() || {});
+      for (const key of keys) {
+        const match = /^__cm__:(.+):__keys__$/.exec(key);
+        if (match) names.add(match[1]);
+      }
+    } catch (_) {}
+    for (const name of names) {
+      if (!matches(name)) continue;
+      const ns = this._nss.get(name) || new NamespaceHandle(name, { persistent: true });
+      ns.clear();
+    }
+  }
+
   // 清除所有命名空间
   clearAll() {
     this._nss.forEach((ns) => ns.clear());

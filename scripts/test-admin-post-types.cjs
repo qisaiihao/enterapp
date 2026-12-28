@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { parse } = require('@babel/parser');
+const { memoryDb } = require('./helpers/posts-memory-db.cjs');
 const root = path.join(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 const quiet = { log() {}, warn() {}, error() {} };
@@ -19,7 +20,7 @@ function loadModule(source, imports = {}) {
 }
 
 async function main() {
-  const rows = [
+  const initialRows = [
     ...Array.from({ length: 25 }, (_, i) => ({ _id: `normal-${i}`, createTime: 200 - i })),
     ...Array.from({ length: 23 }, (_, i) => ({ _id: `original-${i}`, createTime: 100 - i, isPoem: true, isOriginal: true })),
     { _id: 'non-original-legacy', createTime: 60, isPoem: true },
@@ -29,20 +30,14 @@ async function main() {
     { _id: 'discussion', createTime: 56, isDiscussion: true },
     { _id: 'discussion-priority', createTime: 55, isDiscussion: true, isPoem: true, isOriginal: true }
   ];
+  const { db: memory, tables: { posts: rows } } = memoryDb({ posts: initialRows }, {
+    aggregate: {}, neq: value => ({ $ne: value }), remove: () => ({ operator: 'remove' })
+  });
   const db = {
-    command: { aggregate: {}, neq: value => ({ $ne: value }) },
+    ...memory,
     collection(name) {
       assert.equal(name, 'posts');
-      let filter = {}, skip = 0, limit = 100;
-      const query = {
-        where(value) { filter = value; return query; }, orderBy() { return query; },
-        skip(value) { skip = value; return query; }, limit(value) { limit = value; return query; },
-        async get() {
-          const selected = rows.filter(row => require('./helpers/posts-memory-db.cjs').matches(row, filter));
-          return { data: structuredClone(selected.sort((a, b) => b.createTime - a.createTime).slice(skip, skip + limit)) };
-        }
-      };
-      return query;
+      return memory.collection(name);
     }
   };
   const globals = { exports: {}, console: quiet, require(name) {
@@ -80,11 +75,11 @@ async function main() {
   assert.equal((await run({ postType: 'discussion', pageSize: 2 })).hasMore, false, 'exact final page has no more');
   assert.equal((await run({ postType: 'original', page: 3, pageSize: 10 })).posts.length, 0);
 
-  const calls = [];
+  const calls = [], events = [];
   const api = loadModule(read('api-cache/admin-manager.js'), {
     callActionAndUnwrap: async options => {
       calls.push(options);
-      const result = await run(options.payload);
+      const result = await run({ action: options.action, ...options.payload });
       if (!result.success) throw new Error(result.error);
       return result;
     }
@@ -92,6 +87,8 @@ async function main() {
   const component = loadModule(read('pages-admin/admin-posts/admin-posts.vue').match(/<script>([\s\S]*?)<\/script>/)[1], {
     AppActionSheet: {},
     listAdminPosts: api.listAdminPosts,
+    setAdminPostRecommendation: api.setAdminPostRecommendation,
+    emitPostRecommendationChanged: event => events.push({ ...event }),
     updateAdminPostType: async ({ postId, postType }) => {
       const row = rows.find(row => row._id === postId);
       row.isDiscussion = postType === 'discussion'; row.isPoem = ['original', 'non-original'].includes(postType); row.isOriginal = postType === 'original';
@@ -136,10 +133,56 @@ async function main() {
   component.onHide.call(page);
   assert.equal(page.deletePostId, '', 'leaving the page dismisses confirmation');
 
+  const writes = () => calls.filter(call => call.action === 'setPostRecommendation');
+  const recommendationActions = () => structuredClone(component.computed.recommendationActions.call(page));
+  page.confirmRecommendation(page.posts[0]);
+  assert.deepEqual(recommendationActions(), [{ text: '确认不推荐' }]);
+  page.hideRecommendationConfirm();
+  await page.handleRecommendationConfirm(0);
+  page.confirmRecommendation(page.posts[0]);
+  component.onHide.call(page);
+  await page.handleRecommendationConfirm(0);
+  assert.equal(writes().length, 0, 'cancelling or leaving the page cannot change a recommendation');
+  page.confirmRecommendation(page.posts[0]);
+  await Promise.all([page.handleRecommendationConfirm(0), page.handleRecommendationConfirm(0)]);
+  const disabled = { postId: 'original-2', recommendationDisabled: true };
+  assert.equal(writes().length, 1);
+  assert.deepEqual({ ...writes()[0].payload }, disabled);
+  assert.equal(writes()[0].context, page);
+  assert.equal(writes()[0].requireAuth, true);
+  assert.equal(page.posts[0].recommendationDisabled, true);
+  assert.deepEqual(events, [disabled]);
+
+  rows.find(row => row._id === 'normal-0').recommendationDisabled = true;
+  rows.find(row => row._id === 'original-22').recommendationDisabled = true;
+  page.pageSize = 1;
+  await page.changeRecommendationFilter({ detail: { value: true } });
+  assert.equal(calls.at(-1).payload.onlyNotRecommended, true);
+  assert.equal(calls.at(-1).payload.postType, 'original');
+  assert.equal(page.posts[0]._id, 'original-2');
+  assert.equal(page.hasMore, true);
+  page.confirmRecommendation(page.posts[0]);
+  assert.deepEqual(recommendationActions(), [{ text: '确认恢复推荐' }]);
+  await page.handleRecommendationConfirm(0);
+  const restored = { postId: 'original-2', recommendationDisabled: false };
+  assert.deepEqual({ ...writes()[1].payload }, restored);
+  assert.deepEqual(events, [disabled, restored]);
+  assert.equal(page.posts[0]._id, 'original-22', 'restoring the first row must not skip the next page');
+  assert.equal(page.hasMore, false);
+  await page.selectPostType('normal');
+  assert.equal(calls.at(-1).payload.onlyNotRecommended, true);
+  assert.equal(page.posts[0]._id, 'normal-0');
+  page.confirmRecommendation(page.posts[0]);
+  await page.changeRecommendationFilter({ detail: { value: false } });
+  assert.equal(page.recommendationTarget, null, 'changing filters dismisses a stale confirmation');
+  assert.equal(calls.at(-1).payload.onlyNotRecommended, false);
+
   const pending = [];
   const raceComponent = loadModule(read('pages-admin/admin-posts/admin-posts.vue').match(/<script>([\s\S]*?)<\/script>/)[1], {
     AppActionSheet: {},
     listAdminPosts: options => new Promise((resolve, reject) => pending.push({ options, resolve, reject })),
+    setAdminPostRecommendation: options => new Promise((resolve, reject) => pending.push({ options, resolve, reject })),
+    emitPostRecommendationChanged: event => events.push({ ...event }),
     uni: { showToast() {}, stopPullDownRefresh() {} }
   });
   const race = raceComponent.data();
@@ -166,6 +209,29 @@ async function main() {
   assert.equal(race.loadError, '');
   assert.equal(race.posts.length, 0);
   assert.equal(race.hasMore, false);
-  console.log('[test-admin-post-types] PASS: server filtering before pagination, legacy fields, admin permission, API/page wiring, refresh, type changes, deletion, stale responses and retry');
+  const fixture = { _id: 'fixture', recommendationDisabled: false };
+  race.posts = [fixture];
+  race.confirmRecommendation(fixture);
+  const failure = race.handleRecommendationConfirm(0);
+  pending.at(-1).reject(new Error('网络异常'));
+  await failure;
+  assert.equal(race.savingRecommendationId, '');
+  assert.equal(fixture.recommendationDisabled, false);
+  assert.equal(events.length, 2, 'failed update emits no event');
+  race.confirmRecommendation(fixture);
+  const change = race.handleRecommendationConfirm(0);
+  const write = pending.at(-1);
+  const refresh = race.loadPosts(true);
+  const stale = pending.at(-1);
+  write.resolve({ success: true, postId: fixture._id, recommendationDisabled: true });
+  await new Promise(resolve => setImmediate(resolve));
+  const fresh = pending.at(-1);
+  assert.notEqual(fresh, stale);
+  fresh.resolve({ posts: [{ ...fixture, recommendationDisabled: true }] });
+  await change;
+  stale.resolve({ posts: [fixture] });
+  await refresh;
+  assert.equal(race.posts[0].recommendationDisabled, true, 'a stale refresh cannot undo a successful update');
+  console.log('[test-admin-post-types] PASS: filtering before pagination, legacy fields, permissions, recommendation changes, refresh, type changes, deletion, stale responses and retry');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

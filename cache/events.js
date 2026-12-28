@@ -7,8 +7,28 @@ import { invalidateHomePosts } from '@/api-cache/home-posts.js';
 import { invalidatePostList } from '@/api-cache/post-list.js';
 import { clearDiscoverCache } from '@/api-cache/discover.js';
 import { invalidateUserInfo, invalidateUserPosts } from '@/api-cache/user-profile.js';
-import { syncPostDetailCommentCount } from '@/api-cache/post.js';
+import { invalidatePostDetail, syncPostDetailCommentCount } from '@/api-cache/post.js';
 import { updateUnreadCache } from '@/api-cache/unread.js';
+import { setRefreshFlag } from '@/utils/refresh-flags.js';
+
+function invalidateRecommendationFeeds({ postId, recommendationDisabled } = {}) {
+  if (!postId || typeof recommendationDisabled !== 'boolean') return;
+  // 禁用与恢复都会移动分页边界。只清公开列表，保留作者主页、他人主页和收藏。
+  const names = new Set([
+    'posts:list', 'posts:discover', 'posts:collage', 'discussion:posts', 'poem:content-reco',
+    'following:posts', 'following:users', 'poems:following', 'poet:list', 'weekly:content',
+    'activities:list', 'activities:detail', 'tags', 'search'
+  ]);
+  cacheManager.clearMatchingNamespaces(name =>
+    names.has(name) || name.startsWith('poetPosts:') || name.startsWith('activities:posts:'));
+  // 复用屏蔽后的刷新流程，分别通知常驻首页和原创/读诗页，避免相互消费标记。
+  setRefreshFlag('shouldRefreshBlockedFeeds');
+  setRefreshFlag('shouldRefreshBlockedPoems');
+  invalidatePostDetail(postId);
+  // 首页「我」和主页搜索会复用个人作品、收藏分页，只同步标记。
+  updatePostLists(post => (post.postId || post._id) === postId && post.recommendationDisabled !== recommendationDisabled
+    ? { ...post, recommendationDisabled } : post, { includeMyFavorites: true });
+}
 
 export function setupCacheEventBridges() {
   try {
@@ -28,6 +48,8 @@ export function setupCacheEventBridges() {
     uni.$on(EVENTS.POST_UPDATED, () => {
       cacheManager.namespace('me:posts').clear();
     });
+
+    uni.$on(EVENTS.POST_RECOMMENDATION_CHANGED, invalidateRecommendationFeeds);
 
     uni.$on(EVENTS.AVATAR_UPDATED, (payload = {}) => {
       const uid = payload.userId || payload.userID || payload.uid;

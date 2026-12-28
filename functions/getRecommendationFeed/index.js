@@ -63,7 +63,7 @@ exports.main = async (event, context) => {
     const usedPostIds = new Set(excludePostIds);
 
     // 先检查数据库中是否有帖子数据
-    const totalPostsCount = await db.collection('posts').count();
+    const totalPostsCount = await db.collection('posts').where({ recommendationDisabled: _.neq(true) }).count();
     if (debug) {
       console.log('[reco] totals', { totalPostsCount: totalPostsCount.total });
     }
@@ -259,6 +259,7 @@ async function getPersonalizedPosts(openId, limit, usedPostIds, rawImages = fals
 
     // 查找相似内容
     const matchConditions = {
+      recommendationDisabled: _.neq(true),
       _id: _.nin([...interactedPostIds, ...usedPostIds]),
       isActivityPost: _.neq(true)
       // 移除isOriginal限制，推荐所有类型的帖子
@@ -365,6 +366,7 @@ async function getHotPosts(limit, excludePostIds, openId, rawImages = false) {
     }
     
     const matchConditions = {
+      recommendationDisabled: _.neq(true),
       isActivityPost: _.neq(true)
       // 移除isOriginal限制，推荐所有类型的帖子
     };
@@ -467,6 +469,7 @@ async function getLatestPosts(limit, excludePostIds, openId, rawImages = false) 
     }
     
     const matchConditions = {
+      recommendationDisabled: _.neq(true),
       isActivityPost: _.neq(true)
       // 移除isOriginal限制，推荐所有类型的帖子
     };
@@ -567,6 +570,7 @@ async function getTagBasedPosts(openId, limit, usedPostIds, rawImages = false) {
     // 1. 获取所有热门标签（包括原创和非原创帖子）
     const tagsResult = await db.collection('posts').aggregate()
       .match({
+        recommendationDisabled: _.neq(true),
         isActivityPost: _.neq(true)
       })
       .unwind('$tags')
@@ -597,6 +601,7 @@ async function getTagBasedPosts(openId, limit, usedPostIds, rawImages = false) {
     }
     
     const matchConditions = {
+      recommendationDisabled: _.neq(true),
       tags: _.in(tagNames),
       isActivityPost: _.neq(true)
       // 移除isOriginal限制，推荐所有类型的帖子

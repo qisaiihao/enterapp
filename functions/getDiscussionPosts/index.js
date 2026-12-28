@@ -56,6 +56,7 @@ exports.main = async (event, context) => {
 
     // 只查询讨论帖子
     const matchConditions = {
+      recommendationDisabled: _.neq(true),
       isDiscussion: true,
       isActivityPost: _.neq(true)
     };

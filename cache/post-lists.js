@@ -2,12 +2,13 @@ import cacheManager from './core/manager.js';
 
 // 返回原帖表示保留，返回新对象表示替换，返回 null 表示移除。
 // 仅在第一次变化时复制分页。未命中时 update 收到 undefined，保留在途刷新和版本。
-function updatePostLists(updatePost, { includeMyPosts = true, includeMyLikes = false } = {}) {
+function updatePostLists(updatePost, { includeMyPosts = true, includeMyLikes = false, includeMyFavorites = false } = {}) {
   const errors = [];
   for (const name of Object.keys(cacheManager.getStats())) {
     const isList = (name.startsWith('posts:') && name !== 'posts:detail') ||
       name.startsWith('userPosts:') ||
       (includeMyPosts && name.startsWith('me:posts')) ||
+      (includeMyFavorites && name === 'me:favorites') ||
       (includeMyLikes && name === 'myLikes');
     if (!isList) continue;
 

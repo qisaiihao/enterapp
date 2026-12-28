@@ -54,6 +54,7 @@ async function loadFeed(db, source, now = Date.now()) {
   const filter = {
     isPoem: true,
     isHidden: command.neq(true),
+    recommendationDisabled: command.neq(true),
     isDeleted: command.neq(true),
     isActivityPost: command.neq(true),
     visibility: command.neq('scheduled'),

@@ -161,6 +161,7 @@ exports.main = async (event, context) => {
     const conditions = {
       ...(groups.length === 1 ? groups[0] : { $or: groups }),
       isAnonymous: _.nin([true, 'true']), auditStatus: 'approved',
+      recommendationDisabled: _.neq(true),
       isHidden: _.neq(true), isDeleted: _.neq(true), isActivityPost: _.neq(true)
     };
     if (blockedUserIds.length) {

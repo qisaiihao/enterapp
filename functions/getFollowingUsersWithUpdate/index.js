@@ -33,6 +33,7 @@ async function loadAuthors(openid, ids) {
       .field({ _openid: true, nickName: true, avatarUrl: true }).limit(ids.length).get(),
     db.collection('posts').aggregate().match({
       _openid: _.in(ids), isAnonymous: _.nin([true, 'true']),
+      recommendationDisabled: _.neq(true),
       auditStatus: 'approved', isHidden: _.neq(true), isDeleted: _.neq(true)
     }).group({ _id: '$_openid', lastPostTime: $.max('$createTime') })
       .limit(ids.length).end(),

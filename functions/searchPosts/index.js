@@ -154,7 +154,9 @@ exports.main = async (event, context) => {
     });
 
     // 添加过滤条件
+    const discoverable = { recommendationDisabled: _.neq(true) };
     const filterConditions = {
+      ...discoverable,
       isHidden: _.neq(true), isDeleted: _.neq(true), isActivityPost: _.neq(true)
     };
 
@@ -259,11 +261,9 @@ exports.main = async (event, context) => {
         const escapedKeyword = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const searchRegex = new RegExp(escapedKeyword, 'i');
 
-        const queries = [
-          db.collection('posts').where({ title: searchRegex }).get(),
-          db.collection('posts').where({ content: searchRegex }).get(),
-          db.collection('posts').where({ tags: searchRegex }).get()
-        ];
+        const queries = ['title', 'content', 'tags'].map(field =>
+          db.collection('posts').where({ ...discoverable, [field]: searchRegex }).get()
+        );
 
         const results = await Promise.all(queries);
 

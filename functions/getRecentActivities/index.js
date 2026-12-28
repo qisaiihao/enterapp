@@ -83,6 +83,7 @@ async function getVisibleActivityPostCount(activityId) {
 
   const res = await db.collection('posts').aggregate()
     .match({
+      recommendationDisabled: _.neq(true),
       isHidden: _.neq(true),
       $or: [
         {

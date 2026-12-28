@@ -4,7 +4,7 @@
 
 管理功能为 poemId 为 `qisaihao` 的用户提供了后台管理能力，包括：
 
-1. **管理帖子**：查看所有帖子、删除帖子、更改帖子类型
+1. **管理帖子**支持查看、调整推荐状态、更改类型和删除帖子
 2. **管理诗人**：删除错误创建的诗人主页
 3. **反馈建议**：查看用户提交的反馈和建议，标记已处理或删除
 4. **找回密码**：通过昵称或 poemId 查询用户密码
@@ -46,7 +46,26 @@
   - 非原创诗歌（non-original）
   - 讨论（discussion）
   - 弹窗会显示当前类型，并高亮当前选项
+- **不推荐** 选择一篇帖子并确认。广场、原创、关注、讨论、标签、活动、诗社、周刊及其他公开推荐列表会排除这篇帖子，搜索结果和搜索建议也会排除它。主页内搜索同样排除这篇帖子。
+- **恢复推荐** 打开“只看不推荐”，可按类型继续筛选。找到帖子后点击“恢复推荐”并确认。帖子按原来的发布时间和排序规则重新参与推荐。
 - **删除帖子**：点击"删除"按钮，二次确认后删除帖子及其相关评论和收藏
+
+“不推荐”保留帖子、评论、点赞和收藏。作者和访客仍可按原权限从作者主页进入详情，已有收藏和分享链接也沿用原权限。作者编辑帖子或切换可见范围不会清除“不推荐”。恢复推荐不会公开作者已设为私密的帖子。管理员设备会清理相关列表和搜索缓存，其他设备重新获取数据后生效。
+
+### 推荐状态上线与验证
+
+先更新下表中使用的云函数，再发布前端。只更新管理端会导致旧列表和搜索仍显示已设为不推荐的帖子。
+
+| 入口 | 云函数 |
+| --- | --- |
+| 广场、原创、标签、关注、讨论 | `getPostList`、`getAllTags`、`getFollowingPosts`、`getFollowingUsersWithUpdate`、`getDiscussionPosts` |
+| 搜索、搜索建议、个人主页收藏搜索 | `searchPosts`、`getSearchSuggestions`、`getMyProfileData` |
+| 热门、推荐、诗歌小组件 | `getHotFeed`、`getPersonalizedFeed`、`getRecommendationFeed`、`getPoemContentFeed`、`getPoemWidgetFeed` |
+| 诗人、拼贴、活动、周刊、诗社 | `getPoetInfo`、`getPoetPosts`、`getCollagePoetry`、`getRecentActivities`、`getWeeklyContent`、`societyManager` |
+| 独立网站 | `回车键新网站/cloudfunctions/webReader` |
+| 管理中心 | `adminManager` |
+
+仅当 `posts.recommendationDisabled` 为布尔值 `true` 时排除帖子。恢复时移除该字段，旧帖无需迁移。用 `npm run test:admin-post-types` 验证管理操作、列表、搜索、作者和访客主页及缓存。上线后分别用管理员、作者和访客账号复核不推荐与恢复两个方向。
 
 ### 2. 管理诗人
 
@@ -131,6 +150,7 @@
 
 - `functions/adminManager/index.js`：管理功能云函数
   - `getAllPosts`：获取所有帖子列表
+  - `setPostRecommendation` 接收帖子 ID 和布尔值 `recommendationDisabled`，只允许管理员操作
   - `updatePostType`：更新帖子类型
   - `deletePost`：删除帖子
   - `getPoetList`：获取诗人列表

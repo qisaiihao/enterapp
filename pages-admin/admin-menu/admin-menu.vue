@@ -22,7 +22,7 @@
                 <view class="menu-icon">📝</view>
                 <view class="menu-info">
                     <text class="menu-title">管理帖子</text>
-                    <text class="menu-desc">查看、删除和修改帖子类型</text>
+                    <text class="menu-desc">设置推荐状态、修改类型或删除帖子</text>
                 </view>
                 <text class="menu-arrow">→</text>
             </view>

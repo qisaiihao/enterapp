@@ -99,14 +99,20 @@ async function testPage() {
 async function testBackend() {
   let wxOpenid = 'wechat-account';
   let queriedOpenid;
+  const { matches } = require('./helpers/posts-memory-db.cjs');
+  const collages = [
+    { _id: 'excluded', isFoundPoetry: true, recommendationDisabled: true, imageUrls: [] },
+    { _id: 'liked', isFoundPoetry: true, votes: 4, imageUrls: [] }
+  ];
   const db = {
-    command: { in: values => values },
+    command: { in: values => values, neq: value => ({ $ne: value }) },
     collection(name) {
+      let conditions;
       const query = {
-        where(filter) { if (name === 'votes_log') queriedOpenid = filter._openid; return query; },
+        where(filter) { conditions = filter; if (name === 'votes_log') queriedOpenid = filter._openid; return query; },
         orderBy() { return query; }, skip() { return query; }, limit() { return query; },
         async get() {
-          if (name === 'posts') return { data: [{ _id: 'liked', votes: 4, imageUrls: [] }] };
+          if (name === 'posts') return { data: collages.filter(post => matches(post, conditions)) };
           assert.equal(name, 'votes_log');
           return { data: queriedOpenid === 'app-account' ? [{ postId: 'liked' }] : [] };
         }
@@ -126,6 +132,7 @@ async function testBackend() {
   vm.runInNewContext(read('functions/getCollagePoetry/index.js'), globals);
   const result = await globals.exports.main({ openid: 'app-account' }, {});
   assert.equal(result.success, true);
+  assert.deepEqual(Array.from(result.data, post => post._id), ['liked']);
   assert.equal(queriedOpenid, 'app-account', 'list must use the same identity precedence as vote and detail');
   assert.equal(result.data[0].isVoted, true);
   assert.equal(result.data[0].likeIcon, '/static/images/leafplus.png');

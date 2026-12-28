@@ -41,6 +41,7 @@ exports.main = async (event, context) => {
       // 从帖子中获取该诗人的信息（首次需要创建）
       const postsCheck = await db.collection('posts')
         .where({
+          recommendationDisabled: _.neq(true),
           author: normalizedName,
           isOriginal: false,
           isPoem: true
