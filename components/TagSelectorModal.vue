@@ -20,7 +20,7 @@
 
             <!-- 分类选择器 -->
             <view class="category-selector">
-                <scroll-view class="category-scroll" :scroll-x="true" :show-scrollbar="false">
+                <scroll-view class="category-scroll" :scroll-x="true" :show-scrollbar="false" @touchmove.stop>
                     <view class="category-list">
                         <view
                             :class="'category-item ' + (currentCategoryIndex === index ? 'active' : '')"
@@ -35,36 +35,60 @@
             </view>
 
             <!-- 当前分类的标签 -->
-            <view class="current-category-tags">
+            <view
+                class="current-category-tags"
+                :class="{ 'template-tags': isFillable }"
+                :key="currentCategoryIndex"
+                @touchmove.stop
+            >
                 <view
-                    :class="'preset-tag ' + (selectedTags.includes(item) ? 'selected' : '')"
+                    class="preset-tag"
+                    :class="{ selected: !isFillable && selectedTags.includes(item), 'active-template': item === activeTemplate }"
                     @tap.stop="onSelectTag(item)"
-                    v-for="(item, index) in currentCategoryTags"
-                    :key="index"
+                    v-for="item in currentCategoryTags"
+                    :key="item"
                 >
                     {{ item }}
                 </view>
             </view>
 
-            <!-- 自定义标签输入 -->
+            <!-- H5 的 input 事件有节流，失焦时同步最终值，避免快速点击添加时漏字。 -->
             <view class="custom-tag-input">
-                <input 
-                    placeholder="输入自定义标签" 
-                    :value="customTag" 
-                    @input="onCustomTagInput" 
-                    @tap.stop 
-                    maxlength="10" 
+                <view v-if="activeTemplate" class="template-fields" :key="activeTemplate">
+                    <template v-for="(part, index) in templateParts" :key="index">
+                        <text v-if="part" class="fixed-text">{{ part }}</text>
+                        <input
+                            v-if="index < blankValues.length"
+                            v-model="blankValues[index]"
+                            @blur="blankValues[index] = $event.detail.value"
+                            :focus="index === 0"
+                            :aria-label="'第' + (index + 1) + '空'"
+                            placeholder="填写"
+                            maxlength="10"
+                            @tap.stop
+                        />
+                    </template>
+                </view>
+                <input
+                    v-else
+                    :key="customInputKey"
+                    placeholder="输入自定义标签"
+                    :value="customTag"
+                    @input="onCustomTagInput"
+                    @blur="customTag = $event.detail.value"
+                    @tap.stop
+                    maxlength="10"
                 />
                 <button size="mini" @tap.stop="onAddCustomTag">添加</button>
             </view>
 
             <!-- 匹配的标签推荐 -->
-            <view v-if="showMatchedTags && matchedTags.length > 0" class="matched-tags">
+            <view v-if="!activeTemplate && showMatchedTags && matchedTags.length > 0" class="matched-tags">
                 <view class="matched-tags-title">推荐标签：</view>
                 <view class="matched-tags-list">
                     <view 
                         class="matched-tag" 
-                        @tap.stop="onSelectMatchedTag(item)" 
+                        @tap.stop="addTag(item)"
                         v-for="(item, index) in matchedTags" 
                         :key="index"
                     >
@@ -78,6 +102,7 @@
 
 <script>
 import AppMotion from '@/components/overlay/AppMotion.vue';
+
 export default {
     components: { AppMotion },
     name: 'TagSelectorModal',
@@ -108,36 +133,57 @@ export default {
         return {
             currentCategoryIndex: 0,
             customTag: '',
+            customInputKey: 0,
+            activeTemplate: '',
+            blankValues: [],
             matchedTags: [],
             showMatchedTags: false
         };
     },
     computed: {
         currentCategoryTags() {
-            if (this.tagCategories.length > 0 && this.tagCategories[this.currentCategoryIndex]) {
-                return this.tagCategories[this.currentCategoryIndex].tags;
-            }
-            return [];
+            return this.tagCategories[this.currentCategoryIndex]?.tags || [];
+        },
+        isFillable() {
+            return !!this.tagCategories[this.currentCategoryIndex]?.fillable;
+        },
+        templateParts() {
+            return this.activeTemplate.split('__');
         }
     },
     watch: {
         // 当弹窗关闭时重置部分状态
         show(val) {
-            if (!val) {
-                this.customTag = '';
-                this.matchedTags = [];
-                this.showMatchedTags = false;
-            }
+            if (!val) this.resetCustomTag();
         }
     },
     methods: {
         // 切换分类
         onSwitchCategory(index) {
+            if (index !== this.currentCategoryIndex) this.setTemplate('');
             this.currentCategoryIndex = index;
+        },
+
+        setTemplate(template) {
+            this.activeTemplate = template;
+            this.blankValues = Array(this.templateParts.length - 1).fill('');
+        },
+
+        resetCustomTag() {
+            // 重建输入框，防止上一次延迟到达的 input 事件回填已添加的文字。
+            this.customInputKey++;
+            this.customTag = '';
+            this.setTemplate('');
+            this.matchedTags = [];
+            this.showMatchedTags = false;
         },
 
         // 选择/取消选择标签
         onSelectTag(tag) {
+            if (this.isFillable) {
+                this.setTemplate(this.activeTemplate === tag ? '' : tag);
+                return;
+            }
             const tags = [...this.selectedTags];
             const index = tags.indexOf(tag);
             
@@ -189,8 +235,8 @@ export default {
             this.showMatchedTags = matched.length > 0;
         },
 
-        // 选择匹配的推荐标签
-        onSelectMatchedTag(tag) {
+        // 推荐标签和输入框共用添加规则
+        addTag(tag) {
             if (this.selectedTags.includes(tag)) {
                 uni.showToast({ title: '标签已存在', icon: 'none' });
                 return;
@@ -202,32 +248,29 @@ export default {
             
             const tags = [...this.selectedTags, tag];
             this.$emit('update', tags);
-            this.customTag = '';
-            this.matchedTags = [];
-            this.showMatchedTags = false;
+            this.resetCustomTag();
         },
 
         // 添加自定义标签
         onAddCustomTag() {
-            const tag = this.customTag && this.customTag.trim();
+            let tag = this.customTag.trim();
+            if (this.activeTemplate) {
+                const values = this.blankValues.map(value => value.trim());
+                if (values.includes('')) {
+                    uni.showToast({ title: '请填完整个标签', icon: 'none' });
+                    return;
+                }
+                tag = this.templateParts.map((part, index) => part + (values[index] || '')).join('');
+            }
             if (!tag) {
                 uni.showToast({ title: '请输入标签内容', icon: 'none' });
                 return;
             }
-            if (this.selectedTags.includes(tag)) {
-                uni.showToast({ title: '标签已存在', icon: 'none' });
+            if (tag.length > 10) {
+                uni.showToast({ title: '标签最多10个字', icon: 'none' });
                 return;
             }
-            if (this.selectedTags.length >= 5) {
-                uni.showToast({ title: '最多选择5个标签', icon: 'none' });
-                return;
-            }
-            
-            const tags = [...this.selectedTags, tag];
-            this.$emit('update', tags);
-            this.customTag = '';
-            this.matchedTags = [];
-            this.showMatchedTags = false;
+            this.addTag(tag);
         }
     }
 };
@@ -359,6 +402,17 @@ export default {
     line-height: 1.2;
 }
 
+@media screen and (min-width: 600px) {
+    .category-list {
+        gap: 6px;
+    }
+
+    .category-item {
+        padding-left: 9px;
+        padding-right: 9px;
+    }
+}
+
 /* 当前分类标签样式 */
 .current-category-tags {
     display: flex;
@@ -372,6 +426,11 @@ export default {
     margin-right: -5rpx;
 }
 
+.template-tags {
+    max-height: none;
+    min-height: 0;
+}
+
 .preset-tag {
     padding: 12rpx 20rpx;
     background: var(--app-control-soft-bg, #f5f6f7);
@@ -380,6 +439,10 @@ export default {
     font-size: 24rpx;
     color: var(--app-link-color, #333333);
     transition: all 0.3s ease;
+}
+
+.preset-tag.active-template {
+    border-color: var(--app-control-accent-bg, #333333);
 }
 
 .preset-tag.selected {
@@ -422,6 +485,28 @@ export default {
     box-shadow: none;
     border-color: var(--app-control-accent-bg, #333333);
     line-height: 72rpx;
+}
+
+.template-fields {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 12rpx;
+}
+
+.fixed-text {
+    color: var(--app-link-color, #333333);
+    font-size: 26rpx;
+    white-space: nowrap;
+}
+
+.template-fields input {
+    text-align: center;
+}
+
+.template-fields input:focus-within {
+    box-shadow: inset 0 0 0 1px var(--app-control-border, #ddd);
 }
 
 /* 匹配标签推荐样式 */
