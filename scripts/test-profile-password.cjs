@@ -31,7 +31,7 @@ function runtime() {
   }
   const scope = {
     ...imports, module: { exports: {} }, console: quiet,
-    getApp: () => app, getOpenid: () => identity.openid,
+    getApp: () => app, getActiveAccountId: () => identity.openid,
     STICKER_AVATAR_PATHS: [], getCurrentPlatform: () => 'app',
     uni: { showToast: options => toasts.push(options), hideLoading() {} }
   };

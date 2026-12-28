@@ -188,6 +188,7 @@ function setupActions(app, bridgeFile, postId) {
     entry.setupCacheEventBridges();
   }
   const service = load('utils/likeService.js', { ...app.base, likeIcon: app.likeIcon,
+    getActiveAccountId: () => 'reader',
     cacheManager: app.cacheManager, likeStatusCache: app.likeStatusCache,
     emitLikeChanged: events.emitLikeChanged,
     async cloudCall(name, params) {

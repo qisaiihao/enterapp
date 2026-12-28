@@ -296,11 +296,15 @@ async function pageIntegrationTests() {
   let openid = 'previous', resets = [], sessions = [], timers = [], switched = 0, relaunched = 0;
   const adminLookups = [];
   const uni = { setStorageSync() {}, showToast() {}, switchTab() { switched++; }, reLaunch() { relaunched++; } };
+  const session = load('utils/accountCacheReset.js', {
+    uni, getActiveAccountId: () => openid, patchAppState() {},
+    fileUrlCache: { invalidate() { resets.push(openid); } },
+    setUserSession(user, id) { sessions.push({ user, id }); openid = id; }
+  });
   const page = load('pages/login/login.vue', {
-    uni, getOpenid: () => openid, needsProfileSetup: auth.needsProfileSetup,
+    uni, getActiveAccountId: () => openid, needsProfileSetup: auth.needsProfileSetup,
+    commitLoginSession: session.commitLoginSession,
     isCurrentUserAdmin() { adminLookups.push(openid); return false; },
-    setUserSession(user, id) { sessions.push({ user, id }); openid = id; }, patchAppState() {},
-    resetAllCachesOnAccountChange({ newOpenId }) { resets.push(newOpenId); return Promise.resolve(); },
     setTimeout(fn) { timers.push(fn); return timers.length; }, clearTimeout() {}
   });
   const p = { ...page.data() };

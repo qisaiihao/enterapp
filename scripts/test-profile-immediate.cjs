@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { load, deferred, drain } = require('./test-splash-startup.cjs');
 
 function fixture() {
-  const app = { globalData: { openid: 'me', userInfo: {
+  const app = { globalData: { openid: 'me', isLoggedIn: true, userInfo: {
     _openid: 'me', nickName: '旧名', appBackgroundUrl: 'cloud://old', appBackgroundMode: 'full'
   } } };
   const storage = new Map([['appBackgroundUrlCache', 'https://old']]);
@@ -36,7 +36,8 @@ function fixture() {
     cloudCall: (name, data) => pause(requests, { name, data }),
     fileUrlCache: { getTempUrl: id => pause(urls, id) }
   };
-  Object.assign(deps, load('utils/app-state.js', deps, ['getAppState', 'setUserSession', 'getOpenid', 'patchAppState']));
+  Object.assign(deps, load('utils/app-state.js', { ...deps, shallowRef: require('vue').shallowRef },
+    ['getAppState', 'setUserSession', 'getOpenid', 'getActiveAccountId', 'patchAppState']));
   Object.assign(deps, load('utils/appBackground.js', deps, [
     'updateCurrentUserAppBackground', 'getCachedAppBackgroundUrl', 'syncAppBackgroundFromUserInfo'
   ]));

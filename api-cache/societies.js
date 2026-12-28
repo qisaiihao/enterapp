@@ -1,6 +1,7 @@
 import { cloudCall } from '@/utils/cloudCall.js';
 import { unwrapResult } from './_shared/cloud-wrapper.js';
 import { getCurrentUserId } from '@/utils/auth.js';
+import { waitForLoginReady } from '@/utils/app-state.js';
 import { requireLogin } from '@/utils/authHelper.js';
 import fileUrlCache from '@/cache/core/file-url.js';
 import { hydrateTempUrls } from '@/cache/core/hydrate.js';
@@ -48,9 +49,18 @@ async function hydrate(result) {
   return result;
 }
 
+// 与 societyManager 的公开操作一致。访客的微信 openid 可能与退出前相同。
+const publicActions = new Set(['home', 'list', 'detail', 'profile', 'opportunity', 'publicMembers',
+  'memberDirectory', 'callList', 'societyWorks', 'societyContent']);
+
 // Personal data is deliberately not persisted in the shared list cache.
-export async function societyRequest(action, payload = {}, context) {
+export async function societyRequest(action, payload = {}, context, { showLoginPrompt = true } = {}) {
+  if (!getCurrentUserId()) await waitForLoginReady();
   const actor = getCurrentUserId();
+  if (!actor && !publicActions.has(action)) {
+    if (showLoginPrompt) promptLogin().catch(() => {});
+    throw Object.assign(new Error('请先登录'), { code: 'AUTH_REQUIRED' });
+  }
   // reviewJoin is idempotent for the same request revision and decision. A lost
   // response or transient service failure can therefore be retried once safely.
   const attempts = action === 'reviewJoin' ? 2 : 1;
@@ -78,7 +88,7 @@ export async function societyRequest(action, payload = {}, context) {
       error.code = error.result?.code || error.code;
       if (error.result) console.warn(`[societies:${action}] service rejected request: ${error.code || 'UNKNOWN'}`);
       if (attempt < attempts && error.code === 'SERVICE_ERROR') continue;
-      if (error.code === 'AUTH_REQUIRED') promptLogin().catch(() => {});
+      if (error.code === 'AUTH_REQUIRED' && showLoginPrompt) promptLogin().catch(() => {});
       if (error.code === 'SERVICE_ERROR') error.message = `诗社服务处理失败（${error.code}）`;
       throw error;
     }

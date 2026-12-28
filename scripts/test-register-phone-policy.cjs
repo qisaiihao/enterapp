@@ -4,6 +4,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { parse } = require('@babel/parser');
 const { baseParse } = require('@vue/compiler-dom');
+const { load, deferred } = require('./test-splash-startup.cjs');
 
 const root = path.join(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
@@ -64,6 +65,7 @@ function runtime(platform = 'APP-PLUS', options = {}, file = 'pages/register/reg
   const uni = {
     showToast: data => toasts.push(data), showLoading() {}, hideLoading() {}, showModal() {},
     getStorageSync: key => storage.get(key), setStorageSync: (key, value) => storage.set(key, value),
+    removeStorageSync: key => storage.delete(key),
     switchTab: data => navigation.push(data.url), reLaunch: data => navigation.push(data.url),
     preLogin: data => data.success({}), closeAuthView() {},
     login(data) {
@@ -101,15 +103,16 @@ function runtime(platform = 'APP-PLUS', options = {}, file = 'pages/register/reg
     uniCloud: { callFunction() { throw new Error('uniCloud must not be called'); } },
     applyAuthenticatedUserSession: async (userInfo, data) => sessions.push({ userInfo, ...data }),
     needsProfileSetup: () => false,
-    getAppState: () => appState, getOpenid: () => appState.openid, isCurrentUserAdmin: () => false,
-    setUserSession(userInfo, openid) { Object.assign(appState, { userInfo, openid }); },
-    patchAppState: data => Object.assign(appState, data),
-    resetAllCachesOnAccountChange: async () => {},
+    isCurrentUserAdmin: () => false,
     setTimeout: callback => { timeouts.set(++timerId, callback); return timerId; },
     clearTimeout: id => timeouts.delete(id),
     setInterval: callback => { intervals.set(++timerId, callback); return timerId; },
     clearInterval: id => intervals.delete(id)
   };
+  Object.assign(globals, load('utils/app-state.js', { ...globals, shallowRef: value => ({ value }) },
+    ['getAppState', 'getOpenid', 'setUserSession', 'patchAppState', 'getActiveAccountId', 'clearUserSession',
+     'markLoginProcessStarted', 'markLoginProcessCompleted', 'waitForLoginReady']));
+  Object.assign(globals, load('utils/accountCacheReset.js', globals, ['commitLoginSession', 'resetAllCachesOnAccountChange']));
   const state = loadPage(file, platform, globals);
   Object.assign(state, {
     poemId: 'new-poet', nickName: '新用户', password: 'secret-password', confirmPassword: 'secret-password',
@@ -128,7 +131,7 @@ function runtime(platform = 'APP-PLUS', options = {}, file = 'pages/register/reg
   };
   state.$refs = { phoneMotion: motion };
   return {
-    state, calls, toasts, navigation, sessions, storage, intervals, appState,
+    state, calls, toasts, navigation, sessions, storage, intervals, appState, globals,
     get registrations() { return calls.filter(item => item.name === 'registerUser'); },
     get authCalls() { return authCalls; }, get oneClickCalls() { return oneClickCalls; },
     flushNavigation() { for (const [id, callback] of timeouts) { timeouts.delete(id); callback(); } }
@@ -314,6 +317,8 @@ async function existingAccountTests() {
   await old.state.handleLoginResult({ result: { success: true, userInfo: existingUser, openid: existingUser._openid, isPhoneVerified: false } });
   assert.equal(old.appState.isLoggedIn, true, 'old App account gets a session without a phone');
   assert.equal(old.storage.get('userOpenId'), existingUser._openid);
+  assert.equal(old.appState._loginProcessCompleted, true);
+  assert.equal(old.storage.get('userInfo')._openid, old.appState.openid);
   assert.equal(old.state.showBindPhoneModal, true);
   const later = buttonWithText(phoneModal('pages/login/login.vue', 'APP-PLUS'), '稍后再说');
   assert.ok(later, 'old App accounts retain the optional phone binding action');
@@ -336,6 +341,64 @@ async function existingAccountTests() {
   assert.equal(github.registrations.length, 0);
   github.flushNavigation();
   assert.deepEqual(github.navigation, [destination]);
+}
+
+async function loginSyncTests() {
+  const loginPage = () => runtime('APP-PLUS', {}, 'pages/login/login.vue');
+  for (const mode of ['authenticated', 'guest', 'unloaded']) {
+    const r = loginPage();
+    r.storage.set('userInfo', existingUser);
+    r.storage.set('userOpenId', 'runtime');
+    r.globals.markLoginProcessStarted();
+    const redirect = r.state.tryAutoRedirect();
+    await settle();
+    assert.deepEqual(r.navigation, [], '登录页必须等待共享恢复，不能用保存的资料和匿名 ID 自行认证');
+    if (mode === 'unloaded') r.state.loginPageUnloaded = true;
+    if (mode === 'guest') r.globals.patchAppState({ openid: 'runtime' });
+    else r.globals.setUserSession({ _openid: 'verified' });
+    r.globals.markLoginProcessCompleted();
+    await redirect;
+    assert.deepEqual(r.navigation, mode === 'authenticated' ? [destination] : []);
+    assert.equal(r.appState.openid, mode === 'guest' ? 'runtime' : 'verified');
+    assert.equal(r.appState.isLoggedIn, mode !== 'guest');
+  }
+
+  for (const mode of ['logout', 'switch', 'relogin']) {
+    const r = loginPage(), image = deferred(), events = [];
+    const { applyAuthenticatedUserSession } = load('utils/appBackground.js', {
+      ...r.globals, fileUrlCache: { getTempUrl: () => image.promise },
+      emitAppBackgroundUpdated: event => events.push(event)
+    }, ['applyAuthenticatedUserSession']);
+    const pending = applyAuthenticatedUserSession({ ...existingUser, appBackgroundUrl: 'cloud://old' });
+    assert.equal(r.storage.get('userOpenId'), existingUser._openid, '不等背景换链就同步登录状态');
+    assert.equal(r.appState._loginProcessCompleted, true);
+    const next = mode === 'relogin' ? existingUser._openid : mode === 'switch' ? 'next' : undefined;
+    if (mode !== 'switch') r.globals.clearUserSession();
+    if (next) r.globals.commitLoginSession({ _openid: next, appBackgroundUrl: 'cloud://old' });
+    image.resolve('https://old');
+    await pending;
+    assert.equal(r.globals.getActiveAccountId(), next || '');
+    assert.equal(r.storage.get('userOpenId'), next);
+    assert.equal(r.storage.get('userInfo')?._openid, next);
+    assert.deepEqual(events, [], '旧背景回调不能写入下一会话');
+  }
+
+  const r = loginPage(), response = deferred();
+  let clears = 0, reads = 0;
+  const { resetAllCachesOnAccountChange } = load('utils/accountCacheReset.js', {
+    ...r.globals, fileUrlCache: { invalidate() { clears++; } }, getMyInfo() { reads++; }
+  }, ['resetAllCachesOnAccountChange']);
+  const { logout } = load('api-cache/profile-actions.js', {
+    cloudCall: () => response.promise, getResult: data => data.result, resetAllCachesOnAccountChange
+  }, ['logout']);
+  await resetAllCachesOnAccountChange();
+  assert.equal(clears, 1);
+  assert.equal(reads, 0, '退出清理后不能再发起个人资料预热');
+  const pending = logout();
+  r.globals.commitLoginSession({ _openid: 'next' });
+  response.resolve({ result: { openid: 'anonymous' } });
+  await pending;
+  assert.equal(clears, 1, '退出后的匿名身份响应不能清除新会话的缓存');
 }
 
 async function registrationResilienceTests() {
@@ -375,6 +438,6 @@ async function registrationResilienceTests() {
   assert.equal(phoneExists.sessions.length, 0);
 }
 
-Promise.resolve().then(appRegistrationTests).then(smsVerificationSnapshotTests).then(unchangedPlatformTests).then(existingAccountTests).then(registrationResilienceTests).then(() => {
+Promise.resolve().then(appRegistrationTests).then(smsVerificationSnapshotTests).then(unchangedPlatformTests).then(existingAccountTests).then(loginSyncTests).then(registrationResilienceTests).then(() => {
   console.log('[test-register-phone-policy] PASS: App/Harmony SMS phone requirement, cancel/skip guards, verification snapshots and busy UI, H5/MP compatibility, existing account login/GitHub binding, and registration resilience');
 }).catch(error => { console.error(error); process.exitCode = 1; });

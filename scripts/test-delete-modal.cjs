@@ -7,17 +7,19 @@ process.env.NODE_ENV = 'production';
 const { createRenderer, nextTick } = require('vue');
 const root = path.join(__dirname, '..');
 const calls = [];
+const visibilityChanges = [];
 let failSave = false;
 let failHide = false;
 const globals = {
   console: { log() {}, error() {} },
   uni: { showLoading() {}, hideLoading() {}, showToast() {}, setStorageSync() {} },
-  togglePostVisibility: async postId => {
-    calls.push(['hide', postId]);
+  togglePostVisibility: async (postId, context, hidden) => {
+    calls.push([hidden ? 'hide' : 'unhide', postId]);
     if (failHide) throw new Error('offline');
-    return { isHidden: true };
+    return { isHidden: hidden, visibility: hidden ? 'self' : 'public' };
   },
-  emitPostVisibilityChanged() {}, notifyPortfolioUpdated() {},
+  emitPostVisibilityChanged({ postId, isHidden }) { visibilityChanges.push([postId, isHidden]); },
+  notifyPortfolioUpdated() {},
   getPostDetail: async postId => ({ post: { _id: postId, content: '待转存的诗歌' } }),
   saveDraft: async draft => {
     calls.push(['draft', draft.content]);
@@ -36,6 +38,7 @@ const methods = vm.runInNewContext(`(${profileSource.slice(methodsNode.start, me
 function profile(hidden = false) {
   const instance = {
     myPosts: [{ _id: 'target', isHidden: hidden }, { _id: 'other', isHidden: false }],
+    visibilityPending: {},
     showDeleteModal: true, deletePostId: 'target', deletePostIndex: 0,
     actionMenuData: { postId: 'other', index: 1, isHidden: false },
     setData(values) {
@@ -48,6 +51,7 @@ function profile(hidden = false) {
   };
   for (const [name, method] of Object.entries(methods)) instance[name] = method.bind(instance);
   calls.length = 0;
+  visibilityChanges.length = 0;
   return instance;
 }
 async function settle() {
@@ -70,7 +74,26 @@ async function main() {
   instance = profile();
   await instance.hidePostFromDelete();
   assert.equal(instance.myPosts[0].isHidden, false, 'failed hide leaves the post state unchanged');
+
+  instance = profile(true);
+  await instance.unhidePost('target');
+  assert.equal(instance.myPosts[0].isHidden, true, 'failed unlock keeps the lock and allows retry');
+  assert.deepEqual(visibilityChanges, []);
   failHide = false;
+
+  const retry = instance.unhidePost('target');
+  const duplicate = instance.unhidePost('target');
+  assert.equal(instance.myPosts[0].isHidden, true, 'wait for confirmation before unlocking');
+  instance.myPosts = [{ _id: 'other', isHidden: true }, { _id: 'target', isHidden: true }];
+  await Promise.all([retry, duplicate]);
+  assert.deepEqual(calls, [['unhide', 'target'], ['unhide', 'target']], 'only the failed attempt and its retry reach the server');
+  assert.deepEqual(visibilityChanges, [['target', false]]);
+  assert.equal(instance.myPosts[0].isHidden, true, 'a reordered list must not unlock a different post');
+  assert.equal(instance.myPosts[1].isHidden, false);
+  assert.equal(instance.myPosts[1].visibility, 'public');
+  assert.equal(instance.actionMenuData.postId, 'other', 'unlocking does not close an unrelated menu');
+  await instance.unhidePost('target');
+  assert.equal(calls.length, 2, 'tapping an already unlocked post never hides it');
 
   instance = profile();
   instance.saveToDraft();
@@ -119,6 +142,6 @@ async function main() {
   dialog.onSelect(1);
   assert.equal(events.at(-1), 'delete', 'omitting draft keeps the remaining actions mapped correctly');
   app.unmount();
-  console.log('[test-delete-modal] PASS: action mapping, correct hide target, hidden guard, save-before-delete and failure recovery');
+  console.log('[test-delete-modal] PASS: action mapping, hide and unlock targets, duplicate taps, save-before-delete and failure recovery');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

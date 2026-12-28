@@ -20,7 +20,8 @@ function fixture() {
   const definition = load('pages/index/index.vue', {
     ...fakeTime().globals, uni, isPublicPreview, processPostListSync, hydrateTempUrls: async posts => posts,
     likeIcon, getLatestLikeStatus: () => null,
-    getOpenid: () => account, isUserLoggedIn: () => true, updateTabBarStatus() {}, invalidateHomePosts() {},
+    getOpenid: () => account, getActiveAccountId: () => account,
+    isUserLoggedIn: () => true, updateTabBarStatus() {}, invalidateHomePosts() {},
     poemOutboxRows: () => rows.filter(row => row.account === account),
     dismissPoem(id) { const i = rows.findIndex(row => row.id === id); if (i !== -1) rows.splice(i, 1); },
     getPostDetail(postId, options) {

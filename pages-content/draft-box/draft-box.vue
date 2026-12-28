@@ -52,7 +52,8 @@
 // pages/draft-box/draft-box.js
 import { formatRelativeTime, formatDate } from '../../utils/time.js';
 import { getMyDrafts, deleteDraft as deleteDraftApi } from '../../api-cache/draft.js';
-import { getOpenid } from '@/utils/app-state.js';
+import { getActiveAccountId, waitForLoginReady } from '@/utils/app-state.js';
+import { requireLogin } from '@/utils/authHelper.js';
 
 export default {
     data() {
@@ -66,30 +67,53 @@ export default {
         };
     },
     computed: {
+        pageAccountId() { return getActiveAccountId(); },
         visibleDrafts() {
             return this.drafts.map((draft, sourceIndex) => ({ ...draft, sourceIndex }))
                 .filter(item => !this.removingDraftIds.includes(item._id));
         }
     },
-    onShow() {
-        // 首次展示和从编辑页返回都只在此读取一次。
-        const user = getOpenid();
-        if (this._draftViewer !== user) {
-            this._draftViewer = user;
-            this.drafts = [];
-            this.removingDraftIds = [];
-            this._removedDraftIds = new Set();
+    watch: {
+        pageAccountId(id) {
+            if (this._draftShowing && id !== this._draftViewer) this.loadForCurrentAccount();
         }
-        return this.loadDrafts();
+    },
+    onShow() {
+        return this.loadForCurrentAccount();
+    },
+    onHide() {
+        this._draftShowing = null;
     },
     onUnload() {
+        this._draftShowing = null;
         this._draftViewer = undefined;
     },
     methods: {
+        async loadForCurrentAccount() {
+            // 首次展示和从编辑页返回都只在此读取一次。
+            const showing = this._draftShowing = {};
+            if (!getActiveAccountId()) {
+                await waitForLoginReady();
+                if (this._draftShowing !== showing) return;
+            }
+            const user = getActiveAccountId();
+            if (this._draftViewer !== user) {
+                this._draftViewer = user;
+                this.drafts = [];
+                this.removingDraftIds = [];
+                this._removedDraftIds = new Set();
+            }
+            if (!user) {
+                this.isLoading = false;
+                requireLogin({ isCurrent: () => this._draftShowing === showing });
+                return;
+            }
+            return this.loadDrafts();
+        },
         async loadDrafts() {
             const viewer = this._draftViewer;
             const request = this._draftRequest = (this._draftRequest || 0) + 1;
-            const current = () => request === this._draftRequest && this._draftViewer === viewer && getOpenid() === viewer;
+            const current = () => request === this._draftRequest && this._draftViewer === viewer && getActiveAccountId() === viewer;
             this.isLoading = true;
             try {
                 const res = await getMyDrafts({ page: 0, pageSize: 20, context: this, silent: true });
@@ -137,7 +161,7 @@ export default {
         deleteDraft(e) {
             const draftId = e.currentTarget.dataset.draftId;
             const viewer = this._draftViewer;
-            const current = () => viewer && this._draftViewer === viewer && viewer === getOpenid();
+            const current = () => viewer && this._draftViewer === viewer && viewer === getActiveAccountId();
             if (!draftId || !current() || this.removingDraftIds.includes(draftId)) return;
             uni.showModal({
                 title: '删除草稿',

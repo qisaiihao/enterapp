@@ -171,7 +171,7 @@ async function stalePreview() {
     const response = deferred();
     let actor = 'poet', page = {}, submitted = false;
     const preview = load('pages-publish/preview/preview.vue', {
-      getOpenid: () => actor, getCurrentPages: () => [page],
+      getActiveAccountId: () => actor, getCurrentPages: () => [page],
       uni: { showLoading() {}, hideLoading() {} },
       checkDuplicatePoemApi: () => response.promise
     });

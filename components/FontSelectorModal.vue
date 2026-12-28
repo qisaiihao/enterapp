@@ -62,8 +62,9 @@
                                 </view>
                             </view>
                             
-                            <!-- 下载进度条 -->
-                            <view v-if="downloadingFont === font.value" class="download-progress">
+                            <!-- 内置字体只需注册，没有下载进度 -->
+                            <text v-if="downloadingFont === font.value && font.isDefault" class="font-status-text">加载中</text>
+                            <view v-else-if="downloadingFont === font.value" class="download-progress">
                                 <view class="progress-bar">
                                     <view class="progress-fill" :style="{ width: downloadProgress + '%' }" style="background-color: #ccc;"></view>
                                 </view>

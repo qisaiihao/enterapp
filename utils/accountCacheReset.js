@@ -4,7 +4,7 @@
 import cacheManager from '@/cache/core/manager';
 import fileUrlCache from '@/_utils/file-url-cache';
 import followCache from '@/cache/stores/follow.js';
-import { getMyInfo } from '@/api-cache/my.js';
+import { getActiveAccountId, patchAppState, setUserSession } from '@/utils/app-state.js';
 
 function clearAllNamespaces() {
   try {
@@ -17,6 +17,7 @@ function clearAllNamespaces() {
 
 function clearKeyValueResidue() {
   try { if (typeof uni !== 'undefined') uni.removeStorageSync('cachedPostList'); } catch (_) {}
+  try { if (typeof uni !== 'undefined') uni.removeStorageSync('appBackgroundUrlCache'); } catch (_) {}
 }
 
 // 强力清理：从本地存储扫描所有 __cm__:* 命名空间并逐一 clear（包括尚未被加载到内存的 namespace）
@@ -49,16 +50,31 @@ export async function resetAllCachesOnAccountChange({ newOpenId } = {}) {
     clearKeyValueResidue();
     // 4) 关注缓存针对所有用户的命名空间也做一次扫描清除（函数内部会遍历 storage key）
     try { if (followCache && followCache.clearAllFollowCache) followCache.clearAllFollowCache(); } catch (_) {}
-    // 5) 预热当前用户信息，避免页面首次仍使用旧数据
-    try {
-      const app = (typeof getApp === 'function') ? getApp() : null;
-      const ctx = app || { $tcb: (app && app.$tcb) ? app.$tcb : null };
-      await getMyInfo(ctx);
-    } catch (_) {}
+    // 退出时无需等待网络，也不能把刚清空的旧账号资料再次写入缓存。
+    if (!newOpenId || getActiveAccountId() !== newOpenId) return;
+    const { getMyInfo } = await import('@/api-cache/my.js');
+    if (getActiveAccountId() === newOpenId) {
+      await getMyInfo(typeof getApp === 'function' ? getApp() : null);
+    }
   } catch (e) {
     // 允许静默失败，不阻塞登录流程
     try { console.warn('[accountCacheReset] 清理缓存时出错', e); } catch (_) {}
   }
 }
 
-export default { resetAllCachesOnAccountChange };
+// 只用于主动登录或注册。先提交会话并清除上个账号的缓存，再发布完成状态。
+export function commitLoginSession(userInfo, openid, { writeStorage = true } = {}) {
+  const claimedId = userInfo?._openid || userInfo?.openid || openid;
+  if (!userInfo || typeof userInfo !== 'object' || Array.isArray(userInfo) || !claimedId) {
+    throw new Error('登录信息不完整');
+  }
+  const previousId = getActiveAccountId();
+  setUserSession(userInfo, openid, { writeStorage });
+  const id = getActiveAccountId();
+  if (!id) throw new Error('登录信息不完整');
+  if (previousId !== id) resetAllCachesOnAccountChange({ newOpenId: id });
+  patchAppState({ _loginProcessStarted: true, _loginProcessCompleted: true });
+  return id;
+}
+
+export default { resetAllCachesOnAccountChange, commitLoginSession };

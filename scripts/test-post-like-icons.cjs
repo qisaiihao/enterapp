@@ -32,7 +32,8 @@ function runtime(storage, reader) {
   };
   const session = load('utils/app-state.js', { getApp: () => app, shallowRef, uni },
     ['getActiveAccountId', 'setUserSession', 'clearUserSession']);
-  session.setUserSession({ _openid: reader });
+  // 此处的存储计数只衡量图标偏好，初始账号直接注入内存。
+  session.setUserSession({ _openid: reader }, reader, { writeStorage: false });
   const icons = load('utils/postLikeIcon.js', { ...classic, ...session, computed, ref, uni },
     ['getPostLikeIcon', 'getLikeIconMode', 'setLikeIconMode', 'likeIconStorageKey']);
   return { ...icons, ...session, uni, reads: () => reads };

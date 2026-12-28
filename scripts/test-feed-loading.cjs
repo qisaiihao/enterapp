@@ -187,6 +187,85 @@ async function testFollowingPreload() {
   assert.equal(calls, 3, '预取不延长最近使用记录');
 }
 
+async function testFollowingOwnPoems() {
+  const { base } = fixture();
+  const { isPublicPreview } = load('api-cache/detail-preview.js', base, ['isPublicPreview']);
+  const bar = load('components/following-avatar-bar/following-avatar-bar.vue');
+  const requests = [], filters = [], toasts = [], pending = deferred();
+  const poem = { _id: 'poem', _openid: 'viewer', publishMode: 'poem', isOriginal: true };
+  const pages = [
+    Array.from({ length: 10 }, (_, i) => ({ ...poem, _id: 'hidden' + i, isHidden: true })),
+    [poem, { ...poem, _id: 'normal', publishMode: 'normal' }, { ...poem, _id: 'copy', isOriginal: false },
+      { ...poem, _id: 'anonymous', isAnonymous: true }, { ...poem, _id: 'private', visibility: 'self' },
+      { ...poem, _id: 'other', _openid: 'author' }, { ...poem, _id: 'deleted', isDeleted: true },
+      { ...poem, _id: 'pending', auditStatus: 'pending' }, { ...poem, _id: 'club', visibility: 'society' },
+      { ...poem, _id: 'legacy-anonymous', _openid: '123456' }],
+    [{ _id: 'legacy', _openid: 'viewer', isPoem: true, isOriginal: true }]
+  ];
+  let viewer = 'viewer', ownPages = pages;
+  const page = load('pages/index/index.vue', {
+    ...base, isPublicPreview, getActiveAccountId: () => viewer,
+    getCurrentUser: () => ({ _openid: 'viewer', avatarUrl: '/self.jpg' }),
+    uni: { ...base.uni, showToast: data => toasts.push(data) },
+    invalidateFollowingPosts() {}, poemOutboxRows: () => [],
+    async getMyPosts({ page, pageSize, originalOnly, forceRefresh }) {
+      requests.push([page, pageSize, originalOnly, forceRefresh]);
+      return ownPages[page] || [];
+    },
+    async getFollowingPosts({ filterByUserId }) {
+      filters.push(filterByUserId);
+      return { posts: [{ _id: filterByUserId || 'all' }], hasMore: false };
+    }
+  });
+  const vm = reactive({ ...page.data(), ...page.methods, swiperCurrent: 1, currentPage: 'following', feedVisible: true,
+    $refs: {}, $nextTick: fn => fn(), setData(patch, done) { Object.assign(this, patch); done?.(); } });
+  for (const name of ['followingViewerId', 'followingSelf', 'showingOwnPoems']) {
+    Object.defineProperty(vm, name, { get: page.computed[name] });
+  }
+  const ids = () => Array.from(vm.followingPostList, post => post._id);
+  assert.equal(vm.followingSelf.avatarUrl, '/self.jpg');
+  const users = [{ _openid: 'author' }, { _openid: 'viewer' }];
+  assert.deepEqual(bar.computed.visibleUsers.call({ users, selfUser: vm.followingSelf }), [users[0]]);
+  assert.equal(bar.computed.visibleUsers.call({ users, selfUser: null }), users);
+
+  vm.onFollowingUserSelect(vm.followingSelf._openid);
+  await drain();
+  assert.deepEqual(filters, [], '查看自己不依赖关注关系');
+  assert.deepEqual(requests, [[0, 10, true, false], [1, 10, true, false]]);
+  assert.deepEqual(ids(), ['poem'], '跳过整页隐藏作品，只显示公开原创诗歌');
+  vm.loadFollowingPosts();
+  await drain();
+  assert.equal(requests[2][0], 2);
+  assert.deepEqual(ids(), ['poem', 'legacy']);
+  assert.equal(vm.followingHasMore, false);
+  vm.onPublishedVisibility({ postId: 'poem', isHidden: true });
+  assert.deepEqual(ids(), ['legacy']);
+
+  ownPages = [];
+  vm.onFollowingRefresh();
+  await drain();
+  assert.deepEqual(requests[3], [0, 10, true, true]);
+  assert.equal(vm.showingOwnPoems, true);
+  assert.deepEqual(ids(), []);
+  assert.deepEqual(toasts, [], '自己没有诗歌时不提示关注的人未发帖');
+  vm.onFollowingAvatarBarBack();
+  await drain();
+  assert.deepEqual(ids(), ['all']);
+
+  ownPages = [pending.promise];
+  vm.onFollowingUserSelect('viewer');
+  vm.onFollowingUserSelect('author');
+  pending.resolve([poem]);
+  await drain();
+  assert.deepEqual(filters, [undefined, 'author']);
+  assert.deepEqual(ids(), ['author'], '迟到的自己作品不能覆盖其他作者的列表');
+  viewer = '';
+  page.watch.followingViewerId.call(vm);
+  await drain();
+  assert.equal(vm.followingSelf, null);
+  assert.equal(vm.followingSelectedUserId, null);
+}
+
 async function testTimeoutAndRetry() {
   for (const [file, name] of [['home-posts', 'getHomePosts'], ['following', 'getFollowingPosts'],
     ['discussion', 'getDiscussionPosts'], ['poems', 'getFollowingPoems']]) {
@@ -225,7 +304,7 @@ async function testTimeoutAndRetry() {
   // 假时钟下悬挂的 Promise 不会保持 Node 进程存活，需要显式检测。
   const watchdog = setTimeout(() => { throw Error('信息流任务没有结算'); }, 10000);
   try {
-    for (const test of [testSelectiveStorage, testLateMedia, testLinkTimeout, testBlockInvalidation, testFollowingPagination, testFollowingPreload, testTimeoutAndRetry]) {
+    for (const test of [testSelectiveStorage, testLateMedia, testLinkTimeout, testBlockInvalidation, testFollowingPagination, testFollowingPreload, testFollowingOwnPoems, testTimeoutAndRetry]) {
       await test();
       console.log('PASS ' + test.name);
     }

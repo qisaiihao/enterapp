@@ -41,7 +41,8 @@ function runtime() {
     showLoading() {}, hideLoading() {}, showToast() {}, navigateBack() {}
   };
   const base = { uni, Date: { now: () => clock.now }, getApp: () => app, normalizeAppBackgroundMode: () => '' };
-  const state = load('utils/app-state.js', base, ['getOpenid', 'getAppState', 'patchAppState']);
+  const state = load('utils/app-state.js', base, ['getOpenid', 'getAppState', 'patchAppState', 'setUserSession']);
+  state.getActiveAccountId = () => app.globalData.openid;
   const cacheManager = load('cache/core/manager.js', base);
   const fileUrlCache = { getTempUrl: async id => `https://cdn/${id.slice(8)}`, getTempUrls: async ids => Object.fromEntries(ids.map(id => [id, `https://cdn/${id.slice(8)}`])) };
   const api = load('api-cache/my.js', { ...base, ...state, cacheManager, fileUrlCache,

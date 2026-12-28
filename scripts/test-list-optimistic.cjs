@@ -13,7 +13,7 @@ function runtime() {
     return task.promise;
   }
   const globals = {
-    getOpenid: () => viewer, getMessageViewer: () => viewer,
+    getOpenid: () => viewer, getActiveAccountId: () => viewer, getMessageViewer: () => viewer,
     formatRelativeTime: () => '刚刚', applyThemeMode: () => '', getThemeMode: () => '',
     getMyDrafts: () => request('drafts'), deleteDraftApi: id => request('deleteDraft', id),
     getCachedMessages: () => undefined, getMessagesWithCache: data => request('messages', data),

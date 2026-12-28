@@ -25,7 +25,8 @@ function runtime({ cachedUser = null, consentAccepted = true } = {}) {
   };
   const base = { ...time.globals, uni, getApp: () => app, formatErrorForLog: String };
   state = load('utils/app-state.js', base, ['getAppState', 'getOpenid', 'patchAppState',
-    'setUserSession', 'markLoginProcessStarted', 'markLoginProcessCompleted']);
+    'setUserSession', 'markLoginProcessStarted', 'markLoginProcessCompleted', 'prepareStartupSession',
+    'useStartupSession', 'waitForLoginReady', 'clearUserSession']);
   const privacy = load('utils/privacyConsent.js', base, ['hasAcceptedPrivacyConsent',
     'acceptPrivacyConsent', 'runAfterPrivacyConsent', 'PRIVACY_CONSENT_STORAGE_KEY', 'PRIVACY_CONSENT_VERSION']);
   if (consentAccepted) storage.set(privacy.PRIVACY_CONSENT_STORAGE_KEY, privacy.PRIVACY_CONSENT_VERSION);
@@ -90,7 +91,7 @@ function runtime({ cachedUser = null, consentAccepted = true } = {}) {
     get preloadCalls() { return preloadCalls; },
     get loginWatchCalls() { return loginWatchCalls; },
     get loginTask() { return loginTask; },
-    start() { appOptions.onLaunch.call(app); splashOptions.onLoad.call(page); },
+    start(path) { appOptions.onLaunch.call(app, { path }); if (!path) splashOptions.onLoad.call(page); },
     unload() { splashOptions.onUnload.call(page); },
     clickProfile() { tab.switchTab({ currentTarget: { dataset: { index: 3, path: '/pages/profile/profile' } } }); }
   };
@@ -151,6 +152,8 @@ async function testUnfinishedLoginUsesHardTimeout() {
     assert.equal(run.navigations.length, 1);
     assert.equal(run.navigations[0].elapsedMs, 6000, `${mode} 必须保留6秒强制进入`);
     assert.equal(run.navigations[0].state._loginProcessCompleted, false, '超时放行不伪造登录已完成');
+    assert.equal(run.navigations[0].state.isLoggedIn, true, '超时进入时已经恢复缓存账号');
+    assert.equal(run.navigations[0].state.userInfo.nickName, 'saved');
     assert.equal(run.loginWatchCalls, watchCalls, '强制离场后停止登录状态轮询');
     assert.equal(run.time.pending(), 0);
     if (mode === 'late-profile') {
@@ -286,6 +289,12 @@ async function testExplicitExitStopsWaiting() {
     assert.equal(run.page.loginStateReady, false);
     if (manual) run.page.handleEnterButtonClick();
     else run.unload();
+    if (manual) {
+      run.clickProfile();
+      assert.deepEqual(run.profileNavigations, ['/pages/profile/profile'], '手动跳过后可以立即访问个人页');
+      assert.equal(run.loginPrompts.length, 0);
+      assert.equal(run.state.getAppState()._loginProcessCompleted, false);
+    }
     assert.equal(run.time.pending(), 0, '手动进入或卸载都停止登录等待');
     const watchCalls = run.loginWatchCalls;
     profile.resolve({ result: { success: true, userInfo: user } });
@@ -295,6 +304,52 @@ async function testExplicitExitStopsWaiting() {
     assert.equal(run.navigations.length, manual ? 1 : 0);
     if (manual) assert.equal(run.navigations[0].elapsedMs, 1500);
   }
+}
+
+async function testLaunchIdentityBeforeNetwork() {
+  const user = { openid: 'viewer', _id: 'doc', profileCompleted: false };
+  for (const direct of [false, true]) {
+    const run = runtime({ cachedUser: user, consentAccepted: direct });
+    run.storage.set('userOpenId', 'stale-runtime');
+    run.storage.set('openid', 'old-account');
+    const auth = deferred();
+    run.control.auth = auth.promise;
+    run.start(direct ? 'pages-tools/messages/messages' : undefined);
+    if (!direct) {
+      assert.equal(run.state.getAppState().openid, null, '同意前不启用缓存身份');
+      assert.equal(run.storage.get('userOpenId'), 'stale-runtime');
+      run.page.handlePrivacyConsentAgree();
+    }
+    assert.equal(run.state.getOpenid(), 'viewer', '第一次网络等待前，首屏已选定本地账号');
+    assert.equal(run.storage.get('userOpenId'), 'viewer');
+    assert.equal(run.storage.has('openid'), false);
+    assert.equal(run.state.getAppState().isLoggedIn, direct, '直达页面立即可用，普通开屏仍等核验');
+    auth.resolve();
+    run.control.profile = Promise.resolve({ result: { success: true, userInfo: { _openid: 'viewer', nickName: 'latest' } } });
+    await run.loginTask;
+    assert.equal(run.state.getAppState().userInfo._openid, 'viewer');
+    assert.equal(run.storage.get('userInfo').nickName, 'latest');
+    assert.equal(run.storage.get('userInfo').profileCompleted, false);
+    if (!direct) run.unload();
+  }
+}
+
+async function testSkipThenRevokeSavedUser() {
+  const run = runtime({ cachedUser: { _openid: 'viewer' } });
+  const profile = deferred(), users = deferred();
+  run.control.profile = profile.promise;
+  run.control.users = users.promise;
+  run.start();
+  await run.time.tick(1500);
+  run.page.handleEnterButtonClick();
+  assert.equal(run.state.getAppState().isLoggedIn, true);
+  profile.resolve({ result: { success: false, message: '用户不存在' } });
+  await drain();
+  assert.equal(run.state.getAppState().isLoggedIn, false);
+  assert.equal(run.storage.has('userInfo'), false);
+  users.reject(new Error('offline'));
+  await run.loginTask;
+  assert.equal(run.state.getAppState().userInfo, null, '已确认失效的账号不再参与离线回退');
 }
 
 async function testLoginResetDuringFadeRestartsWaiting() {
@@ -320,7 +375,7 @@ async function testLoginResetDuringFadeRestartsWaiting() {
     testReadyLoginStillWaitsForFirstBatch, testConfirmedGuestCanEnter,
     testFailedRestorationUsesTimeout, testSavedSessionSurvivesTransientFailure,
     testPrivacyConsentStartsLoginAndWatchTogether, testExplicitExitStopsWaiting,
-    testLoginResetDuringFadeRestartsWaiting]) {
+    testLoginResetDuringFadeRestartsWaiting, testLaunchIdentityBeforeNetwork, testSkipThenRevokeSavedUser]) {
     await test();
     console.log('PASS ' + test.name);
   }

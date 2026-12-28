@@ -44,6 +44,7 @@ const poemDisplay = loadModule('utils/poemDisplay.js');
 const events = loadModule('utils/events.js', { uni });
 let failVote = false;
 const service = loadModule('utils/likeService.js', {
+  getActiveAccountId: () => 'reader',
   uni, likeIcon, emitLikeChanged: events.emitLikeChanged,
   cacheManager: { getStats: () => ({}) },
   likeStatusCache: {

@@ -288,7 +288,7 @@ import WritingPractice from './WritingPractice.vue';
 import { guideStage, advanceGuide } from '@/utils/guideProgress.js';
 import { hydrateTempUrls } from '@/_utils/hydrate-temp-urls';
 import { emitPostUpdated, emitPostCreated } from '@/utils/events.js';
-import { checkLoginOrPrompt } from '@/utils/authHelper.js';
+import { checkLoginOrPrompt, getCurrentUser } from '@/utils/authHelper.js';
 
 // API函数导入
 import { getAllTags } from '@/api-cache/tags.js';
@@ -633,12 +633,14 @@ export default {
         // 使用新的登录检查工具
         const isLoggedIn = await checkLoginOrPrompt({
             content: '发帖前请先登录',
+            isCurrent: () => !this._editorDisposed,
+            onConfirm: () => { this._openingLogin = true; },
             onCancel: () => {
                 uni.navigateBack();
             }
         });
         
-        if (!isLoggedIn) {
+        if (!isLoggedIn || this._editorDisposed) {
             return;
         }
 
@@ -734,6 +736,12 @@ export default {
     },
 
     onShow: function () {
+        // 登录成功会切换到首页，取消登录返回时退出尚未初始化的编辑页。
+        if (this._openingLogin) {
+            this._openingLogin = false;
+            uni.navigateBack();
+            return;
+        }
         const mode = applyThemeMode(getThemeMode());
         this.appThemeMode = mode;
         // #ifdef APP-PLUS
@@ -749,6 +757,7 @@ export default {
         this.preventPageScroll();
     },
     onUnload: function () {
+        this._editorDisposed = true;
         this.stopComposeKeyboardListener();
         // 清除讨论模式提示定时器
         if (this.discussionHelperTimer) {
@@ -1919,7 +1928,7 @@ export default {
                 if (this.publishMode === 'poem') {
                     if (this.isOriginal) {
                         // 原创诗歌：如果填写了作者就用填写的，否则使用用户昵称
-                        const userInfo = uni.getStorageSync('userInfo');
+                        const userInfo = getCurrentUser();
                         const userNickName = userInfo ? userInfo.nickName : '匿名用户';
                         authorName = this.author && this.author.trim() ? this.author.trim() : userNickName;
                     } else {
@@ -1994,7 +2003,7 @@ export default {
             if (this.publishMode === 'poem') {
                 if (this.isOriginal) {
                     // 原创诗歌：如果填写了作者就用填写的，否则使用用户昵称
-                    const userInfo = uni.getStorageSync('userInfo');
+                    const userInfo = getCurrentUser();
                     const userNickName = userInfo ? userInfo.nickName : '匿名用户';
                     authorName = this.author && this.author.trim() ? this.author.trim() : userNickName;
                 } else {

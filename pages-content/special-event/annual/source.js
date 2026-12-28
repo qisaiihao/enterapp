@@ -1,26 +1,22 @@
 import { cloudCall } from '@/utils/cloudCall.js';
 import { withTimeout } from '@/utils/asyncTimeout.js';
-import { getAppState, getOpenid } from '@/utils/app-state.js';
+import { getAppState, getActiveAccountId } from '@/utils/app-state.js';
 import { prepareSignatureForCard } from '@/utils/shareCanvas.js';
 import fileUrls from '@/cache/core/file-url.js';
 
 const REQUEST_TIMEOUT_MS = 15000;
 
-// 资料与 openid 在启动或切换账号时可能暂时不一致，登录页也会识别已保存的会话。
+// 恢复中、恢复失败或资料不匹配时允许重试，仅确认是访客才跳转登录。
 export function hasSession() {
     const state = getAppState();
-    return !!(state.isLoggedIn || state.userInfo || uni.getStorageSync('userInfo'));
+    return !!(state.isLoggedIn || state._loginProcessFailed ||
+        (state._loginProcessStarted && !state._loginProcessCompleted));
 }
 
 export function account() {
-    const state = getAppState();
-    const openid = getOpenid();
-    const stored = uni.getStorageSync('userInfo');
-    const user = state.userInfo || stored;
-    const profileOpenid = user?._openid || user?.openid;
-    if (!openid || openid === '123456' || !user || (profileOpenid && profileOpenid !== openid)) return null;
-    const matching = stored && (stored._openid || stored.openid) === openid;
-    return { openid, userId: user._id || (matching && stored._id) || '' };
+    const openid = getActiveAccountId();
+    if (!openid) return null;
+    return { openid, userId: getAppState().userInfo._id || '' };
 }
 
 export async function fetchSnapshot(context, owner, year) {

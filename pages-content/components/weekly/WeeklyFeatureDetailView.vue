@@ -189,7 +189,7 @@ import PoemStack from '@/components/poem/PoemStack.vue';
 import WeeklyShareCardModal from '@/pages-content/components/weekly/WeeklyShareCardModal.vue';
 import FolderSelector from '@/components/folder-selector/folder-selector.vue';
 import { favoriteActive } from '@/utils/favoriteInteraction.js';
-import { getCurrentUser, isUserLoggedIn, requireLogin } from '@/utils/authHelper.js';
+import { getCurrentUser, checkLoginOrPrompt } from '@/utils/authHelper.js';
 import { getComments, getWeeklyCommentPreviews, submitComment } from '@/api-cache/comment.js';
 import { getPostDetail } from '@/api-cache/post.js';
 import { getSystemInfoCompat, getWindowInfoCompat } from '@/utils/system-info.js';
@@ -294,6 +294,10 @@ export default {
       return this.getPostId(this.selectedPost);
     },
 
+    viewerId() {
+      return getCurrentUserId();
+    },
+
     selectedCommentDrafts() {
       const userId = getCurrentUserId(this);
       return this.commentDrafts.filter(item => item.postId === this.selectedPostId && item.userId === userId);
@@ -386,6 +390,10 @@ export default {
     }
   },
   watch: {
+    viewerId() {
+      this.loadCommentPreviews();
+      this.syncLikesFromCache();
+    },
     postItemsSignature: {
       immediate: true,
       handler() {
@@ -773,12 +781,11 @@ export default {
       this.likeOverrides = nextOverrides;
     },
 
-    openFavoriteModal() {
-      if (!this.selectedPostId) return;
-      if (!isUserLoggedIn()) {
-        requireLogin({ content: '收藏需要登录，请先登录' });
-        return;
-      }
+    async openFavoriteModal() {
+      const postId = this.selectedPostId;
+      if (!postId) return;
+      if (!getCurrentUserId() && !await checkLoginOrPrompt({ content: '收藏需要登录，请先登录' })) return;
+      if (postId !== this.selectedPostId) return;
       // 固定打开时的作品，避免切换卡片后收藏到另一首。
       this.favoritePostId = this.selectedPostId;
       this.showFavoriteModal = true;
@@ -792,6 +799,8 @@ export default {
       const post = this.selectedPost;
       const postId = this.selectedPostId;
       if (!postId || !post) return;
+      if (!getCurrentUserId() && !await checkLoginOrPrompt({ content: '点赞需要登录，请先登录' })) return;
+      if (postId !== this.selectedPostId) return;
       if (this.votingInProgress[postId]) return;
 
       const current = this.selectedLike;
@@ -1099,7 +1108,7 @@ export default {
       }));
     },
 
-    onSubmitComment() {
+    async onSubmitComment() {
       const postId = this.selectedPostId;
       const post = this.selectedPost;
       if (!postId || !post) {
@@ -1115,11 +1124,9 @@ export default {
         return;
       }
 
-      const userId = getCurrentUserId(this);
-      if (!userId) {
-        requireLogin({ content: '评论需要登录，请先登录' });
-        return;
-      }
+      if (!getCurrentUserId() && !await checkLoginOrPrompt({ content: '评论需要登录，请先登录' })) return;
+      const userId = getCurrentUserId();
+      if (!userId || this.isSubmitDisabled || postId !== this.selectedPostId || trimmedContent !== this.newComment.trim()) return;
       // 周刊旧快照可能缺少匿名标记。取得原帖信息前只展示匿名占位。
       const isAnonymous = post.isAnonymous == null || post.isAnonymous === true || post.isAnonymous === 'true';
       const user = isAnonymous ? {} : getCurrentUser() || {};

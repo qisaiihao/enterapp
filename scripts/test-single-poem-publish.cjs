@@ -22,7 +22,7 @@ const api = {
   }
 };
 
-function loadPage(file) {
+function loadPage(file, globals = {}) {
   let source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8')
     .match(/<script>([\s\S]*?)<\/script>/)[1];
   const imports = parse(source, { sourceType: 'module' }).program.body
@@ -33,7 +33,7 @@ function loadPage(file) {
   }
   for (const node of imports.reverse()) source = source.slice(0, node.start) + source.slice(node.end);
   const sandbox = {
-    ...bindings, ...api, module: { exports: {} },
+    ...bindings, ...api, ...globals, module: { exports: {} },
     console: { log() {}, warn() {}, error(...args) { throw new Error(args.join(' ')); } }
   };
   vm.runInNewContext(source.replace('export default', 'module.exports ='), sandbox, { filename: file });
@@ -96,6 +96,83 @@ async function checkSubmit(entry, scenario, edit, original) {
   assert.deepEqual(plain(data), before, 'Submitting must preserve editable source data');
 }
 
+async function openSeriesPreview({ useCache = false, ids = ['second', 'first'] } = {}) {
+  requests.length = 0;
+  const stack = [];
+  const toasts = [];
+  let cached, eventPost;
+  const uni = {
+    setStorageSync(key, value) { if (key === 'preview_post') cached = plain(value); },
+    getStorageSync(key) { if (key === 'preview_post') return cached; },
+    navigateTo({ success }) {
+      success({ eventChannel: { emit(name, { post }) { if (name === 'preview-data') eventPost = post; } } });
+    },
+    showToast({ title }) { toasts.push(title); },
+    showLoading() {}
+  };
+  const compose = loadPage('pages-publish/series-compose/series-compose.vue', { uni });
+  const source = { ...compose.data(), ...compose.methods };
+  source.allSingles = [first, second].map(poem => ({ _id: poem.id, title: poem.subtitle, content: poem.content }));
+  ids.forEach(id => source.toggleSelect(id));
+  await source.goPreview();
+  assert.equal(source.content, undefined, 'The selection page has no editor body');
+
+  const preview = loadPage('pages-publish/preview/preview.vue', {
+    uni, getCurrentPages: () => stack, getActiveAccountId: () => 'owner', attachPoemDisplayFields: post => post
+  });
+  const page = {
+    ...preview.data(), ...preview.methods,
+    get showPoemVisibility() { return preview.computed.showPoemVisibility.call(this); },
+    get visibilitySelection() { return preview.computed.visibilitySelection.call(this); },
+    getOpenerEventChannel() {
+      if (useCache) return null;
+      return { on(name, receive) { if (name === 'preview-data') receive({ post: eventPost }); } };
+    },
+    executePublish(data) { this.pending = preview.methods.executePublish.call(this, data); },
+    publishSuccess(result) { this.result = result; },
+    publishFail(error) { throw error; }
+  };
+  stack.push({ $vm: source }, { $vm: page });
+  preview.onLoad.call(page);
+  return { page, toasts };
+}
+
+async function checkSeriesCompose(title, options = {}) {
+  const { page, toasts } = await openSeriesPreview(options);
+  if (title) page.onTitleInput({ detail: { value: title } });
+  page.goToPublish();
+  await page.pending;
+  assert.deepEqual(toasts, [], 'Selected poems must pass preview validation');
+  assert.equal(page.result.redirectToPostDetail, true);
+  if (options.ids?.length === 1) {
+    assert.equal(page.result._id, options.ids[0]);
+    assert.equal(requests.length, 0);
+    return;
+  }
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].type, 'createSeriesFromSingles');
+  assert.equal(requests[0].payload.title, title || '组诗');
+  assert.deepEqual(requests[0].payload.blocks, [
+    { postId: second.id, subtitle: second.subtitle, order: 0 },
+    { postId: first.id, subtitle: first.subtitle, order: 1 }
+  ]);
+  assert.equal(page.result._id, 'merged-post');
+}
+
+async function checkSeriesPrivacy() {
+  const { page, toasts } = await openSeriesPreview();
+  page.publishAnonymously();
+  assert.match(toasts.pop(), /不支持匿名/);
+  assert.equal(page.post.isAnonymous, false);
+  for (const mode of ['self', 'society']) {
+    page.updateVisibilitySelection({ mode });
+    page.goToPublish();
+    assert.match(toasts.pop(), /仅支持署名公开/);
+  }
+  assert.equal(page.pending, undefined);
+  assert.equal(requests.length, 0, 'A private selection must not become a public series');
+}
+
 (async () => {
   let count = 0;
   for (const entry of Object.keys(pages)) {
@@ -116,7 +193,13 @@ async function checkSubmit(entry, scenario, edit, original) {
   assert.equal(requests.length, 0, 'One existing poem must not create a series or duplicate post');
   assert.equal(state.result._id, 'source-post');
   assert.equal(state.result.redirectToPostDetail, true);
-  console.log(`[test-single-poem-publish] PASS (${count} create/edit cases, plus one existing poem)`);
+  for (const useCache of [false, true]) {
+    await checkSeriesCompose('两首诗', { useCache });
+    await checkSeriesCompose('', { useCache });
+  }
+  await checkSeriesCompose('单首', { ids: ['first'] });
+  await checkSeriesPrivacy();
+  console.log(`[test-single-poem-publish] PASS (${count} create/edit cases, single poem and series selection through preview)`);
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

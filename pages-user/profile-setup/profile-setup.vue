@@ -46,7 +46,7 @@
 
 <script>
 import { cloudCall } from '@/utils/cloudCall.js';
-import { getAppState, patchAppState, setUserSession } from '@/utils/app-state.js';
+import { getActiveAccountId, getAppState, setUserSession, waitForLoginReady } from '@/utils/app-state.js';
 import { resolveUserAvatar } from '@/utils/defaultAvatar.js';
 import { uploadFileCompat } from '@/utils/upload-compat.js';
 // #ifdef APP-PLUS
@@ -80,9 +80,14 @@ export default {
             );
         }
     },
-    onLoad() {
+    async onLoad() {
+        if (!getActiveAccountId()) await waitForLoginReady();
+        if (this._setupClosed) return;
+        this._setupOwner = getActiveAccountId();
+        if (!this._setupOwner) return this.leaveForHome();
         this.prefillFromSession();
     },
+    onUnload() { this._setupClosed = true; },
     methods: {
         prefillFromSession() {
             const state = getAppState();
@@ -150,6 +155,8 @@ export default {
         },
         async onSubmit() {
             if (!this.canSubmit || this.isSaving) return;
+            const owner = this._setupOwner;
+            if (!owner || owner !== getActiveAccountId()) return;
             const nickName = this.nickName.trim();
             this.isSaving = true;
             try {
@@ -157,10 +164,13 @@ export default {
                     nickName,
                     avatarUrl: this.avatarUrl || ''
                 }, { pageTag: 'profile-setup', context: this });
+                if (this._setupClosed || owner !== getActiveAccountId()) return;
                 const result = response && response.result ? response.result : response;
                 if (!result || !result.success) {
                     throw new Error((result && result.message) || '保存失败，请重试');
                 }
+                const returnedId = result.userInfo?._openid || result.userInfo?.openid;
+                if (returnedId && returnedId !== owner) throw new Error('账号已切换，请重新打开资料页');
                 this.applyCompletedSession(nickName, result.userInfo);
                 this.leaveForHome();
             } catch (error) {
@@ -182,13 +192,7 @@ export default {
             if (!userInfo.avatarUrl && this.avatarUrl) {
                 userInfo.avatarUrl = this.avatarUrl;
             }
-            const openid = state.openid || userInfo._openid || null;
-            setUserSession(userInfo, openid);
-            patchAppState({ isLoggedIn: true });
-            try {
-                uni.setStorageSync('userInfo', userInfo);
-                if (openid) uni.setStorageSync('userOpenId', openid);
-            } catch (error) {}
+            setUserSession(userInfo, state.openid);
         },
         leaveForHome() {
             // #ifdef APP-PLUS

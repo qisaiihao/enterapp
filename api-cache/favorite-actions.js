@@ -177,6 +177,7 @@ export async function updateFavoriteFolderOrder(folderIds, context, extra = {}) 
 
 export async function getFavoriteFolders(context) {
   const session = captureFavoriteSession();
+  if (!session.userId) throw new Error('请先登录');
   const current = captureFavoriteRead(undefined, 'folders');
   const result = await callCloudAndUnwrap('getMyProfileData', { action: 'getFavoriteFolders' },
     { context, pageTag: 'favorites:folders', requireAuth: true }, '加载收藏夹失败');

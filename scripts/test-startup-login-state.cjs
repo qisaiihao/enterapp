@@ -21,7 +21,7 @@ function runtime({ cachedUser = null, available = true, openid = 'viewer' } = {}
   };
   const state = load('utils/app-state.js', { uni, getApp: () => app }, [
     'getAppState', 'getOpenid', 'patchAppState', 'setUserSession', 'clearUserSession',
-    'markLoginProcessStarted', 'markLoginProcessCompleted'
+    'markLoginProcessStarted', 'markLoginProcessCompleted', 'prepareStartupSession', 'useStartupSession'
   ]);
   const tcb = {
     async callFunction(options) {
@@ -172,6 +172,88 @@ async function testFailuresAreNotConfirmedGuests() {
   assert.equal(run.toasts.length, 1);
 }
 
+async function testStaleStartupCannotReplaceSession() {
+  for (const stage of ['auth', 'profile', 'users']) {
+    for (const action of ['logout', 'switch']) {
+      const cachedUser = stage === 'users' ? null : { _openid: 'viewer' };
+      const run = runtime({ cachedUser });
+      const old = deferred();
+      run.control[stage] = old.promise;
+      const restoring = run.start();
+      await drain();
+      run.state.clearUserSession();
+      if (action === 'switch') {
+        run.state.setUserSession({ _openid: 'next' });
+        run.state.markLoginProcessCompleted();
+      }
+      if (stage === 'auth') old.resolve();
+      if (stage === 'profile') old.reject(new Error('offline'));
+      if (stage === 'users') old.resolve({ data: [{ _openid: 'viewer' }] });
+      await restoring;
+      const id = action === 'switch' ? 'next' : null;
+      assert.equal(run.state.getOpenid(), id);
+      assert.equal(run.storage.get('userOpenId') || null, id);
+      assert.equal(run.storage.get('userInfo')?._openid || null, id);
+      assert.equal(run.state.getAppState().isLoggedIn, !!id);
+      assert.equal(run.toasts.length, 0);
+      assert.equal(run.completions.length, id ? 1 : 0, '旧启动结果不得再次发布完成状态');
+    }
+  }
+}
+
+async function testLogoutSurvivesRestart() {
+  const initial = runtime({ cachedUser: { _openid: 'viewer' } });
+  initial.storage.set('openid', 'stale');
+  initial.storage.set('github_access_token', 'old');
+  initial.state.clearUserSession();
+  assert.equal(initial.storage.has('openid'), false);
+  assert.equal(initial.storage.has('github_access_token'), false);
+  const reboot = runtime();
+  for (const [key, value] of initial.storage) reboot.storage.set(key, value);
+  reboot.storage.set('userOpenId', 'viewer');
+  reboot.control.users = Promise.resolve({ data: [{ _openid: 'viewer' }] });
+  await reboot.start();
+  assert.equal(reboot.state.getOpenid(), 'viewer');
+  assert.equal(reboot.state.getAppState().isLoggedIn, false, '退出后相同的微信运行时身份也不能恢复登录');
+  assert.equal(reboot.calls.includes('users'), false);
+  reboot.state.setUserSession({ _openid: 'viewer' });
+  assert.equal(reboot.storage.has('sessionLoggedOut'), false);
+}
+
+async function testProfileErrorsAndStorageFailure() {
+  const user = { _openid: 'viewer', nickName: 'cached' };
+  const run = runtime({ cachedUser: user });
+  run.control.profile = Promise.resolve({ result: { success: false, error: 'cloud temporarily unavailable' } });
+  await run.start();
+  assert.equal(run.state.getAppState().userInfo, user);
+  assert.equal(run.storage.get('userInfo'), user, '非明确失效的业务错误也应保留会话');
+  const offline = runtime({ cachedUser: user, available: false });
+  await offline.start();
+  assert.equal(offline.state.getAppState().isLoggedIn, true);
+  const full = runtime({ cachedUser: user });
+  full.storage.set = () => { throw new Error('storage full'); };
+  await full.start();
+  assert.equal(full.state.getAppState().userInfo.nickName, 'fresh');
+  assert.equal(full.completions.length, 1);
+}
+
+async function testLateRuntimeOpenid() {
+  const run = runtime();
+  const pending = deferred();
+  const instance = { __skipAuth: true, callFunction: () => pending.promise };
+  const { ensureRuntimeOpenid } = load('utils/runtime-bootstrap.js', {
+    ...run.state, uni: { setStorageSync: (key, value) => run.storage.set(key, value) },
+    tcb: { init: () => instance }, hasAcceptedPrivacyConsent: () => true, formatErrorForLog: String
+  }, ['ensureRuntimeOpenid']);
+  const old = ensureRuntimeOpenid();
+  await drain();
+  run.state.setUserSession({ _openid: 'signed-in' });
+  pending.resolve({ result: { openid: 'anonymous' } });
+  assert.equal(await old, 'signed-in');
+  assert.equal(run.storage.get('userOpenId'), 'signed-in');
+  assert.equal(await ensureRuntimeOpenid({ force: true }), 'signed-in');
+}
+
 async function testRestartAndLogoutResetCompletion() {
   const run = runtime();
   const initial = run.state.getAppState();
@@ -194,7 +276,8 @@ async function testRestartAndLogoutResetCompletion() {
 (async () => {
   for (const test of [testWaitsForAuthenticationAndProfile, testPreservesSavedSessionOnNetworkFailure,
     testConfirmedGuestAndMissingSavedUser, testDatabaseSessionCommittedBeforeCompletion,
-    testFailuresAreNotConfirmedGuests, testRestartAndLogoutResetCompletion]) {
+    testFailuresAreNotConfirmedGuests, testRestartAndLogoutResetCompletion, testStaleStartupCannotReplaceSession,
+    testLogoutSurvivesRestart, testProfileErrorsAndStorageFailure, testLateRuntimeOpenid]) {
     await test();
     console.log('PASS ' + test.name);
   }

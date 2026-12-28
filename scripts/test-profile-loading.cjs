@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { parse } = require('@babel/parser');
+const { shallowRef, watch } = require('vue');
 
 const root = path.join(__dirname, '..');
 const quiet = { log() {}, warn() {}, error() {} };
@@ -32,11 +33,11 @@ function load(file, globals = {}, names = []) {
   return scope.module.exports;
 }
 
-function runtime({ getTempUrl = async value => value } = {}) {
+function runtime({ getTempUrl = async value => value, checkLoginOrPrompt = async () => false, logout } = {}) {
   const clock = { now: 100000 };
   class FakeDate extends Date { static now() { return clock.now; } }
   const storage = new Map(), calls = [], writes = [];
-  const app = { globalData: { openid: 'me', _loginProcessCompleted: true,
+  const app = { globalData: { openid: 'me', isLoggedIn: true, _loginProcessCompleted: true,
     userInfo: { _openid: 'me', nickName: '本地名字', avatarUrl: '/local.png' } } };
   const uni = {
     getStorageSync: key => storage.get(key),
@@ -44,10 +45,11 @@ function runtime({ getTempUrl = async value => value } = {}) {
     removeStorageSync: key => storage.delete(key),
     showToast() {}, hideTabBar() {}, stopPullDownRefresh() {}
   };
-  const base = { uni, Date: FakeDate, getApp: () => app,
+  const base = { uni, Date: FakeDate, getApp: () => app, shallowRef,
     setTimeout: () => 1, clearTimeout() {}, clearInterval() {},
     normalizeAppBackgroundMode: () => '', captureFavoriteRead: () => () => true };
-  const state = load('utils/app-state.js', base, ['getOpenid', 'getAppState', 'patchAppState']);
+  const state = load('utils/app-state.js', base, ['getOpenid', 'getAppState', 'patchAppState',
+    'setUserSession', 'clearUserSession', 'getActiveAccountId']);
   const cacheManager = load('cache/core/manager.js', base);
   const api = load('api-cache/my.js', { ...base, ...state, cacheManager,
     avatarCache: { getSavedAvatar() {} }, fileUrlCache: { getTempUrl },
@@ -58,7 +60,7 @@ function runtime({ getTempUrl = async value => value } = {}) {
   }, ['getMyInfo', 'getMyPosts', 'getMyFavorites', 'getMyFollowerCount', 'getCachedMyProfile',
     'invalidateMyInfo', 'invalidateMyPosts', 'invalidateMyFavorites', 'prefetchMyProfile', 'isMyProfilePreloading']);
   const definition = load('pages/profile/profile.vue', {
-    ...base, ...state, ...api, getThemeMode: () => 'light', applyThemeMode() {}, updateTabBarStatus() {},
+    ...base, ...state, ...api, checkLoginOrPrompt, logout, getThemeMode: () => 'light', applyThemeMode() {}, updateTabBarStatus() {},
     invalidateMyProfile() {}, resolveUserAvatar: value => value || '/avatar.png',
     getUserAvatarSeed: user => user._openid,
     extractGrowthStats: user => user.growthCounts || { seed: 0 },
@@ -70,7 +72,7 @@ function runtime({ getTempUrl = async value => value } = {}) {
     return Object.assign(definition.data(), definition.methods, {
       onShow: definition.onShow, onUnload: definition.onUnload,
       setData(updates) { Object.assign(this, updates); }, formatTime: String,
-      ensureGlobalEventBindings() {}, releaseGlobalEventBindings() {}, clearLoginWaitTimers() {},
+      ensureGlobalEventBindings() {}, releaseGlobalEventBindings() {},
       finishBackgroundActionSheet() {}
     });
   }
@@ -94,7 +96,7 @@ function runtime({ getTempUrl = async value => value } = {}) {
     await Promise.all(tasks);
     calls.length = 0;
   }
-  return { clock, storage, calls, app, api, cacheManager, page, pending, settleContent, seed, writes };
+  return { clock, storage, calls, app, api, cacheManager, page, pending, settleContent, seed, writes, definition, state, uni };
 }
 const makePosts = prefix => Array.from({ length: 5 }, (_, i) => ({ _id: `${prefix}-${i}`, _openid: 'me', title: prefix }));
 const ids = posts => Array.from(posts, post => post._id);
@@ -151,8 +153,7 @@ async function testColdTabPrefetch() {
     await drain();
     if (action === 'invalidate') app.api.invalidateMyPosts();
     if (action === 'switch') {
-      app.app.globalData.openid = 'other';
-      app.app.globalData.userInfo = { _openid: 'other', nickName: 'other' };
+      app.state.setUserSession({ _openid: 'other', nickName: 'other' });
     }
     const fresh = action === 'refresh' ? page.forceRefresh() : page.checkLoginAndFetchData();
     await drain();
@@ -307,8 +308,7 @@ async function testAccountIsolationAndInvalidation() {
   const app = runtime(); await app.seed();
   const page = app.page(); await page.checkLoginAndFetchData();
   const pending = page.refreshProfileAtomically({ forceRefresh: true }); await drain();
-  app.app.globalData.openid = 'other';
-  app.app.globalData.userInfo = { _openid: 'other', nickName: '另一个账号' };
+  app.state.setUserSession({ _openid: 'other', nickName: '另一个账号' });
   const from = app.calls.length;
   const next = page.checkLoginAndFetchData();
   assert.equal(page.userInfo.nickName, '另一个账号');
@@ -387,8 +387,7 @@ async function testLogoutClearsVisibleData() {
     const app = runtime(); await app.seed();
     const page = app.page(); await page.checkLoginAndFetchData();
     const old = page.refreshProfileAtomically({ forceRefresh: true }); await drain();
-    app.app.globalData.openid = nextId;
-    app.app.globalData.userInfo = null;
+    app.state.patchAppState({ openid: nextId, isLoggedIn: false, userInfo: null });
     page.onShow();
     assert.equal(Object.keys(page.userInfo).length, 0, '没有新 session 的登出也立即清除头部');
     assert.equal(page.myPosts.length, 0);
@@ -404,9 +403,120 @@ async function testLogoutClearsVisibleData() {
   }
 }
 
+async function testMountedProfileSession() {
+  for (const loginWhileVisible of [false, true]) {
+    const prompt = deferred(), guest = deferred();
+    const app = runtime({ checkLoginOrPrompt: () => prompt.promise, logout: () => guest.promise });
+    const page = app.page(), { state, definition } = app;
+    state.clearUserSession();
+    state.patchAppState({ openid: 'guest' });
+    const stop = watch(definition.computed.profileAccountId, definition.watch.profileAccountId.bind(page));
+    const entering = page.onShow();
+    await drain();
+    assert.equal(app.calls.length, 0, '匿名 openid 不触发个人主页请求');
+    if (!loginWhileVisible) {
+      prompt.resolve(false);
+      await entering;
+      page._profilePageVisible = false;
+    }
+    const pendingGuest = page.reinitializeAnonymousOpenid();
+    state.setUserSession({ _openid: 'me', nickName: '登录后' });
+    await drain();
+    if (loginWhileVisible) {
+      prompt.resolve(true);
+    } else {
+      assert.equal(app.calls.length, 0, '隐藏的 Tab 等到显示时读取账号数据');
+      page.onShow();
+    }
+    guest.resolve({ anonymousOpenid: 'expired' });
+    await pendingGuest;
+    await drain();
+    assert.equal(state.getOpenid(), 'me');
+    assert.equal(app.storage.get('userOpenId'), 'me');
+    assert.equal(page.userInfo.nickName, '登录后');
+    assert.equal(app.pending('posts').length, 1, '恢复和显示回调只读一次主页');
+    app.settleContent();
+    app.pending('followers')[0].resolve({ followerCount: 2 });
+    await entering;
+    await drain();
+    assert.equal(page.myPosts.length, 5);
+    state.clearUserSession();
+    state.patchAppState({ openid: 'me' });
+    await drain();
+    assert.equal(page.myPosts.length, 0, '匿名身份沿用相同 openid 时也立即清空主页');
+    stop();
+  }
+}
+
+async function testMountedSettingsSession() {
+  const { state, uni, storage } = runtime();
+  state.clearUserSession();
+  const reads = [], save = deferred(), invalidations = [];
+  const settings = load('pages/settings/settings.vue', {
+    ...state, uni, getUserInfo: userId => {
+      const task = deferred(); reads.push({ ...task, userId }); return task.promise;
+    },
+    updateProfileVisibility: () => save.promise,
+    invalidateMyInfo: () => invalidations.push('info'), invalidateMyPosts: () => invalidations.push('posts'),
+    invalidateUserInfo: id => invalidations.push(id), invalidateUserPosts: id => invalidations.push(id)
+  });
+  const page = { ...settings.methods };
+  for (const name of ['settingsAccountId', 'isLoggedIn']) {
+    Object.defineProperty(page, name, { get: settings.computed[name] });
+  }
+  const stop = watch(() => page.settingsAccountId, settings.watch.settingsAccountId.bind(page));
+  settings.onShow.call(page);
+  assert.equal(page.isLoggedIn, false);
+  state.setUserSession({ _openid: 'a' });
+  await drain();
+  assert.equal(page.isLoggedIn, true);
+  page.openCancelAccount();
+  const pending = page.saveProfileVisibility(true);
+  state.setUserSession({ _openid: 'b' });
+  await drain();
+  assert.deepEqual(reads.map(r => r.userId), ['a', 'b']);
+  assert.equal(page.showCancelExplain, false);
+  reads[1].resolve({ showNonOriginalPoems: false });
+  reads[0].resolve({ showNonOriginalPoems: true });
+  save.resolve();
+  await pending;
+  assert.equal(page.showNonOriginalPoems, false);
+  assert.equal(storage.get('userInfo').showNonOriginalPoems, undefined, '旧账号保存结果不能改写新缓存');
+  assert.equal(invalidations.length, 0);
+  await page.saveProfileVisibility(true);
+  assert.equal(storage.get('userInfo').showNonOriginalPoems, true);
+  assert.equal(state.getAppState().userInfo.showNonOriginalPoems, true);
+  state.clearUserSession();
+  assert.equal(page.isLoggedIn, false);
+  stop();
+}
+
+async function testMountedHomeAccount() {
+  const { state, uni } = runtime();
+  let reads = 0;
+  const home = load('pages/index/index.vue', { ...state, uni, poemOutboxRows() { reads++; return []; } });
+  const page = { ...home.methods, openid: 'first-render', feedVisible: true, resetFollowingFeed() {} };
+  const stop = watch(home.computed.followingViewerId, home.watch.followingViewerId.bind(page));
+  assert.equal(page.getCurrentUserId(), 'me');
+  page.resumePublishedPoems();
+  page.publishedPoems = [{ _id: 'mine' }];
+  state.clearUserSession();
+  state.patchAppState({ openid: 'me' });
+  await drain();
+  assert.equal(page.getCurrentUserId(), '', '访客与之前用户的运行时 openid 相同也不能判断为本人');
+  assert.equal(page.publishedPoems.length, 0);
+  assert.equal(reads, 1, '退出后不再读取该用户发件箱');
+  state.setUserSession({ _openid: 'another' });
+  await drain();
+  assert.equal(page.getCurrentUserId(), 'another');
+  assert.equal(reads, 2);
+  stop();
+}
+
 (async () => {
   for (const test of [testProfileRedaction, testColdTabPrefetch, testCachedFirstAndIndependentFollowers, testSessionAndFailure,
-    testLatestResponseAndUnload, testAccountIsolationAndInvalidation, testLogoutClearsVisibleData, testFollowingAndWeeklyCache]) {
+    testLatestResponseAndUnload, testAccountIsolationAndInvalidation, testLogoutClearsVisibleData, testFollowingAndWeeklyCache,
+    testMountedProfileSession, testMountedSettingsSession, testMountedHomeAccount]) {
     await test(); console.log(`PASS ${test.name}`);
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });

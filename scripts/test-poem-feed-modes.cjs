@@ -12,7 +12,9 @@ function deferred() {
 
 function runtime() {
   const requests = [], scrolls = [], invalidations = [], storage = new Map(), toasts = [];
-  const control = { original: null, reading: null, following: null, random: null, hydrate: null };
+  const control = { original: null, reading: null, following: null, random: null, hydrate: null, viewer: 'me', own: [] };
+  const cacheManager = { namespace: () => ({ get: () => control.cached }) };
+  const { isPublicPreview } = load('api-cache/detail-preview.js', { cacheManager }, ['isPublicPreview']);
   const fetch = mode => options => {
     requests.push({ mode, options });
     return control[mode]?.promise || Promise.resolve([{ _id: mode, content: mode }]);
@@ -25,7 +27,12 @@ function runtime() {
       pageScrollTo: value => scrolls.push(value.scrollTop),
       stopPullDownRefresh() {}, showToast: options => toasts.push(options.title)
     },
-    cacheManager: { namespace: () => ({ get: () => undefined }) },
+    cacheManager, isPublicPreview, getActiveAccountId: () => control.viewer,
+    checkLoginOrPrompt: async () => !!control.viewer,
+    async getMyPosts(options) {
+      requests.push({ mode: 'own', options });
+      return control.own[options.page] || [];
+    },
     peekMountainPoems: () => undefined,
     getOriginalPoems: options => fetch(options.randomPoems ? 'random' : 'original')(options),
     getMountainPoems: fetch('reading'), getFollowingPoems: async options => ({ posts: await fetch('following')(options), hasMore: true }),
@@ -158,6 +165,59 @@ async function testRandomRefresh() {
   assert.equal(page.isRandomPoemOrder, false);
 }
 
+async function testOwnPoems() {
+  const { page, component, control, requests, invalidations } = runtime();
+  const mine = { _id: 'mine', _openid: 'me', isOriginal: true, isPoem: true, content: '一首诗' };
+  const hidden = Array.from({ length: 10 }, (_, i) => ({ ...mine, _id: 'hidden' + i, isHidden: true }));
+  control.cached = [{ _id: 'public' }];
+  control.own = [hidden, [mine, ...hidden.slice(1)], [{ ...mine, _id: 'series', isPoem: false, isSeries: true }]];
+  const ids = () => Array.from(page.postList, post => post._id);
+  page.getIndexData();
+  control.viewer = '';
+  await page.setOwnPoemFilter();
+  assert.deepEqual(ids(), ['public'], '未登录时保留全部诗歌');
+  assert.equal(requests.length, 0);
+
+  control.viewer = 'me';
+  page.setRandomPoemOrder(true); await drain();
+  await page.setOwnPoemFilter(); await drain();
+  assert.equal(page.isRandomPoemOrder, false);
+  assert.deepEqual(ids(), ['mine'], '绕过公共缓存和整页隐藏作品');
+  assert.equal(page.page, 2);
+  assert.equal(page.hasMore, true);
+  await page.getPostList();
+  assert.deepEqual(ids(), ['mine', 'series']);
+  assert.equal(page.hasMore, false);
+  assert.deepEqual(requests.filter(r => r.mode === 'own').map(({ options: o }) =>
+    [o.page, o.originalOnly, o.pageSize]), [[0, true, 10], [1, true, 10], [2, true, 10]]);
+
+  page.setPoemMode('reading'); await drain();
+  assert.deepEqual(ids(), ['reading']);
+  page.setPoemMode('original'); await drain();
+  assert.deepEqual(ids(), ['mine', 'series']);
+  control.own = [];
+  component.onPullDownRefresh.call(page); await drain();
+  assert.equal(requests.at(-1).options.forceRefresh, true);
+  assert.deepEqual(ids(), []);
+  assert.equal(invalidations.length, 0, '刷新自己的诗不清除公共列表');
+
+  const pending = deferred();
+  control.own = [pending.promise];
+  component.onPullDownRefresh.call(page); await drain();
+  assert.equal(requests.at(-1).options.forceRefresh, true, '空列表也能重新获取新作');
+  page.setFollowingFilterMode(true); await drain();
+  pending.resolve([mine]); await drain();
+  assert.deepEqual(ids(), ['following'], '迟到的本人作品不能覆盖关注列表');
+  page.exitFollowingMode(); await drain();
+  await page.setOwnPoemFilter(); await drain();
+  assert.deepEqual(ids(), ['mine']);
+  page.setPoemMode('reading'); await drain();
+  control.viewer = 'another';
+  component.watch.poemViewerId.call(page);
+  page.setPoemMode('original'); await drain();
+  assert.deepEqual(ids(), ['public'], '换账号不能恢复原账号的个人列表');
+}
+
 async function testNavigation() {
   const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../pages.json'), 'utf8'));
   assert.deepEqual(config.tabBar.list.map(item => item.text), ['广场', '诗歌', '活动', '我']);
@@ -219,7 +279,7 @@ async function testModeTabs() {
 }
 
 (async () => {
-  for (const test of [testModesAndFilters, testLateResponses, testRandomRefresh, testNavigation, testLikeDuringModeSwitch, testModeTabs]) {
+  for (const test of [testModesAndFilters, testLateResponses, testRandomRefresh, testOwnPoems, testNavigation, testLikeDuringModeSwitch, testModeTabs]) {
     await test(); console.log('PASS ' + test.name);
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -267,7 +267,8 @@ import { previewImage } from '../../utils/imagePreview.js';
 import { normalizePostList } from '../../utils/postNormalizer.js';
 import { cloudCall } from '../../utils/cloudCall.js';
 import postGalleryMixin from '../../mixins/postGallery.js';
-import { getOpenid } from '../../utils/app-state.js';
+import { getActiveAccountId, waitForLoginReady } from '../../utils/app-state.js';
+import { requireLogin } from '../../utils/authHelper.js';
 import { resolvePostAuthorAvatar } from '../../utils/defaultAvatar.js';
 const PAGE_SIZE = 5;
 
@@ -293,6 +294,7 @@ export default {
         };
     },
     computed: {
+        pageAccountId() { return getActiveAccountId(); },
         useTwoColumnLikes() {
             return !!(this.appLayout && this.appLayout.feedColumns >= 2 && Array.isArray(this.likedPosts) && this.likedPosts.length > 1);
         },
@@ -321,6 +323,9 @@ export default {
         }
     },
     watch: {
+        pageAccountId(id) {
+            if (!this._likesDisposed && !this._likesHidden && this._likesOwner !== id) this.refresh();
+        },
         likedPosts(newVal, oldVal) {
             const newLen = Array.isArray(newVal) ? newVal.length : 0;
             const oldLen = Array.isArray(oldVal) ? oldVal.length : 0;
@@ -348,7 +353,7 @@ export default {
     },
     onShow() {
         this._likesHidden = false;
-        if (this._likesOwner !== getOpenid() || this._likesNeedRefresh) return this.refresh();
+        if (this._likesOwner !== getActiveAccountId() || this._likesNeedRefresh) return this.refresh();
     },
     onHide() {
         this._likesHidden = true;
@@ -372,7 +377,7 @@ export default {
             this.viewportFillTimer = null;
         },
         onLikeChanged(event) {
-            if (this._likesDisposed || this._likesOwner !== getOpenid() ||
+            if (this._likesDisposed || this._likesOwner !== getActiveAccountId() ||
                 !event || !event.postId || typeof event.isLiked !== 'boolean') return;
             // likeService 仅在云端确认后广播。详情页操作失败会自行回滚，不提前删除本页内容。
             const pending = this.isLoading || this.isLoadingMore;
@@ -471,8 +476,20 @@ export default {
             return this.loadLikedPosts(this._likesRetryRefresh);
         },
         async loadLikedPosts(isRefresh) {
-            if (this._likesDisposed) return;
-            const owner = getOpenid();
+            if (this._likesDisposed || this._likesWaiting) return;
+            if (!getActiveAccountId()) {
+                this._likesWaiting = true;
+                await waitForLoginReady();
+                this._likesWaiting = false;
+                if (this._likesDisposed || this._likesHidden) return;
+            }
+            const owner = getActiveAccountId();
+            if (!owner) {
+                this._likesOwner = '';
+                this.setData({ likedPosts: [], isLoading: false, isLoadingMore: false, hasMore: false });
+                requireLogin({ isCurrent: () => !this._likesDisposed && !this._likesHidden });
+                return;
+            }
             if (this._likesOwner !== owner) {
                 this._likesOwner = owner;
                 this._likesCursor = null;
@@ -485,7 +502,7 @@ export default {
             // 刷新可以取代尚未返回的下一页。仅当前账号的最新请求有权推进游标或结束加载。
             const request = (this._likesRequest || 0) + 1;
             this._likesRequest = request;
-            const current = () => !this._likesDisposed && request === this._likesRequest && owner === getOpenid();
+            const current = () => !this._likesDisposed && request === this._likesRequest && owner === getActiveAccountId();
             const cursor = isRefresh ? null : this._likesCursor;
             const skip = isRefresh ? 0 : this._likesSkip;
             this.setData({ isLoading: isRefresh, isLoadingMore: !isRefresh, likesLoadFailed: false });
@@ -526,7 +543,7 @@ export default {
             } finally {
                 if (current()) {
                     this.setData({ isLoading: false, isLoadingMore: false });
-                } else if (!this._likesDisposed && request === this._likesRequest && owner !== getOpenid()) {
+                } else if (!this._likesDisposed && request === this._likesRequest && owner !== getActiveAccountId()) {
                     this.refresh();
                 }
             }

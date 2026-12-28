@@ -157,9 +157,12 @@
                                 :show-poem-author="false"
                                 :expanded="isPostExpanded(item)"
                                 :show-expand-toggle="true"
+                                :show-visibility-lock="item.isHidden === true"
+                                :visibility-pending="!!visibilityPending[item._id]"
                                 time-label="发布于"
                                 time-field="formattedCreateTime"
                                 @show-action-menu="handlePostActionMenu"
+                                @unhide="unhidePost"
                                 @toggle-expand="handleTogglePostExpand(item)"
                                 @avatar-error="onAvatarError"
                                 @avatar-load="onAvatarLoad"
@@ -389,7 +392,7 @@ import { invalidateMyProfile } from '@/api-cache/profile.js';
 import { emitPostVisibilityChanged } from '@/utils/events.js';
 import { getShareAppMessageConfig, getShareTimelineConfig } from '@/utils/shareHelper.js';
 import { applyUserInfoWithAppBackground, normalizeAppBackgroundMode, updateCurrentUserAppBackground, getCachedAppBackgroundUrl } from '@/utils/appBackground.js';
-import { clearUserSession, getAppState, getOpenid, patchAppState } from '@/utils/app-state.js';
+import { clearUserSession, getActiveAccountId, getAppState, getOpenid, patchAppState } from '@/utils/app-state.js';
 import { getUserAvatarSeed, resolveUserAvatar } from '@/utils/defaultAvatar.js';
 import { colorPalettes } from '@/utils/colorPalettes.js';
 import { poemLines } from '@/utils/poemLines.js';
@@ -712,6 +715,7 @@ export default {
 
             currentTab: 'posts',
             expandedPosts: {},
+            visibilityPending: {},
             timelinePosts: [],
             timelineGroups: {},
             timelineLoading: false,
@@ -793,6 +797,9 @@ export default {
         };
     },
     computed: {
+        profileAccountId() {
+            return getActiveAccountId();
+        },
         visibleFavoriteList() {
             return visibleFavoriteRows(this.favoriteList);
         },
@@ -903,23 +910,16 @@ export default {
             };
         }
     },
-    async onLoad(options) {
-        this._profileUnloaded = false;
-        // 使用新的登录检查工具
-        const isLoggedIn = await checkLoginOrPrompt({
-            content: '查看个人主页需要登录，请先登录',
-            onCancel: () => {
-                // 返回到首页
-                uni.switchTab({
-                    url: '/pages/index/index'
-                });
-            }
-        });
-
-        if (!isLoggedIn || this._profileUnloaded) {
-            return;
+    watch: {
+        profileAccountId(accountId) {
+            if (this._profileUnloaded || accountId === this._profileLoadedUserId) return;
+            // Tab 隐藏后仍会保留实例。换账号时先移除旧数据，显示时再请求新账号。
+            if (this._profileLoadedUserId) this.clearProfileAccount();
+            if (this._profilePageVisible) this.checkLoginAndFetchData();
         }
-
+    },
+    onLoad() {
+        this._profileUnloaded = false;
         // 计算3:4比例高度（宽屏下按卡片阅读宽度收敛，避免横屏撑爆轮播高度）
         const windowWidth = (this.appLayout && this.appLayout.windowWidth) || getWindowInfoCompat().windowWidth || 375;
         const effectiveCardWidth = Math.min(windowWidth, 420);
@@ -932,11 +932,6 @@ export default {
             this.timelineShareLongpressMenuEnabled = true;
             // #endif
         } catch (_) {}
-
-        this.ensureGlobalEventBindings();
-
-        // onLoad 只负责触发异步请求，然后立即结束
-        this.getProfileData();
     },
     onShow: function () {
         this._profilePageVisible = true;
@@ -952,9 +947,9 @@ export default {
         // TabBar 状态更新，使用兼容性处理
         updateTabBarStatus(this, 3);
 
-        // 每次进入页面时主动刷新数据（但避免首次加载时重复调用）
-        if (this._profileLoadedUserId && this._profileLoadedUserId !== getOpenid()) {
-            this.checkLoginAndFetchData();
+        // 取消登录后再次切回同一个 Tab，不会重新触发 onLoad。
+        if (!this._profileLoadedUserId || this._profileLoadedUserId !== getActiveAccountId()) {
+            return this.checkLoginAndFetchData();
         } else if (this.hasInitialSnapshot) {
             const shouldForce = !!(
                 uni.getStorageSync('shouldRefreshIndex') ||
@@ -1018,7 +1013,6 @@ export default {
         this.postsRequestToken += 1;
         this.pendingRefreshToken += 1;
         this.releaseGlobalEventBindings();
-        this.clearLoginWaitTimers();
         if (this.timelineShareRegenerateTimeout) {
             clearTimeout(this.timelineShareRegenerateTimeout);
             this.timelineShareRegenerateTimeout = null;
@@ -1177,16 +1171,6 @@ export default {
             try { uni.$off && this._postCreatedHandler && uni.$off('post-created', this._postCreatedHandler); } catch (_) {}
             try { uni.$off && this._favoriteChangedHandler && uni.$off('favorite-changed', this._favoriteChangedHandler); } catch (_) {}
             this._globalEventsBound = false;
-        },
-        clearLoginWaitTimers: function () {
-            if (this._loginWaitInterval) {
-                clearInterval(this._loginWaitInterval);
-                this._loginWaitInterval = null;
-            }
-            if (this._loginWaitTimeout) {
-                clearTimeout(this._loginWaitTimeout);
-                this._loginWaitTimeout = null;
-            }
         },
         createTimelineShareMeasureContext(logicalWidth = 750) {
             // #ifdef MP-WEIXIN
@@ -1570,46 +1554,40 @@ export default {
             });
         },
 
-        // 从菜单中处理隐藏/取消隐藏
-        handleToggleVisibility: function (postData = this.actionMenuData) {
-            const { postId, index, isHidden } = postData;
-            if (!postId || typeof index === 'undefined') {
-                console.error('【profile】handleToggleVisibility: 参数缺失');
-                this.hideActionMenu();
-                return;
+        // 小锁只执行取消隐藏，不依赖操作菜单选中的帖子。
+        unhidePost(postId) {
+            return this.setPostHidden(postId, false, { fromLock: true });
+        },
+
+        handleToggleVisibility({ postId, isHidden } = this.actionMenuData) {
+            return this.setPostHidden(postId, !isHidden).finally(() => this.hideActionMenu());
+        },
+
+        async setPostHidden(postId, hidden, { fromLock = false } = {}) {
+            const post = this.myPosts.find(item => item._id === postId);
+            if (!postId || !post || !!post.isHidden === hidden || this.visibilityPending[postId]) return;
+
+            this.visibilityPending[postId] = true;
+            if (!fromLock) uni.showLoading({ title: hidden ? '隐藏中...' : '取消隐藏中...' });
+            try {
+                const result = await togglePostVisibility(postId, this, hidden);
+                // 请求期间列表可能已刷新或重排，不能沿用点击时的下标。
+                const current = this.myPosts.find(item => item._id === postId);
+                if (current) {
+                    current.isHidden = result.isHidden;
+                    if (result.visibility) current.visibility = result.visibility;
+                }
+                try { emitPostVisibilityChanged({ postId, isHidden: result.isHidden }); } catch (_) {}
+                if (!fromLock) {
+                    uni.showToast({ title: result.isHidden ? '已隐藏' : '已取消隐藏', icon: 'success' });
+                }
+            } catch (err) {
+                console.error('【profile】切换帖子可见性失败:', err);
+                uni.showToast({ title: err.message || '操作失败', icon: 'none' });
+            } finally {
+                delete this.visibilityPending[postId];
+                if (!fromLock) uni.hideLoading();
             }
-
-            const targetHidden = !isHidden;
-
-            uni.showLoading({ title: targetHidden ? '隐藏中...' : '取消隐藏中...' });
-
-            return togglePostVisibility(postId, this, targetHidden)
-                .then((result) => {
-                    const path = `myPosts[${index}].isHidden`;
-                    const updates = {};
-                    updates[path] = result.isHidden;
-                    this.setData(updates);
-
-                    try {
-                        emitPostVisibilityChanged({ postId, isHidden: result.isHidden });
-                    } catch (_) {}
-
-                    uni.showToast({
-                        title: result.isHidden ? '已隐藏' : '已取消隐藏',
-                        icon: 'success'
-                    });
-                })
-                .catch((err) => {
-                    console.error('【profile】切换帖子可见性失败:', err);
-                    uni.showToast({
-                        title: err.message || '操作失败',
-                        icon: 'none'
-                    });
-                })
-                .finally(() => {
-                    uni.hideLoading();
-                    this.hideActionMenu();
-                });
         },
 
         // 从菜单中处理编辑
@@ -1664,31 +1642,6 @@ export default {
             });
         },
 
-        // 隐藏/取消隐藏帖子（使用API封装）
-        onToggleVisibility: function (e) {
-            const postId = e.currentTarget.dataset.postid;
-            const index = e.currentTarget.dataset.index;
-            const currentlyHidden = !!e.currentTarget.dataset.hidden;
-            if (!postId || typeof index === 'undefined') return;
-            const targetHidden = !currentlyHidden;
-
-            togglePostVisibility(postId, this, targetHidden).then(() => {
-                const path = `myPosts[${index}].isHidden`;
-                const updates = {};
-                updates[path] = targetHidden;
-                this.setData(updates);
-                try { emitPostVisibilityChanged({ postId, isHidden: targetHidden }); } catch (_) {}
-                uni.showToast({ title: targetHidden ? '已隐藏' : '已取消隐藏', icon: 'success' });
-            }).catch((err) => {
-                console.error('updatePostVisibility failed', err);
-                uni.showToast({ title: '操作失败', icon: 'none' });
-            });
-        },
-        getProfileData: function () {
-            // 获取用户信息和帖子数据
-            this.checkLoginAndFetchData();
-        },
-
         // 新增：清除个人主页缓存并重新加载
         invalidateProfileCacheAndReload: function () {
             console.log('【profile】🧹 开始清除个人主页缓存');
@@ -1724,6 +1677,13 @@ export default {
                 (this.userInfo && (this.userInfo._openid || this.userInfo.openid)) ||
                 ''
             );
+        },
+
+        clearProfileAccount() {
+            this._profileLoadedUserId = '';
+            this.releaseGlobalEventBindings();
+            this.resetProfileView();
+            this.setData({ isLoading: false });
         },
 
         resetProfileView: function () {
@@ -1991,7 +1951,7 @@ export default {
         },
 
         refreshProfileAtomically: async function ({ reason = 'manual', forceRefresh = false } = {}) {
-            const userId = getOpenid();
+            const userId = getActiveAccountId();
             if (!userId || this._profileUnloaded) return false;
             const isPageEntry = reason === 'initial' || reason === 'onShow';
             const preservePagedPosts = reason === 'onShow' && !forceRefresh && this.currentTab === 'posts' && this.page > 1;
@@ -2015,7 +1975,7 @@ export default {
             const tab = this.currentTab;
             const favoriteReadCurrent = tab === 'favorites' ? captureFavoriteRead() : () => true;
             const portfolioRevision = this._portfolioRevision;
-            const isCurrent = () => !this._profileUnloaded && userId === getOpenid() && token === this.pendingRefreshToken;
+            const isCurrent = () => !this._profileUnloaded && userId === getActiveAccountId() && token === this.pendingRefreshToken;
             if (tab === 'posts' && !preservePagedPosts) {
                 // 刷新后，旧的分页结果不能再写入当前列表。
                 this.postsRequestToken += 1;
@@ -2119,68 +2079,31 @@ export default {
             return this.refreshProfileAtomically({ reason: 'force', forceRefresh: true });
         },
 
-        checkLoginAndFetchData: function () {
+        async checkLoginAndFetchData() {
+            if (!getActiveAccountId()) {
+                if (this._profileLoadedUserId) this.clearProfileAccount();
+                if (this._checkingProfileLogin) return;
+                this._checkingProfileLogin = true;
+                try {
+                    const loggedIn = await checkLoginOrPrompt({
+                        content: '查看个人主页需要登录，请先登录',
+                        onCancel: () => {
+                            if (this._profilePageVisible && !this._profileUnloaded) {
+                                uni.switchTab({ url: '/pages/index/index' });
+                            }
+                        }
+                    });
+                    // 恢复时监听器可能已经发起了首次请求。
+                    if (!loggedIn || this._profileUnloaded || !this._profilePageVisible ||
+                        !getActiveAccountId() || this._profileLoadedUserId === getActiveAccountId()) return;
+                } finally {
+                    this._checkingProfileLogin = false;
+                }
+            }
             this.ensureGlobalEventBindings();
-            const state = getAppState();
-            const userInfo = state.userInfo;
-            const currentOpenid = getOpenid() || (userInfo && (userInfo._openid || userInfo.openid));
-            const loginProcessCompleted = !!state._loginProcessCompleted;
-
-            if (this._profileLoadedUserId && this._profileLoadedUserId !== currentOpenid) {
-                this.showCachedProfile();
-            }
-
-            if (currentOpenid && state.openid !== currentOpenid) {
-                patchAppState({ openid: currentOpenid });
-            }
-
-            console.log('🔍 [profile] 检查登录状态:', {
-                hasUserInfo: !!userInfo,
-                hasOpenid: !!currentOpenid,
-                loginProcessCompleted: loginProcessCompleted
-            });
-
-            if (userInfo && currentOpenid) {
-                this.showCachedProfile();
-                this.setData({ isViewingSelf: true });
-                return this.refreshProfileAtomically({ reason: 'initial', forceRefresh: false }).catch(() => {});
-            } else if (loginProcessCompleted) {
-                if (this._profileLoadedUserId) {
-                    this.resetProfileView();
-                    this._profileLoadedUserId = '';
-                }
-                // 登录流程已完成但没有用户信息，说明用户未登录
-                this.setData({
-                    isLoading: false
-                });
-                console.log('⚠️ [profile] 登录流程已完成但无用户信息，用户未登录');
-                // 移除登录提示，让用户自然进入登录流程
-            } else {
-                // 登录流程未完成，等待登录流程完成
-                console.log('⏳ [profile] 登录流程未完成，等待中...');
-                this.waitForLoginProcess();
-            }
-        },
-
-        // 等待登录流程完成
-        waitForLoginProcess: function () {
-            this.clearLoginWaitTimers();
-            this._loginWaitInterval = setInterval(() => {
-                const loginProcessCompleted = !!getAppState()._loginProcessCompleted;
-
-                if (loginProcessCompleted) {
-                    this.clearLoginWaitTimers();
-                    console.log('✅ [profile] 登录流程已完成，重新检查登录状态');
-                    this.checkLoginAndFetchData();
-                }
-            }, 100); // 每100ms检查一次
-
-            // 设置超时，避免无限等待
-            this._loginWaitTimeout = setTimeout(() => {
-                this.clearLoginWaitTimers();
-                console.log('⚠️ [profile] 等待登录流程超时，继续执行');
-                this.checkLoginAndFetchData();
-            }, 5000); // 5秒超时
+            this.showCachedProfile();
+            this.setData({ isViewingSelf: true });
+            return this.refreshProfileAtomically({ reason: 'initial', forceRefresh: false }).catch(() => {});
         },
 
         // 新增：使用缓存封装的资料拉取，显著降低头像/签名首屏等待
@@ -2955,28 +2878,14 @@ export default {
         // 执行退出登录
         performLogout: function () {
             console.log('🔍 [退出登录] 开始执行退出登录流程');
-            this.postsRequestToken += 1;
-            this.pendingRefreshToken += 1;
+            clearUserSession();
+            clearCachedAdminFlag();
+            this.clearProfileAccount();
+            const version = getAppState()._sessionVersion;
 
-            // 先清空所有缓存（包含 me:favorites 等命名空间与 fileUrlCache）
+            // 缓存清理和重新获取匿名身份都可能晚于下一次登录。
             resetAllCachesOnAccountChange({}).then(() => {
-                // 清除本地存储的用户信息
-                uni.removeStorageSync('userInfo');
-                uni.removeStorageSync('userOpenId');
-                uni.removeStorageSync('openid');
-                clearUserSession();
-                clearCachedAdminFlag();
-
-                // 清除当前页面的用户数据
-                this.setData({
-                    userInfo: null,
-                    myPosts: [],
-                    postsLoadError: false,
-                    favoriteList: [],
-                    isLoading: false,
-                    isSidebarOpen: false
-                });
-
+                if (getAppState()._sessionVersion !== version || getAppState().isLoggedIn) return;
                 console.log('✅ [退出登录] 本地数据清除完成');
 
                 // 重新初始化匿名openid，确保用户可以重新登录
@@ -2991,6 +2900,7 @@ export default {
 
                 // 延迟跳转到登录页面
                 setTimeout(() => {
+                    if (getAppState()._sessionVersion !== version || getAppState().isLoggedIn) return;
                     uni.redirectTo({
                         url: '/pages/login/login'
                     });
@@ -3007,8 +2917,9 @@ export default {
         // 重新初始化匿名openid
         reinitializeAnonymousOpenid: function () {
             console.log('🔄 [退出登录] 重新初始化匿名openid');
-
-            logout(this).then((loginRes) => {
+            const version = getAppState()._sessionVersion;
+            return logout(this).then((loginRes) => {
+                if (getAppState()._sessionVersion !== version || getAppState().isLoggedIn) return;
                 console.log('✅ [退出登录] 匿名openid初始化成功:', loginRes);
 
                 // 获取openid
@@ -3915,15 +3826,6 @@ export default {
 .visibility-icon {
     width: 60rpx;
     height: 60rpx;
-}
-
-.hidden-tag {
-    font-size: 22rpx;
-    color: #ff6b6b;
-    margin-left: 8rpx;
-    padding: 2rpx 8rpx;
-    border: 1rpx solid #ffadb0;
-    border-radius: 6rpx;
 }
 
 

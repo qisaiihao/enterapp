@@ -6,7 +6,7 @@ import { getNativeTabBar } from '@/utils/tabBarCompatibility.js';
 const routes = ['/pages/index/index', '/pages/poem-square/poem-square', '/pages/activity/activity', '/pages/profile/profile'];
 const steps = [
     { page: 1, title: '原创', target: '.guide-poem', text: '欢迎来回车键。这里是大家自己写的诗。轻点诗卡读全诗，长按进详情。' },
-    { page: 1, title: '筛选诗歌', target: '.poem-filter-panel', menu: 'filter', text: '想读熟人的诗，选「只看关注」。想碰上一首意料之外的，试试「随机刷新」。' },
+    { page: 1, title: '筛选诗歌', target: '.poem-filter-panel', menu: 'filter', text: '选「自己的诗」回看你的原创，也可以「只看关注」，或试试「随机刷新」。' },
     { page: 1, title: '读诗', target: '.guide-reading', action: '读诗', text: '也有人把自己喜欢的诗带来了。点「读诗」，我带你去找诗人。' },
     { page: 1, title: '按诗人读', target: '.poet-avatar-bar-wrapper', text: '左右滑一滑，点头像就能读这位诗人的作品。想换回来，点「全部」。' },
     { page: 1, title: '分享诗歌', target: 'topBar:.top-left', wide: 'customTabBar:.tab-bar-action-btn--compose', text: '从这儿进去，默认分享别人的诗，记得填上原作者。写自己的诗，从「原创」进去。' },

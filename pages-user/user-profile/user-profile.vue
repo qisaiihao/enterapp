@@ -382,6 +382,7 @@ import { getUserProfileFirstPage, getUserTimelinePage, getUserPosts, getUserPort
 import { hydrateTempUrls, warmTempUrlsFromPosts } from '../../_utils/hydrate-temp-urls';
 import { groupPostsByMonth, processPostsForTimeline } from '@/utils/timeline.js';
 import { extractGrowthStats } from '@/utils/growthStats.js';
+import { getActiveAccountId } from '@/utils/app-state.js';
 import skeleton from '@/components/skeleton/skeleton';
 import TimelineView from '@/components/TimelineView.vue';
 import PortfolioBook from '@/components/PortfolioBook.vue';
@@ -558,6 +559,9 @@ export default {
         };
     },
     computed: {
+        viewerId() {
+            return getActiveAccountId();
+        },
         profileTabIndicatorStyle() {
             const index = this.currentTab === 'portfolio' ? 1 : (this.currentTab === 'favorites' ? 2 : 0);
             return { left: `${(index + 0.5) * 100 / 3}%` };
@@ -600,6 +604,17 @@ export default {
         },
         profileHeroStyle() {
             return this.isHeaderBackground ? USER_PROFILE_BACKGROUND_THEME_VARS : {};
+        }
+    },
+    watch: {
+        viewerId() {
+            if (!this.targetUserId) return;
+            // 恢复账号或切换用户时，丢弃前一个访客/账号的关注、屏蔽和可见范围。
+            this.setData({
+                showFollowButton: false, showBlockButton: false,
+                userPosts: [], favoriteList: [], portfolioList: [], timelineLoaded: false, timelineGroups: {}
+            });
+            this.loadUserProfile();
         }
     },
     onLoad: function (options) {
@@ -1120,7 +1135,7 @@ export default {
         },
 
         getCurrentUserId: function () {
-            return getApp().globalData.openid || uni.getStorageSync('openid') || uni.getStorageSync('userOpenId');
+            return getActiveAccountId();
         },
 
         // 准备屏蔽状态
@@ -1197,7 +1212,7 @@ export default {
                 title: '确认操作',
                 content: `确定要${action}该用户吗？${this.isBlocked ? '' : '屏蔽后将无法看到该用户的帖子和诗歌。'}`,
                 success: (modalRes) => {
-                    if (modalRes.confirm) {
+                    if (modalRes.confirm && currentUserId === this.getCurrentUserId()) {
                         this.setData({
                             blockPending: true
                         });
@@ -1208,6 +1223,7 @@ export default {
                             pageTag: 'user-profile:toggle-block'
                         })
                             .then((result) => {
+                                if (currentUserId !== this.getCurrentUserId()) return;
                                 this.setData({
                                     isBlocked: !!result.isBlocked
                                 });

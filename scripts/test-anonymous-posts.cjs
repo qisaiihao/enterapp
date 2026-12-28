@@ -167,14 +167,18 @@ async function main() {
     const audit = backend(mem, 'contentCheck');
     const edit = backend(mem, 'updatePostContent');
     let addPage, previewPost, currentUser = 'owner';
-    const uni = { getStorageSync: key => key === 'openid' ? currentUser : undefined,
+    const uni = { getStorageSync: key => key === 'openid' ? 'stale-account' : undefined,
       setStorageSync() {}, showToast() {}, showModal({ success }) { success({ confirm: true }); },
       navigateTo({ success }) { success({ eventChannel: { emit(name, data) { previewPost = data.post; } } }); } };
     const globals = { uni, getApp: () => ({}), colorPalettes: [], poemLines: [], tagCategories: [],
       normalizeSeriesBlocks: () => ({ highlightLines: [] }),
       attachPoemDisplayFields: post => ({ ...post }),
       getCurrentPages: () => [{ $vm: addPage }, {}],
-      contentAudit: audit,
+      getActiveAccountId: () => currentUser,
+      contentAudit(payload) {
+        assert.equal(payload.realAuthorOpenid, currentUser, '匿名发帖不能使用另一个账号留下的旧缓存');
+        return audit(payload);
+      },
       updatePostContent: (postId, payload) => edit({ postId, ...payload }) };
     const add = load('pages-publish/add/add.vue', globals);
     const preview = load('pages-publish/preview/preview.vue', globals);

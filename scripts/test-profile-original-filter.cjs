@@ -127,7 +127,7 @@ function loadPage(getPosts) {
   const file = fs.readFileSync(path.join(root, 'pages/profile/profile.vue'), 'utf8');
   const source = stripImports(file.match(/<script>([\s\S]*?)<\/script>/)[1], globals);
   Object.assign(globals, {
-    getMyPosts: getPosts, getOpenid: () => 'me', getThemeMode: () => 'light',
+    getMyPosts: getPosts, getOpenid: () => 'me', getActiveAccountId: () => 'me', getThemeMode: () => 'light',
     resolveUserAvatar: value => value || '/static/avatar.png',
     extractGrowthStats: user => user.growthCounts,
     uni: { showToast() {}, getStorageSync() {} }

@@ -195,7 +195,7 @@ import { invalidateMyInfo, invalidateMyPosts } from '@/api-cache/my.js';
 import { getUserInfo, invalidateUserInfo, invalidateUserPosts } from '@/api-cache/user-profile.js';
 import { resetAllCachesOnAccountChange } from '@/utils/accountCacheReset.js';
 import { clearCachedAdminFlag } from '@/utils/admin.js';
-import { clearUserSession, getAppState, getOpenid, patchAppState } from '@/utils/app-state.js';
+import { clearUserSession, getActiveAccountId, getAppState, patchAppState, setUserSession } from '@/utils/app-state.js';
 // #ifdef H5 || APP-PLUS || APP-HARMONY
 import { getLikeIconMode, likeIconStorageKey, setLikeIconMode } from '@/utils/postLikeIcon.js';
 // #endif
@@ -216,7 +216,6 @@ export default {
       showCheckUpdate: true,
       checkingUpdate: false,
       pageInlineStyle: {},
-      isLoggedIn: false,
       showCancelExplain: false,
       showCancelPassword: false,
       showCancelFinal: false,
@@ -236,13 +235,28 @@ export default {
       }))
     };
   },
-  // #ifdef H5 || APP-PLUS || APP-HARMONY
   computed: {
+    settingsAccountId() {
+      return getActiveAccountId();
+    },
+    isLoggedIn() {
+      return !!this.settingsAccountId;
+    },
+    // #ifdef H5 || APP-PLUS || APP-HARMONY
     activeLikeIconMode() {
       return getLikeIconMode();
     }
+    // #endif
   },
-  // #endif
+  watch: {
+    settingsAccountId(id) {
+      this._profileVisibilityRevision = (this._profileVisibilityRevision || 0) + 1;
+      this.savingProfileVisibility = false;
+      this.showNonOriginalPoems = false;
+      this.showCancelExplain = this.showCancelPassword = this.showCancelFinal = false;
+      if (id && this._settingsVisible) this.loadProfileVisibility();
+    }
+  },
   onLoad() {
     this.setupHeaderLayout();
     // #ifdef APP-PLUS
@@ -251,13 +265,14 @@ export default {
     // #endif
   },
   onShow() {
-    this.isLoggedIn = !!getAppState().isLoggedIn;
+    this._settingsVisible = true;
     if (this.isLoggedIn) {
       this.loadProfileVisibility();
     } else {
       this.showNonOriginalPoems = false;
     }
   },
+  onHide() { this._settingsVisible = false; },
   methods: {
     replayCommunity,
     practiceWriting() {
@@ -284,11 +299,12 @@ export default {
       if (typeof cachedUser.showNonOriginalPoems === 'boolean') {
         this.showNonOriginalPoems = cachedUser.showNonOriginalPoems;
       }
-      const userId = getOpenid() || state.openid;
+      const userId = getActiveAccountId();
       if (!userId) return;
       try {
         const userInfo = await getUserInfo(userId, this);
-        if (revision === (this._profileVisibilityRevision || 0) && userInfo && typeof userInfo.showNonOriginalPoems === 'boolean') {
+        if (userId === getActiveAccountId() && revision === (this._profileVisibilityRevision || 0) &&
+            userInfo && typeof userInfo.showNonOriginalPoems === 'boolean') {
           this.showNonOriginalPoems = userInfo.showNonOriginalPoems;
         }
       } catch (error) {
@@ -302,37 +318,32 @@ export default {
     },
 
     async saveProfileVisibility(next) {
-      if (this.savingProfileVisibility) return;
+      const userId = getActiveAccountId();
+      if (!userId || this.savingProfileVisibility) return;
       this._profileVisibilityRevision = (this._profileVisibilityRevision || 0) + 1;
+      const revision = this._profileVisibilityRevision;
+      const current = () => userId === getActiveAccountId() && revision === this._profileVisibilityRevision;
       const previous = this.showNonOriginalPoems;
       this.showNonOriginalPoems = next;
       this.savingProfileVisibility = true;
       try {
         await updateProfileVisibility(next, this);
+        if (!current()) return;
         invalidateMyInfo();
         invalidateMyPosts();
-        const userId = getOpenid();
-        if (userId) {
-          invalidateUserInfo(userId);
-          invalidateUserPosts(userId);
-        }
+        invalidateUserInfo(userId);
+        invalidateUserPosts(userId);
         const state = getAppState();
         const nextUser = { ...(state.userInfo || {}), showNonOriginalPoems: next };
-        patchAppState({ userInfo: nextUser });
-        try { uni.setStorageSync('userInfo', nextUser); } catch (_) {}
-        try {
-          const app = getApp();
-          if (app && app.globalData) {
-            app.globalData.userInfo = { ...(app.globalData.userInfo || {}), showNonOriginalPoems: next };
-          }
-        } catch (_) {}
+        setUserSession(nextUser, userId);
         try { uni.setStorageSync('shouldRefreshProfile', true); } catch (_) {}
         uni.showToast({ title: next ? '已显示非原创诗歌' : '已隐藏非原创诗歌', icon: 'none' });
       } catch (error) {
+        if (!current()) return;
         this.showNonOriginalPoems = previous;
         uni.showToast({ title: '保存失败，请重试', icon: 'none' });
       } finally {
-        this.savingProfileVisibility = false;
+        if (current()) this.savingProfileVisibility = false;
       }
     },
 
@@ -376,10 +387,12 @@ export default {
     },
 
     async proceedCancelAccount() {
-      if (this.cancelling) return;
+      if (!this.isLoggedIn || this.cancelling) return;
+      const version = getAppState()._sessionVersion;
       this.cancelling = true;
       try {
         const result = await cancelAccount({ dryRun: true }, this);
+        if (getAppState()._sessionVersion !== version) return;
         this.showCancelExplain = false;
         if (result.requiresPassword) this.showCancelPassword = true;
         else this.showCancelFinal = true;
@@ -399,10 +412,12 @@ export default {
     },
 
     async submitCancelAccount(password) {
-      if (this.cancelling) return;
+      if (!this.isLoggedIn || this.cancelling) return;
+      const version = getAppState()._sessionVersion;
       this.cancelling = true;
       try {
         await cancelAccount({ password }, this);
+        if (getAppState()._sessionVersion !== version) return;
         this.showCancelPassword = false;
         this.showCancelFinal = false;
         await this.performAccountTeardown();
@@ -494,18 +509,20 @@ export default {
       });
       clearUserSession();
       clearCachedAdminFlag();
-      this.isLoggedIn = false;
+      const version = getAppState()._sessionVersion;
+      const stillSignedOut = () => !getAppState().isLoggedIn && getAppState()._sessionVersion === version;
       try {
         await resetAllCachesOnAccountChange({});
       } catch (error) {
         console.warn('[注销账号] 清空缓存失败:', error);
       }
       await personalCleanup;
+      if (!stillSignedOut()) return;
       console.log('✅ [注销账号] 本地数据清除完成');
 
       try {
         const loginRes = await logout(this);
-        if (loginRes && loginRes.anonymousOpenid && !getAppState().isLoggedIn) {
+        if (loginRes && loginRes.anonymousOpenid && stillSignedOut()) {
           patchAppState({ openid: loginRes.anonymousOpenid });
           uni.setStorageSync('userOpenId', loginRes.anonymousOpenid);
         }
@@ -513,9 +530,10 @@ export default {
         console.warn('[注销账号] 匿名 openid 初始化失败:', error);
       }
 
+      if (!stillSignedOut()) return;
       uni.showToast({ title: '账号已注销', icon: 'success', duration: 1500 });
       setTimeout(() => {
-        uni.reLaunch({ url: '/pages/login/login' });
+        if (stillSignedOut()) uni.reLaunch({ url: '/pages/login/login' });
       }, 1500);
     },
 

@@ -27,6 +27,7 @@ import CommunityState from '@/pages-community/components/society/CommunityState.
 import CommunityTabs from '@/pages-community/components/society/CommunityTabs.vue';
 import SocietyCard from '@/pages-community/components/society/SocietyCard.vue';
 import { societyRequest } from '@/api-cache/societies.js';
+import { getCurrentUser } from '@/utils/authHelper.js';
 import { openSocietyPage, openSocietyLogin, societyDate, showSocietyError } from '@/pages-community/utils/society.js';
 import { navigateToPostDetail } from '@/utils/navigation.js';
 export default {
@@ -45,7 +46,7 @@ export default {
     open: openSocietyPage, select(item) { this.open('society', { id: item._id }); }, recover() { if (this.authNeeded) openSocietyLogin(); else this.load(); },
     async load() {
       this.loading = true; this.error = ''; this.authNeeded = false;
-      try { const result = await societyRequest('mine', {}, this); this.societies = result.societies; await this.loadSubmissions(false); const local = uni.getStorageSync('userInfo'); this.viewer = local && typeof local === 'object' ? local : {}; }
+      try { const result = await societyRequest('mine', {}, this); this.societies = result.societies; await this.loadSubmissions(false); this.viewer = getCurrentUser() || {}; }
       catch (error) { this.error = error.message; this.authNeeded = error.code === 'AUTH_REQUIRED'; } finally { this.loading = false; }
     }
   }

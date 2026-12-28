@@ -2,69 +2,23 @@
  * 认证辅助工具
  * 提供统一的登录检查和提示功能
  */
-import { applyUserInfoWithAppBackground } from '@/utils/appBackground.js';
-import { getAppState, getOpenid, patchAppState } from '@/utils/app-state.js';
+import { getActiveAccountId, getAppState, waitForLoginReady } from '@/utils/app-state.js';
 // #ifdef APP-PLUS
 import { showNativeModal } from '@/utils/appOverlay.js';
 // #endif
 
-/**
- * 检查用户是否已登录
- * @returns {boolean} 是否已登录
- */
+// 恢复、登录和退出统一由会话模块写入。页面只读取，避免从旧缓存复活已失效的账号。
 export function isUserLoggedIn() {
-    try {
-        const state = getAppState();
-        const isLoggedIn = !!state.isLoggedIn;
-        
-        if (isLoggedIn) {
-            return true;
-        }
-        
-        // 检查本地缓存
-        const cachedUserInfo = uni.getStorageSync('userInfo');
-        if (cachedUserInfo && (cachedUserInfo.poemId || cachedUserInfo._openid)) {
-            patchAppState({
-                openid: cachedUserInfo._openid || getOpenid(),
-                isLoggedIn: true
-            });
-            applyUserInfoWithAppBackground(cachedUserInfo, {
-                emit: false,
-                writeStorage: true,
-                writeGlobal: true
-            }).catch(() => {});
-            return true;
-        }
-        
-        return false;
-    } catch (error) {
-        console.error('检查登录状态失败:', error);
-        return false;
-    }
+    return !!getActiveAccountId();
 }
 
-/**
- * 获取当前用户信息
- * @returns {Object|null} 用户信息对象或null
- */
 export function getCurrentUser() {
-    try {
-        const state = getAppState();
-        if (state.userInfo) {
-            return state.userInfo;
-        }
-        
-        // 从缓存获取
-        const cachedUserInfo = uni.getStorageSync('userInfo');
-        if (cachedUserInfo && (cachedUserInfo.poemId || cachedUserInfo._openid)) {
-            return cachedUserInfo;
-        }
-        
-        return null;
-    } catch (error) {
-        console.error('获取用户信息失败:', error);
-        return null;
-    }
+    return isUserLoggedIn() ? getAppState().userInfo : null;
+}
+
+function restoringLogin() {
+    const state = getAppState();
+    return !state.isLoggedIn && state._loginProcessStarted && !state._loginProcessCompleted;
 }
 
 /**
@@ -76,9 +30,21 @@ export function getCurrentUser() {
  * @param {string} options.cancelText 取消按钮文字，默认为"取消"
  * @param {Function} options.onConfirm 确认登录后的回调
  * @param {Function} options.onCancel 取消登录后的回调
+ * @param {Function} options.isCurrent 页面或操作是否仍有效
  * @returns {Promise<boolean>} 返回Promise，resolve(true)表示用户选择登录，resolve(false)表示取消
  */
-export function requireLogin(options = {}) {
+export async function requireLogin(options = {}) {
+    const { isCurrent = () => true } = options;
+    if (!isCurrent()) return false;
+    if (restoringLogin()) {
+        const origin = typeof getCurrentPages === 'function' && getCurrentPages().slice(-1)[0];
+        await waitForLoginReady();
+        if (isUserLoggedIn() || !isCurrent() || (origin && getCurrentPages().slice(-1)[0] !== origin)) return false;
+        if (restoringLogin()) {
+            uni.showToast({ title: '正在恢复登录状态，请稍后再试', icon: 'none' });
+            return false;
+        }
+    }
     const {
         title = '需要登录',
         content = '此操作需要登录，请先登录',
@@ -100,6 +66,7 @@ export function requireLogin(options = {}) {
             confirmText,
             cancelText,
             success: (res) => {
+                if (!isCurrent()) return resolve(false);
                 if (res.confirm) {
                     // 用户选择登录
                     uni.navigateTo({
@@ -127,14 +94,14 @@ export function requireLogin(options = {}) {
 /**
  * 检查登录状态，如果未登录则提示登录
  * @param {Object} options 配置选项，同requireLogin
- * @returns {Promise<boolean>} 返回Promise，resolve(true)表示已登录或用户选择登录，resolve(false)表示未登录且用户取消
+ * @returns {Promise<boolean>} 只有已登录才能执行后续操作，打开登录页不代表登录成功。
  */
 export async function checkLoginOrPrompt(options = {}) {
-    if (isUserLoggedIn()) {
-        return true;
-    }
-    
-    return await requireLogin(options);
+    if (isUserLoggedIn()) return true;
+    const origin = typeof getCurrentPages === 'function' && getCurrentPages().slice(-1)[0];
+    await requireLogin(options);
+    return isUserLoggedIn() && (!options.isCurrent || options.isCurrent()) &&
+        (!origin || getCurrentPages().slice(-1)[0] === origin);
 }
 
 /**

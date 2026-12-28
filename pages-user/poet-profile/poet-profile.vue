@@ -158,6 +158,7 @@ import skeleton from '@/components/skeleton/skeleton';
 import { formatRelativeTime } from '../../utils/time.js';
 import { previewImage } from '../../utils/imagePreview.js';
 import postGalleryMixin from '../../mixins/postGallery.js';
+import { getActiveAccountId } from '@/utils/app-state.js';
 import { checkImageSafe, checkTextSafe } from '../../utils/contentModeration.js';
 
 const PAGE_SIZE = 10;
@@ -189,11 +190,15 @@ export default {
             imageClampHeights: {},
             
             // 编辑相关
-            canEdit: false,  // 是否可以编辑诗人信息
             isEditingBio: false,
             editingBio: '',
             savingBio: false
         };
+    },
+    computed: {
+        canEdit() {
+            return !!getActiveAccountId();
+        }
     },
     onLoad(options) {
         const poetName = options.poetName ? decodeURIComponent(options.poetName) : '';
@@ -286,17 +291,12 @@ export default {
                 posts = await hydrateTempUrls(posts);
                 warmTempUrlsFromPosts(posts);
                 
-                // 检查是否可以编辑（登录用户都可以编辑诗人信息）
-                const app = getApp();
-                const canEdit = !!(app.globalData && app.globalData.openid);
-                
                 this.setData({
                     poetInfo: poetInfo || { name: this.poetName, avatar: '', bio: '' },
                     poetPosts: posts,
                     postCount: postsResult.total || posts.length,
                     page: 1,
                     hasMore: posts.length === PAGE_SIZE,
-                    canEdit,
                     postsHasEverLoaded: true
                 });
                 
@@ -373,6 +373,8 @@ export default {
         
         // 选择并上传头像
         async chooseAndUploadAvatar() {
+            const owner = getActiveAccountId();
+            if (!owner) return;
             try {
                 const res = await new Promise((resolve, reject) => {
                     uni.chooseImage({
@@ -388,6 +390,7 @@ export default {
 
                 // 【内容审核】审核头像图片（仅小程序端）
                 const moderationResult = await this.moderatePoetAvatar(res.tempFilePaths[0]);
+                if (owner !== getActiveAccountId()) return;
                 if (!moderationResult.passed) {
                     uni.showModal({
                         title: '内容审核未通过',
@@ -476,10 +479,12 @@ export default {
         
         // 保存简介
         async saveBio() {
-            if (this.savingBio) return;
+            const owner = getActiveAccountId();
+            if (this.savingBio || !owner) return;
 
             // 【内容审核】审核简介内容（仅小程序端）
             const moderationResult = await this.moderatePoetBio(this.editingBio);
+            if (owner !== getActiveAccountId()) return;
             if (!moderationResult.passed) {
                 uni.showModal({
                     title: '内容审核未通过',

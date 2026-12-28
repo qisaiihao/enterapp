@@ -382,6 +382,7 @@ import favoriteDetail from '@/mixins/favoriteDetail.js';
 import { favoriteActive } from '@/utils/favoriteInteraction.js';
 import postGalleryMixin from '@/mixins/postGallery.js';
 import { getCurrentUserId } from '@/utils/auth.js';
+import { checkLoginOrPrompt } from '@/utils/authHelper.js';
 import { calculateShareCardHeight, drawShareCardContent, exportShareCanvas } from '@/utils/shareCanvas.js';
 import PoemCreationMeta from '@/components/poem/PoemCreationMeta.vue';
 import { getPoemFontVars } from '@/utils/poemTypography.js';
@@ -513,12 +514,17 @@ export default {
     },
     mixins: [postGalleryMixin, favoriteDetail, detailLoading, commentActions, followInteraction],
     watch: {
+        detailAccountId() {
+            this.showFavoriteModal = false;
+            if (this.post?._id) this.prepareFollowState(this.post._openid);
+        },
         voteMotionState(next, previous) {
             if (!previous || next.id !== previous.id) { this.voteMotionVersion = 0; return; }
             if (next.id && (next.votes !== previous.votes || next.voted !== previous.voted)) this.voteMotionVersion += 1;
         }
     },
     computed: {
+        detailAccountId() { return getCurrentUserId(); },
         postLikeIcon() { return getPostLikeIcon(this.post); },
         favoriteMarked() {
             return favoriteActive(this.post?._id, this.isFavorited || this.post?.isFavorited);
@@ -1018,7 +1024,8 @@ export default {
             });
         },
 
-        onVote: function (event) {
+        async onVote(event) {
+            if (!getCurrentUserId() && !await checkLoginOrPrompt({ content: '点赞需要登录，请先登录' })) return;
             const postId = event.currentTarget.dataset.postid;
             if (this.votingInProgress) {
                 return;
@@ -1077,7 +1084,8 @@ export default {
             });
         },
 
-        onFavorite: function () {
+        async onFavorite() {
+            if (!getCurrentUserId() && !await checkLoginOrPrompt({ content: '收藏需要登录，请先登录' })) return;
             if (this.isFavorited) {
                 uni.showToast({
                     title: '已经收藏过了',
@@ -1247,9 +1255,7 @@ export default {
                         if (renderToken !== this.shareRenderToken) return;
                     }
 
-                    const fontPath = await this.fontManager.ensureFontAvailable(fontFamily, (progress, loaded, total) => {
-                        console.log(`【post-detail】字体下载进度: ${progress}% (${loaded}/${total})`);
-                    });
+                    const fontPath = await this.fontManager.ensureFontAvailable(fontFamily);
                     if (renderToken !== this.shareRenderToken) return;
                     
                     console.log('【post-detail】字体加载成功:', fontFamily);
@@ -1262,9 +1268,7 @@ export default {
                     this.shareRenderFontFamily = fontFamily;
                     this.shareRenderFontScale = fontScale;
                     this.shareRenderFontPending = false;
-                    const sourceTag = platform === 'mp-weixin' ? 'mp-downloaded-local-woff2' : (platform === 'app' ? 'app-local-woff2' : 'h5-local-woff2');
                     console.log('[share-card-font] ready', {
-                        sourceTag,
                         platform,
                         fontFamily,
                         fontPath,
@@ -2353,7 +2357,8 @@ export default {
             console.log('回复状态已被取消');
         },
 
-        toggleLikeComment: function (e) {
+        async toggleLikeComment(e) {
+            if (!getCurrentUserId() && !await checkLoginOrPrompt({ content: '点赞需要登录，请先登录' })) return;
             const { commentId } = e.currentTarget.dataset;
             const postId = this.post && this.post._id ? this.post._id : '';
             const { comment, isReply, commentIndex, replyIndex } = this.findCommentWithIndex(this.comments, commentId);
@@ -2696,7 +2701,7 @@ export default {
                     return;
                 }
 
-                const currentUserOpenid = this.openid || this.getCurrentUserId();
+                const currentUserOpenid = this.getCurrentUserId();
 
                 // 检查是否点击的是自己的头像
                 if (userId === currentUserOpenid) {
@@ -2832,10 +2837,11 @@ export default {
         },
 
         // 切换收藏状态
-        toggleFavorite: function() {
+        async toggleFavorite() {
             if (!this.post || !this.post._id) {
                 return;
             }
+            if (!getCurrentUserId() && !await checkLoginOrPrompt({ content: '收藏需要登录，请先登录' })) return;
             
             // 使用现有的收藏逻辑
             this.showFavoriteModal = true;

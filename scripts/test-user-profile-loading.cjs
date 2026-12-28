@@ -39,7 +39,7 @@ function runtime(overrides = {}) {
   const { hydrateTempUrls } = load('cache/core/hydrate.js', { fileUrlCache }, ['hydrateTempUrls']);
   const cacheManager = load('cache/core/manager.js');
   const { captureFavoriteSession } = load('cache/favorites.js', {
-    cacheManager, getOpenid: () => services.viewerId
+    cacheManager, getOpenid: () => services.viewerId, getActiveAccountId: () => services.viewerId
   }, ['captureFavoriteSession']);
   const component = vm.runInNewContext(`(${source.slice(options.start, options.end)})`, {
     console: quiet, PAGE_SIZE: 5,

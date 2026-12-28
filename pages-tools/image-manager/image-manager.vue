@@ -1,6 +1,6 @@
 <template>
     <!-- 图片上传管理页面 -->
-    <view class="container" :style="appThemeVars">
+    <view v-if="isAdmin" class="container" :style="appThemeVars">
         <view class="header">
             <text class="title">图片管理</text>
             <text class="subtitle">上传和管理小程序图片</text>
@@ -63,8 +63,8 @@
 <script>
 import { imageManager } from '../../utils/imageManager.js';
 import { formatRelativeTime } from '../../utils/time.js';
-import { cloudCall } from '../../utils/cloudCall.js';
-import { getCurrentUserInfo, isAdminUser } from '../../utils/admin.js';
+import { getActiveAccountId, waitForLoginReady } from '../../utils/app-state.js';
+import { refreshAdminStatus } from '../../utils/admin.js';
 
 export default {
     data() {
@@ -72,53 +72,41 @@ export default {
             splashPreview: '',
             uploading: false,
             imageHistory: [],
-            isAdmin: false,
-            // 是否为管理员
-            currentUserOpenid: '' // 当前用户openid
+            adminOwner: ''
         };
     },
-    onLoad: function () {
-        this.checkAdminPermission();
+    computed: {
+        isAdmin() {
+            return !!this.adminOwner && this.adminOwner === getActiveAccountId();
+        }
     },
+    onLoad() {
+        return this.checkAdminPermission();
+    },
+    onUnload() { this._imageManagerClosed = true; },
     methods: {
-        // 统一云函数调用方法
-        callCloudFunction(name, data = {}, extraOptions = {}) {
-            return cloudCall(name, data, Object.assign({ pageTag: 'image-manager', context: this, requireAuth: true }, extraOptions));
-        },
         // 检查管理员权限
         async checkAdminPermission() {
             try {
-                // 获取当前用户openid
-                const openIdResult = await this.callCloudFunction('getOpenId', {});
-                if (openIdResult.result && openIdResult.result.openid) {
-                    const currentOpenid = openIdResult.result.openid;
-                    const currentUser = getCurrentUserInfo() || {};
-                    const isAdmin = isAdminUser(currentUser);
-                    console.log('图片管理页面 - 当前用户:', currentOpenid);
-                    console.log('图片管理页面 - 是否为管理员:', isAdmin);
-                    this.setData({
-                        currentUserOpenid: currentOpenid,
-                        isAdmin: isAdmin
+                if (!getActiveAccountId()) await waitForLoginReady();
+                if (this._imageManagerClosed) return;
+                const owner = getActiveAccountId();
+                const isAdmin = owner && await refreshAdminStatus();
+                if (this._imageManagerClosed) return;
+                if (isAdmin === null || owner !== getActiveAccountId()) throw new Error('无法确认当前账号权限');
+                if (!isAdmin) {
+                    uni.showModal({
+                        title: '权限不足',
+                        content: '您没有权限访问图片管理功能',
+                        showCancel: false,
+                        success: () => {
+                            uni.navigateBack();
+                        }
                     });
-
-                    // 如果不是管理员，显示提示并返回
-                    if (!isAdmin) {
-                        uni.showModal({
-                            title: '权限不足',
-                            content: '您没有权限访问图片管理功能',
-                            showCancel: false,
-                            success: () => {
-                                uni.navigateBack();
-                            }
-                        });
-                        return;
-                    }
-
-                    // 是管理员，加载图片历史
-                    this.loadImageHistory();
-                } else {
-                    throw new Error('无法获取用户信息');
+                    return;
                 }
+                this.adminOwner = owner;
+                this.loadImageHistory();
             } catch (error) {
                 console.error('权限检查失败:', error);
                 uni.showModal({

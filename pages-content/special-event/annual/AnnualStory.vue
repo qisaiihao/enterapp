@@ -107,6 +107,7 @@ import PoemAppreciation from './PoemAppreciation.vue';
 import fontManager from '@/utils/fontManager.js';
 import { saveImageToAlbum } from '@/utils/shareImage.js';
 import { hasAcceptedPrivacyConsent } from '@/utils/privacyConsent.js';
+import { waitForLoginReady } from '@/utils/app-state.js';
 
 const OPEN = '轻触开启';
 const LOGIN = '请先登录';
@@ -162,8 +163,7 @@ export default {
             this.invalidate();
             this.$emit('restart');
             this._opts = options;
-            const owner = account();
-            const run = this._run = { owner: owner?.openid, userId: owner?.userId };
+            const run = this._run = {};
             try {
                 let source;
                 // #ifdef H5
@@ -173,8 +173,13 @@ export default {
                 }
                 // #endif
                 if (!source) {
-                    if (!owner) { this.status = hasSession() ? RETRY : LOGIN; return; }
                     if (!hasAcceptedPrivacyConsent()) { this.status = RETRY; return; }
+                    if (!account()) await waitForLoginReady();
+                    if (this._run !== run) return;
+                    const owner = account();
+                    if (!owner) { this.status = hasSession() ? RETRY : LOGIN; return; }
+                    run.owner = owner.openid;
+                    run.userId = owner.userId;
                     source = fetchSnapshot(this, owner, this.year);
                 }
                 const font = fontManager.ensureFontAvailable('汇文明朝').catch(() => null);

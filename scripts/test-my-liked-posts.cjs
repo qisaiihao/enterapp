@@ -135,7 +135,7 @@ function client() {
     .replace(/^import .*;\r?$/gm, '').replace('export default', 'module.exports =');
   const state = { user: 'alice', calls: [], stopped: 0, listeners: new Map() };
   const scope = {
-    module: {}, console, postGalleryMixin: {}, normalizePostList: list => list, getOpenid: () => state.user,
+    module: {}, console, postGalleryMixin: {}, normalizePostList: list => list, getActiveAccountId: () => state.user,
     uni: {
       showToast() {}, stopPullDownRefresh() { state.stopped++; },
       $on(key, listener) { state.listeners.set(key, listener); },
@@ -242,7 +242,7 @@ async function detailChanges() {
   const servicePath = path.resolve(__dirname, '../utils/likeService.js');
   const script = fs.readFileSync(servicePath, 'utf8').split('export { togglePostLike')[0].replace(/^import .*;\r?$/gm, '');
   const ctx = {
-    console: { warn() {} }, likeIcon: { getLikeIcon: () => '' }, emitLikeChanged: changed,
+    console: { warn() {} }, likeIcon: { getLikeIcon: () => '' }, emitLikeChanged: changed, getActiveAccountId: () => 'reader',
     cloudCall: async () => ({ result: ctx.result })
   };
   vm.runInNewContext(script, ctx, { filename: servicePath });

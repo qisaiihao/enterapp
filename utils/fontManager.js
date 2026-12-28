@@ -19,6 +19,22 @@ const platformDetector = {
     getCurrentPlatform
 };
 
+// 启动时运行环境可能尚未就绪。汇文明朝的来源由构建目标决定，其他字体沿用运行时检测。
+function getFontPlatform(normalizedName) {
+    if (normalizedName === BUILTIN_HUIWEN_FONT_FAMILY) {
+        // #ifdef APP-PLUS || APP-HARMONY
+        return 'app'; // AppFontLoader 内部区分鸿蒙和 Android / iOS 的注册路径
+        // #endif
+        // #ifdef H5
+        return 'h5';
+        // #endif
+        // #ifdef MP-WEIXIN
+        return 'mp-weixin';
+        // #endif
+    }
+    return platformDetector.getCurrentPlatform();
+}
+
 const FONT_STORAGE_KEY = 'cached_fonts';
 const CUSTOM_FONTS_KEY = 'custom_fonts';
 const FONT_CACHE_DIR = 'fonts';
@@ -198,7 +214,7 @@ function isLegacyBuiltinFontCache(fontFamily, cacheData, config) {
     const expectedCloudUrls = getMiniProgramFontSources(config).map((item) => item.url);
     const cachedCloudUrl = cacheData.cloudUrl || '';
     const cachedPath = cacheData.path || '';
-    const isMiniProgram = platformDetector.getCurrentPlatform() === 'mp-weixin';
+    const isMiniProgram = getFontPlatform(fontFamily) === 'mp-weixin';
     const expectedLocalExt = getFileExtension(config.filename);
 
     return (
@@ -233,19 +249,20 @@ const FONT_CONFIG = {
                 format: 'woff2'
             }
         ],
+        // #ifdef MP-WEIXIN
         cloudPath: 'cloud://cloud1-5gb0pbyl400845f5.636c-cloud1-5gb0pbyl400845f5-1378788263/fonts/Huiwen-mincho-compressed.woff2',
         // 小程序端使用 WOFF2 格式的 HTTPS 链接（直接使用 TCB 域名，避免云函数超时）
         mpWeixinUrl: 'https://636c-cloud1-5gb0pbyl400845f5-1378788263.tcb.qcloud.la/fonts/Huiwen-mincho-compressed.woff2',
-        size: 7993880, // 7.9MB
         mpWeixinSources: [
             {
                 url: 'https://636c-cloud1-5gb0pbyl400845f5-1378788263.tcb.qcloud.la/fonts/Huiwen-mincho-compressed.woff2',
                 format: 'woff2'
             }
         ],
+        // #endif
+        size: 7993880, // 7.9MB
         version: '1.4.0',
-        // 小程序端使用 wx.loadFontFace 加载，App/H5 使用本地文件
-        isDefault: platformDetector.getCurrentPlatform() !== 'mp-weixin',
+        isDefault: getFontPlatform(BUILTIN_HUIWEN_FONT_FAMILY) !== 'mp-weixin',
     },
     '小小皓体': {
         displayName: '小小皓体',
@@ -770,8 +787,7 @@ class FontManager {
     }
 
     _usesAppFontLoader(normalizedName) {
-        if (this.appFontLoader.isHarmony && normalizedName === BUILTIN_HUIWEN_FONT_FAMILY) return true;
-        return platformDetector.getCurrentPlatform() === 'app';
+        return getFontPlatform(normalizedName) === 'app';
     }
 
     isFontLoaded(fontFamily) {
@@ -821,7 +837,7 @@ class FontManager {
             return false;
         }
 
-        const platform = platformDetector.getCurrentPlatform();
+        const platform = getFontPlatform(normalizedName);
         console.log('【FontManager】🔍 当前平台:', platform);
         
         if (platform === 'h5') {
@@ -902,7 +918,7 @@ class FontManager {
         }
         if (cacheData.version !== config.version) return false;
 
-        if (platformDetector.getCurrentPlatform() === 'mp-weixin') {
+        if (getFontPlatform(normalizedName) === 'mp-weixin') {
             if (!cacheData.path) {
                 return false;
             }
@@ -932,13 +948,12 @@ class FontManager {
             return APP_BUILTIN_FONT.path;
         }
 
+        const platform = getFontPlatform(normalizedName);
         if (config.isDefault) {
-            const platform = platformDetector.getCurrentPlatform();
             const primarySource = getPrimaryLocalFontSource(config, platform);
             return primarySource ? primarySource.path : null;
         }
 
-        const platform = platformDetector.getCurrentPlatform();
         const cacheData = this.cacheInfo.fonts[normalizedName];
         
         if (platform === 'mp-weixin') {
@@ -990,15 +1005,14 @@ class FontManager {
         const config = this.getFontConfig(fontFamily);
         if (!config) throw new Error(`未知字体: ${fontFamily}`);
         if (config.isCustom) throw new Error('自定义字体无需下载');
-        const platform = platformDetector.getCurrentPlatform();
-        if (config.isDefault && platform !== 'mp-weixin') {
-            const primarySource = getPrimaryLocalFontSource(config, platform);
-            if (!primarySource || !primarySource.path) {
+        if (config.isDefault) {
+            const localPath = await this.getFontPath(fontFamily);
+            if (!localPath) {
                 throw new Error(`默认字体缺少本地资源: ${fontFamily}`);
             }
-            console.log('【FontManager】📦 默认字体使用本地内置资源，跳过云端下载:', fontFamily, primarySource.path);
+            console.log('【FontManager】📦 默认字体使用本地内置资源，跳过云端下载:', fontFamily, localPath);
             if (onProgress) onProgress(100);
-            return primarySource.path;
+            return localPath;
         }
 
         console.log('【FontManager】⬇️ 开始下载字体:', fontFamily, '配置:', config);
@@ -1021,7 +1035,7 @@ class FontManager {
     }
 
     async _performDownload(fontFamily, onProgress) {
-        const platform = platformDetector.getCurrentPlatform();
+        const platform = getFontPlatform(this.normalizeFontName(fontFamily));
         const config = this.getFontConfig(fontFamily);
         
         console.log('【FontManager】🔍 执行下载 - 字体:', fontFamily, '平台:', platform);
@@ -1607,7 +1621,7 @@ class FontManager {
         const config = this.getFontConfig(fontFamily);
         const displayName = config?.displayName || fontFamily;
         const runtimeFamily = this.getRuntimeFontFamily(fontFamily);
-        const platform = platformDetector.getCurrentPlatform();
+        const platform = getFontPlatform(this.normalizeFontName(fontFamily));
 
         // H5 端使用原生 FontFace API，更可靠
         if (platform === 'h5' && typeof FontFace !== 'undefined') {

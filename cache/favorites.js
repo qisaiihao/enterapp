@@ -1,5 +1,5 @@
 import cacheManager from './core/manager.js';
-import { getOpenid } from '@/utils/app-state.js';
+import { getActiveAccountId, getOpenid } from '@/utils/app-state.js';
 
 // 内存令牌随账号缓存一起清理，阻止 A -> B -> A 后的旧请求写回页面。
 const state = cacheManager.namespace('favorites:state');
@@ -28,9 +28,9 @@ function token(key) {
 }
 
 export function captureFavoriteSession() {
-  const userId = getOpenid() || '';
+  const userId = getActiveAccountId();
   const session = token(`session:${userId}`);
-  return { userId, isCurrent: () => (getOpenid() || '') === userId && state.get(`session:${userId}`) === session };
+  return { userId, isCurrent: () => getActiveAccountId() === userId && state.get(`session:${userId}`) === session };
 }
 
 export function captureFavoriteRead(userId = getOpenid() || '', scope = 'items') {

@@ -94,6 +94,18 @@ async function main() {
             votes: 3, isVoted: false, imageUrls: [], tags: []
           }));
         }
+        if (name === 'getMyProfileData' && data.openid === user._openid && data.originalOnly === true && data.skip === 0) {
+          const own = {
+            _id: 'mine', _openid: user._openid, author: user.nickName, publishMode: 'poem',
+            isPoem: true, isOriginal: true, content: '溪水把云带回家'
+          };
+          result.posts = [
+            { ...own, _id: 'other', _openid: 'another-poet', content: '他人的诗' },
+            { ...own, _id: 'hidden', isHidden: true, content: '隐藏的诗' },
+            { ...own, _id: 'copy', isOriginal: false, content: '摘录的诗' },
+            own
+          ];
+        }
         if (name === 'getPostDetail') result.post = {
           _id: data.postId, isPoem: true, isOriginal: false, title: '晚风', author: '海子',
           content: '晚风轻轻翻过山坡', votes: 3, createTime: '2026-11-01T00:00:00Z', imageUrls: [], tags: []
@@ -112,11 +124,19 @@ async function main() {
       uni.switchTab({ url: '/pages/poem-square/poem-square' });
     });
     const current = () => page.evaluate(() => ({ route: getCurrentPages().at(-1).route, mode: getCurrentPages().at(-1).$vm.poemMode }));
-    const selectFilter = async (label, expectedLabels) => {
+    const selectFilter = async (label, expectedLabels, activeLabel) => {
       await page.click('.poem-filter-trigger');
       await page.waitForSelector('.poem-filter-option');
       const labels = await page.$$eval('.poem-filter-option', nodes => nodes.map(node => node.textContent.trim()));
       assert.deepEqual(labels, expectedLabels);
+      if (activeLabel) {
+        const active = await page.$$eval('.poem-filter-option--active', nodes => nodes.map(node => node.textContent.trim()));
+        assert.deepEqual(active, [activeLabel]);
+        if (activeLabel === '自己的诗') {
+          await delay(300);
+          await page.screenshot({ path: path.join(output, 'own-poems.png') });
+        }
+      }
       await page.click(`.poem-filter-option:nth-child(${labels.indexOf(label) + 1})`);
       await page.waitForSelector('.poem-filter-option', { hidden: true });
     };
@@ -128,7 +148,15 @@ async function main() {
       return { tabs: box('.custom-top-bar .poem-mode-tabs'), crow: box('.activity-entry-btn') };
     });
     await page.screenshot({ path: path.join(output, 'original.png') });
-    const originalOptions = ['全部诗歌', '只看关注', '随机刷新'];
+    const originalOptions = ['全部诗歌', '只看关注', '自己的诗', '随机刷新'];
+    await selectFilter('自己的诗', originalOptions, '全部诗歌');
+    await page.waitForFunction(() => getCurrentPages().at(-1).$vm.postList?.[0]?._id === 'mine');
+    assert.deepEqual(await page.$$eval('.poem-card .post-content', nodes => nodes.map(node => node.textContent.trim())),
+      ['溪水把云带回家'], '自己的诗只显示当前用户公开的原创诗歌');
+    await selectFilter('全部诗歌', originalOptions, '自己的诗');
+    await page.waitForFunction(() => getCurrentPages().at(-1).$vm.postList?.[0]?._id === 'original-0');
+    assert.equal(await page.$$eval('.poem-card', cards => cards.length), 3, '切回全部诗歌恢复原创列表');
+    console.log('PASS H5 own original poems, active filter and back to all');
     for (const batch of [1, 2]) {
       await selectFilter('随机刷新', originalOptions);
       await page.waitForFunction(expected => getCurrentPages().at(-1).$vm.postList?.[0]?._id === expected, {}, `original-random-${batch}-0`);

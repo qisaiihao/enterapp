@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { shallowRef } = require('vue');
 const { initPreContext, preJs } = require('@dcloudio/uni-cli-shared');
 const { load, deferred, drain, fakeTime } = require('./test-splash-startup.cjs');
 
@@ -29,8 +30,9 @@ function runtime(initial, options = {}) {
     setStorageSync: (key, value) => storage.set(key, value),
     navigateTo: ({ url }) => routes.push(url)
   };
-  const state = load('utils/app-state.js', { uni, getApp: () => app },
-    ['getAppState', 'getOpenid', 'setUserSession', 'clearUserSession', 'patchAppState']);
+  const state = load('utils/app-state.js', { uni, getApp: () => app, shallowRef, ...clock.globals },
+    ['getAppState', 'getActiveAccountId', 'setUserSession', 'clearUserSession', 'patchAppState',
+      'markLoginProcessStarted', 'waitForLoginReady']);
   function setUser(user) {
     storage.clear();
     state.clearUserSession();
@@ -75,7 +77,25 @@ function runtime(initial, options = {}) {
     $nextTick: fn => fn(),
     $emit(name, step) { this.step = name === 'turn' ? step : 0; }
   };
-  return { page, calls, routes, rendered, setUser, state, clock };
+  return { page, calls, routes, rendered, setUser, state, clock, storage };
+}
+
+async function testStartupAccount() {
+  const run = runtime(null);
+  run.storage.set('userInfo', a);
+  run.state.patchAppState({ openid: a._openid });
+  await run.page.start();
+  assert.equal(run.page.status, '请先登录', '仅有残留资料和运行时标识不能读取年报');
+  assert.deepEqual(run.calls, []);
+  run.state.markLoginProcessStarted();
+  const opening = run.page.start();
+  await drain();
+  assert.equal(run.page.status, '');
+  assert.deepEqual(run.calls, []);
+  run.setUser(b);
+  await opening;
+  assert.equal(run.page.report.nickname, 'b');
+  assert.deepEqual(run.calls.map(([name]) => name), [snapshot]);
 }
 
 async function testAndroidSlowFont() {
@@ -209,7 +229,7 @@ async function testLateResponses() {
 }
 
 (async () => {
-  for (const test of [testRestoredSession, testInvalidProfiles, testRetryAndGuest, testChangingSession, testLateResponses,
+  for (const test of [testStartupAccount, testRestoredSession, testInvalidProfiles, testRetryAndGuest, testChangingSession, testLateResponses,
     testAndroidSlowFont, testAndroidRequestTimeout]) {
     await test();
     console.log('PASS', test.name);

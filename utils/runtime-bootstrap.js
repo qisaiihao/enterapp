@@ -1,5 +1,5 @@
 import { setupCacheEventBridges } from '@/api-cache/events.js';
-import { getAppState, getOpenid, patchAppState } from '@/utils/app-state.js';
+import { getActiveAccountId, getAppState, getOpenid, patchAppState } from '@/utils/app-state.js';
 import { formatErrorForLog } from '@/utils/error-log.js';
 import { hasAcceptedPrivacyConsent } from '@/utils/privacyConsent.js';
 import { initWxCloud } from '@/utils/wxCloudInit.js';
@@ -14,7 +14,7 @@ const TIMEOUT_MS = 120000;
 const TCB_STORAGE_PREFIX = '__tcb_web_storage__:';
 
 let authReadyPromise = null;
-let openidReadyPromise = null;
+let openidRequest = null;
 let mpTcbWrapper = null;
 let sideEffectsReady = false;
 let appPlusAdapterRegistered = false;
@@ -656,7 +656,7 @@ function ensureMpTcb() {
 }
 
 function requireOpenid() {
-  const openid = getOpenid();
+  const openid = getActiveAccountId();
   if (openid) {
     return openid;
   }
@@ -704,7 +704,8 @@ function cacheOpenid(openid) {
 
 export async function ensureRuntimeOpenid(options = {}) {
   const existingOpenid = getOpenid();
-  if (existingOpenid && !options.force) {
+  const { _sessionVersion: version, isLoggedIn } = getAppState();
+  if (existingOpenid && (isLoggedIn || !options.force)) {
     return existingOpenid;
   }
 
@@ -718,25 +719,31 @@ export async function ensureRuntimeOpenid(options = {}) {
     return null;
   }
 
-  if (!openidReadyPromise || options.force) {
-    openidReadyPromise = (async () => {
+  if (!openidRequest || openidRequest.version !== version || options.force) {
+    const request = { version };
+    openidRequest = request;
+    request.promise = (async () => {
       try {
         await ensureTcbAuthenticated(instance);
+        if (openidRequest !== request || getAppState()._sessionVersion !== version) return getOpenid();
         const loginRes = await instance.callFunction({
           name: 'login',
           __skipOpenidGuard: true
         });
+        if (openidRequest !== request || getAppState()._sessionVersion !== version || getAppState().isLoggedIn) {
+          return getOpenid();
+        }
         return cacheOpenid(extractOpenidFromLoginResult(loginRes));
       } catch (error) {
         console.error(`[runtime-bootstrap] openid bootstrap failed: ${formatErrorForLog(error)}`);
         return null;
       } finally {
-        openidReadyPromise = null;
+        if (openidRequest === request) openidRequest = null;
       }
     })();
   }
 
-  return openidReadyPromise;
+  return openidRequest.promise;
 }
 
 export function ensureTcbReady() {

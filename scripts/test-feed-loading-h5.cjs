@@ -37,6 +37,11 @@ async function main() {
         database: () => ({ collection: () => ({ where: () => ({ get: async () => ({ data: [user] }) }) }) }),
         async callFunction({ name, data = {} }) {
           if (name === 'login') return { result: { openid: user._openid } };
+          if (name === 'getFollowingUsersWithUpdate') {
+            return { result: { success: true, users: Array.from({ length: 12 }, (_, i) => ({
+              _openid: 'poet' + i, nickName: '诗友' + i, avatarUrl: user.avatarUrl
+            })) } };
+          }
           if (name === 'getFollowingPosts') {
             state.calls.push('following');
             state.includeTotal = data.includeTotal;
@@ -128,6 +133,33 @@ async function main() {
     assert.equal(await page.evaluate(() => feedTest.calls.filter(k => k === 'following').length), 1);
     assert.deepEqual(errors, []);
     console.log('PASS H5: returning reader reuses the prefetched following page');
+
+    await page.waitForSelector('.avatar-list .avatar-item:nth-child(6)', { visible: true });
+    await page.waitForFunction(() => Math.abs(document.querySelector('#following-list-container')?.getBoundingClientRect().left) < 1);
+    const positions = await page.evaluate(() => {
+      const bar = document.querySelector('.avatar-bar-container');
+      const all = bar.querySelector('.back-item');
+      const self = bar.querySelector('.self-item');
+      const feed = document.querySelector('#following-list-container').closest('.uni-scroll-view');
+      const position = () => {
+        const { x, y } = all.getBoundingClientRect();
+        return { all: [x, y], selfX: self.getBoundingClientRect().x, postY: feed.querySelector('.post-item').getBoundingClientRect().y };
+      };
+      const before = position();
+      bar.querySelector('.avatar-list').closest('.uni-scroll-view').scrollLeft = 170;
+      feed.scrollTop = 160;
+      return { labels: [...bar.querySelectorAll('.avatar-name')].slice(0, 3).map(el => el.textContent), before, after: position() };
+    });
+    assert.deepEqual(positions.labels, ['全部', '我', '诗友0']);
+    assert.ok(positions.after.selfX < positions.before.selfX, '我应和关注头像一起横滑');
+    assert.ok(positions.after.postY < positions.before.postY, '帖子应能独立上下滚动');
+    assert.deepEqual(positions.after.all, positions.before.all, '横滑头像和上下翻帖时全部应固定不动');
+    await page.tap('.avatar-list .avatar-item:nth-child(5)');
+    await page.waitForSelector('.avatar-list .selected');
+    await page.tap('.avatar-bar-container .back-item');
+    await page.waitForSelector('.avatar-list .selected', { hidden: true });
+    assert.deepEqual(errors, []);
+    console.log('PASS H5: fixed following filter, scrollable avatars and return to all');
   } catch (error) {
     console.error(errors, await page.evaluate(() => ({ hash: location.hash, state: window.feedTest, text: document.body.innerText.slice(0, 110) })));
     throw error;

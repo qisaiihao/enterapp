@@ -1,6 +1,7 @@
 import fileUrlCache from '@/cache/core/file-url';
 import { emitAppBackgroundUpdated } from '@/utils/events.js';
-import { patchAppState, setUserSession } from '@/utils/app-state.js';
+import { setUserSession } from '@/utils/app-state.js';
+import { commitLoginSession } from '@/utils/accountCacheReset.js';
 
 const APP_BACKGROUND_STORAGE_KEY = 'appBackgroundUrlCache';
 
@@ -94,10 +95,11 @@ export async function syncAppBackgroundFromUserInfo(userInfo, { emit = false } =
     // 换链期间用户可能已更换背景或账号，旧链接不能再写入共享缓存和其他页面。
     const session = getAppInstance()?.globalData;
     const owner = session?.openid;
+    const version = session?._sessionVersion;
     const source = getRawAppBackgroundUrl(session?.userInfo);
     const resolvedUrl = await resolveAppBackgroundUrl(rawUrl);
     const latest = getAppInstance()?.globalData;
-    if (latest?.openid !== owner || getRawAppBackgroundUrl(latest?.userInfo) !== source) {
+    if (latest?._sessionVersion !== version || latest?.openid !== owner || getRawAppBackgroundUrl(latest?.userInfo) !== source) {
         return { url: '', mode: '' };
     }
     setCachedAppBackgroundUrl(resolvedUrl);
@@ -115,25 +117,20 @@ export async function syncAppBackgroundFromUserInfo(userInfo, { emit = false } =
     };
 }
 
-export async function applyUserInfoWithAppBackground(userInfo, { emit = true, writeStorage = true, writeGlobal = true } = {}) {
+function normalizeUserInfo(userInfo) {
     const normalizedUserInfo = cloneUserInfo(userInfo);
     if (normalizedUserInfo) {
         normalizedUserInfo.appBackgroundUrl = getRawAppBackgroundUrl(normalizedUserInfo);
         normalizedUserInfo.appBackgroundMode = getRawAppBackgroundMode(normalizedUserInfo);
     }
+    return normalizedUserInfo;
+}
 
+export async function applyUserInfoWithAppBackground(userInfo, { emit = true, writeStorage = true, writeGlobal = true } = {}) {
+    const normalizedUserInfo = normalizeUserInfo(userInfo);
     if (writeGlobal) {
-        if (normalizedUserInfo) {
-            setUserSession(normalizedUserInfo, normalizedUserInfo._openid || normalizedUserInfo.openid || null);
-        } else {
-            patchAppState({
-                userInfo: null,
-                isLoggedIn: false
-            });
-        }
-    }
-
-    if (writeStorage) {
+        setUserSession(normalizedUserInfo, null, { writeStorage });
+    } else if (writeStorage) {
         try {
             if (normalizedUserInfo) {
                 uni.setStorageSync('userInfo', normalizedUserInfo);
@@ -141,14 +138,6 @@ export async function applyUserInfoWithAppBackground(userInfo, { emit = true, wr
                 uni.removeStorageSync('userInfo');
             }
         } catch (_) {}
-    }
-
-    if (!normalizedUserInfo) {
-        setCachedAppBackgroundUrl('');
-        if (emit) {
-            emitAppBackgroundUpdated({ url: '', rawUrl: '', mode: '', cleared: true });
-        }
-        return null;
     }
 
     await syncAppBackgroundFromUserInfo(normalizedUserInfo, { emit });
@@ -164,34 +153,19 @@ export async function applyAuthenticatedUserSession(
         writeGlobal = true
     } = {}
 ) {
-    const normalizedUserInfo = await applyUserInfoWithAppBackground(userInfo, {
-        emit,
-        writeStorage,
-        writeGlobal
-    });
-
-    const resolvedOpenid =
-        openid ||
-        (normalizedUserInfo && (normalizedUserInfo._openid || normalizedUserInfo.openid)) ||
-        '';
-
+    const normalizedUserInfo = normalizeUserInfo(userInfo);
+    let resolvedOpenid = normalizedUserInfo?._openid || normalizedUserInfo?.openid || openid || '';
+    // 背景图换链可能比退出、切换账号更晚完成，会话必须在换链前一次写入。
     if (writeGlobal) {
-        setUserSession(normalizedUserInfo, resolvedOpenid || null);
-        patchAppState({
-            _loginProcessStarted: true,
-            _loginProcessCompleted: true,
-            isLoggedIn: !!normalizedUserInfo
-        });
-    }
-
-    try {
-        if (resolvedOpenid) {
+        resolvedOpenid = commitLoginSession(normalizedUserInfo, resolvedOpenid, { writeStorage });
+    } else if (writeStorage && normalizedUserInfo && resolvedOpenid) {
+        try {
+            uni.setStorageSync('userInfo', normalizedUserInfo);
             uni.setStorageSync('userOpenId', resolvedOpenid);
-        } else {
-            uni.removeStorageSync('userOpenId');
-        }
-    } catch (_) {}
-
+            uni.removeStorageSync('openid');
+        } catch (_) {}
+    }
+    await syncAppBackgroundFromUserInfo(normalizedUserInfo, { emit });
     return {
         userInfo: normalizedUserInfo,
         openid: resolvedOpenid

@@ -1,26 +1,40 @@
 <template>
     <view class="avatar-bar-container">
-        <scroll-view 
-            class="avatar-scroll" 
-            scroll-x 
-            :scroll-left="scrollLeft"
-            :show-scrollbar="false"
-            @touchstart.stop="onTouchStart"
-            @touchmove.stop="onTouchMove"
-            @touchend.stop="onTouchEnd"
-        >
+        <view v-if="mode === 'index'" class="avatar-item back-item" @tap="onBackClick">
+            <view class="avatar-wrapper back-wrapper">
+                <image class="back-icon" src="/static/images/newicons/back.png" mode="aspectFit" />
+            </view>
+            <text class="avatar-name">全部</text>
+        </view>
+        <scroll-view class="avatar-scroll" scroll-x :show-scrollbar="false">
             <view class="avatar-list">
-                <!-- 返回按钮 -->
-                <view class="avatar-item back-item" @tap="onBackClick">
+                <view
+                    v-if="selfUser"
+                    class="avatar-item self-item"
+                    :class="{ selected: selectedUserId === selfUser._openid }"
+                    @tap="selectUser(selfUser._openid)"
+                >
+                    <view class="avatar-wrapper">
+                        <image
+                            class="avatar-image"
+                            :src="mediaSrc(resolveAvatar(selfUser), 'avatar')"
+                            mode="aspectFill"
+                            @load="mediaReady(resolveAvatar(selfUser))"
+                            @error="mediaError(resolveAvatar(selfUser))"
+                        />
+                    </view>
+                    <text class="avatar-name" :class="{ 'name-selected': selectedUserId === selfUser._openid }">我</text>
+                </view>
+                <view v-if="mode === 'poem-square'" class="avatar-item poem-back-item" @tap="onBackClick">
                     <view class="avatar-wrapper back-wrapper">
                         <image class="back-icon" src="/static/images/newicons/back.png" mode="aspectFit" />
                     </view>
-                    <text class="avatar-name">{{ backButtonText }}</text>
+                    <text class="avatar-name">{{ selectedUserId ? '全部关注' : '所有诗歌' }}</text>
                 </view>
 
                 <!-- 用户头像列表 -->
                 <view 
-                    v-for="user in users" 
+                    v-for="user in visibleUsers"
                     :key="user._openid"
                     class="avatar-item"
                     :class="{ selected: selectedUserId === user._openid }"
@@ -53,6 +67,10 @@ export default {
     name: 'FollowingAvatarBar',
     emits: ['select-user', 'back'],
     props: {
+        selfUser: {
+            type: Object,
+            default: null
+        },
         // 当前选中的用户ID，null表示全部
         selectedUserId: {
             type: String,
@@ -68,32 +86,13 @@ export default {
         return {
             users: [],
             isLoading: false,
-            scrollLeft: 0,
             defaultAvatar: '/static/images/avatar.png'
         };
     },
     computed: {
-        // 动态返回按钮文字
-        backButtonText() {
-            if (this.mode === 'index') {
-                // Index 页面两级筛选
-                if (this.selectedUserId) {
-                    // 第二级：特定用户，显示"全部"，点击回到第一级（所有关注用户）
-                    return '全部';
-                } else {
-                    // 第一级：所有关注用户，这里不应该显示返回按钮，但保险起见返回"全部"
-                    return '全部';
-                }
-            } else {
-                // Poem-square 页面三级筛选
-                if (this.selectedUserId) {
-                    // 第三级：选中了特定用户，显示"全部关注"，点击回到第二级（所有关注用户）
-                    return '全部关注';
-                } else {
-                    // 第二级：显示所有关注用户，显示"所有诗歌"，点击回到第一级（所有诗歌包括未关注）
-                    return '所有诗歌';
-                }
-            }
+        visibleUsers() {
+            if (!this.selfUser) return this.users;
+            return this.users.filter(user => user._openid !== this.selfUser._openid);
         }
     },
     mounted() {
@@ -134,26 +133,12 @@ export default {
             this.loadUsers(true);
         },
 
-        // 返回按钮点击（兼容两种筛选逻辑）
+        // 先取消作者筛选，未选作者时由页面处理返回。
         onBackClick() {
-            if (this.mode === 'index') {
-                // Index 页面两级筛选逻辑
-                if (this.selectedUserId) {
-                    // 第二级 → 第一级：从特定用户回到所有关注用户
-                    this.$emit('select-user', null);
-                } else {
-                    // 第一级：在 index 页面，这种情况不应该发生，但为了兼容，触发 back 事件
-                    this.$emit('back');
-                }
+            if (this.selectedUserId) {
+                this.$emit('select-user', null);
             } else {
-                // Poem-square 页面三级筛选逻辑
-                if (this.selectedUserId) {
-                    // 第三级 → 第二级：从特定用户回到所有关注用户
-                    this.$emit('select-user', null);
-                } else {
-                    // 第二级 → 第一级：从关注用户回到所有诗歌（包括未关注）
-                    this.$emit('back');
-                }
+                this.$emit('back');
             }
         },
 
@@ -176,26 +161,29 @@ export default {
         // 头像加载失败
         onAvatarError(user) {
             user.avatarUrl = this.defaultAvatar;
-        },
-
-        // 触摸事件（阻止冒泡到父级swiper）
-        onTouchStart() {},
-        onTouchMove() {},
-        onTouchEnd() {}
+        }
     }
 };
 </script>
 
 <style scoped>
 .avatar-bar-container {
+    display: flex;
+    align-items: flex-start;
     background-color: var(--app-page-bg, #fff);
     padding: 20rpx 0 28rpx 0;
     margin-bottom: 24rpx;
     border-bottom: var(--app-surface-border-line, 1rpx solid #f0f0f0);
 }
 
+.back-item {
+    margin-left: 32rpx;
+}
+
 .avatar-scroll {
-    width: 100%;
+    flex: 1;
+    width: 0;
+    min-width: 0;
     white-space: nowrap;
 }
 

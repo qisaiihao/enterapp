@@ -1,6 +1,7 @@
 import { submitComment, deleteComment } from '@/api-cache/comment.js';
 import { getOpenid } from '@/utils/app-state.js';
-import { getCurrentUser, requireLogin } from '@/utils/authHelper.js';
+import { getCurrentUser, checkLoginOrPrompt } from '@/utils/authHelper.js';
+import { getCurrentUserId } from '@/utils/auth.js';
 import { emitCommentCountChanged } from '@/utils/events.js';
 import { findComment, processComments, validateCommentInput } from '@/utils/commentUtils.js';
 
@@ -227,10 +228,10 @@ export default {
     }
   },
   methods: {
-    onSubmitComment() {
+    async onSubmitComment() {
       if (this.isSubmitDisabled) return;
-      const user = getOpenid();
-      if (!user) return requireLogin({ content: '评论需要登录，请先登录' });
+      if (!getCurrentUserId() && !await checkLoginOrPrompt({ content: '评论需要登录，请先登录' })) return;
+      const user = getCurrentUserId();
       const validation = validateCommentInput(this.newComment.trim(), this.commentImages);
       if (!validation.isValid) return uni.showToast({ title: validation.message, icon: 'none' });
       const previous = this._detailLoad?.restoredDraft;
@@ -259,7 +260,7 @@ export default {
 
     sendCommentDraft(draft, retry = false) {
       const load = this._detailLoad;
-      if (!current(this, load) || draft.user !== getOpenid()) return;
+      if (!current(this, load) || !draft.user || draft.user !== getCurrentUserId()) return;
       const parent = draft.parentId && this.comments.find(item => item._id === draft.parentId);
       if (draft.parentId && (!parent || parent.pending || parent.deleting)) {
         if (retry && !parent && !this.isInputExpanded && !this.newComment && !this.commentImages.length) {

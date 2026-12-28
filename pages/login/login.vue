@@ -214,9 +214,9 @@ import AppMotion from '@/components/overlay/AppMotion.vue';
 import AppDialog from '@/components/overlay/AppDialog.vue';
 // pages/login/login.js
 import { cloudCall } from '@/utils/cloudCall.js';
-import { resetAllCachesOnAccountChange } from '@/utils/accountCacheReset.js';
+import { commitLoginSession } from '@/utils/accountCacheReset.js';
 import { applyAuthenticatedUserSession } from '@/utils/appBackground.js';
-import { getAppState, getOpenid, patchAppState, setUserSession } from '@/utils/app-state.js';
+import { getActiveAccountId, getAppState, setUserSession, waitForLoginReady } from '@/utils/app-state.js';
 import { isCurrentUserAdmin } from '@/utils/admin.js';
 import { ensureRuntimeOpenid } from '@/utils/runtime-bootstrap.js';
 import { needsProfileSetup } from '@/utils/profileSetup.js';
@@ -306,17 +306,10 @@ export default {
             // #endif
         }
     },
-    onLoad: function () {
-        console.log('🔍 [登录页面] 页面加载');
-
-        // 检查是否需要重新初始化openid
-        this.checkAndInitializeOpenid();
-
-        // 如果本地已有登录信息，自动设置全局并跳转，避免重复登录
-        this.tryAutoRedirect();
-
-        // 处理 GitHub 回调（新的云函数直接处理模式）
-        this.handleGitHubRedirectCallback();
+    async onLoad() {
+        // 第三方回调有自己的跳转和绑定流程，不能再按历史登录状态跳转。
+        if (await this.handleGitHubRedirectCallback() || this.loginPageUnloaded) return;
+        await this.tryAutoRedirect();
     },
     onShow() {
         this.refreshLoginSmsCountdown();
@@ -417,24 +410,8 @@ export default {
                 this.isLogging = false;
             }
         },
-        applyUserSession(userInfo, openid, extraState = {}) {
-            const previousOpenid = getOpenid();
-            const resolvedOpenid = openid || (userInfo && (userInfo._openid || userInfo.openid)) || null;
-            setUserSession(userInfo, resolvedOpenid);
-            patchAppState(Object.assign({
-                _loginProcessStarted: true,
-                _loginProcessCompleted: true
-            }, extraState));
-            if (userInfo) {
-                uni.setStorageSync('userInfo', userInfo);
-            }
-            if (resolvedOpenid) {
-                uni.setStorageSync('userOpenId', resolvedOpenid);
-            }
-            if (resolvedOpenid && previousOpenid !== resolvedOpenid) {
-                resetAllCachesOnAccountChange({ newOpenId: resolvedOpenid }).catch(() => {});
-            }
-            return resolvedOpenid;
+        applyUserSession(userInfo, openid) {
+            return commitLoginSession(userInfo, openid);
         },
         updateStoredUserInfo(patch) {
             const state = getAppState();
@@ -443,7 +420,6 @@ export default {
             }
             const nextUserInfo = Object.assign({}, state.userInfo, patch);
             setUserSession(nextUserInfo, state.openid);
-            uni.setStorageSync('userInfo', nextUserInfo);
             return nextUserInfo;
         },
         // 微信授权登录
@@ -451,6 +427,7 @@ export default {
             // #ifdef MP-WEIXIN
             if (this.isLogging) return;
             
+            this._skipAutoRedirect = true;
             this.isLogging = true;
             uni.showLoading({
                 title: '登录中...',
@@ -590,6 +567,25 @@ export default {
             }
         },
 
+        // #ifdef H5
+        async finishGitHubLogin(result) {
+            if (this.loginPageUnloaded) return;
+            const { openid } = await applyAuthenticatedUserSession(result.user);
+            if (this.loginPageUnloaded || getActiveAccountId() !== openid) return;
+            if (result.needPhoneBinding) {
+                this.showBindPhoneModal = true;
+                return;
+            }
+            uni.showToast({ title: '登录成功', icon: 'success', duration: 2000 });
+            clearTimeout(this._wechatNavigationTimer);
+            this._wechatNavigationTimer = setTimeout(() => {
+                if (!this.loginPageUnloaded && getActiveAccountId() === openid) {
+                    uni.switchTab({ url: '/pages/poem-square/poem-square' });
+                }
+            }, 1500);
+        },
+        // #endif
+
         // 处理 GitHub 回调（云函数直接处理并重定向回来的模式）
         async handleGitHubRedirectCallback() {
             // #ifdef H5
@@ -611,30 +607,8 @@ export default {
                     const result = JSON.parse(decodeURIComponent(loginDataStr));
 
                     if (result.user) {
-                        // 更新全局数据
-                        await applyAuthenticatedUserSession(result.user, {
-                            openid: result.user && (result.user._openid || result.user.openid)
-                        });
-
-                        // 缓存用户信息
-
-                        if (result.needPhoneBinding) {
-                            // 需要绑定手机号
-                            this.showBindPhoneModal = true;
-                        } else {
-                            // 直接跳转到主页
-                            uni.showToast({
-                                title: '登录成功',
-                                icon: 'success',
-                                duration: 2000
-                            });
-
-                            setTimeout(() => {
-                                uni.switchTab({
-                                    url: '/pages/poem-square/poem-square'
-                                });
-                            }, 1500);
-                        }
+                        await this.finishGitHubLogin(result);
+                        return true;
                     } else {
                         throw new Error('用户信息缺失');
                     }
@@ -704,30 +678,7 @@ export default {
                     });
 
                     if (result.success) {
-                        // 更新全局数据
-                        await applyAuthenticatedUserSession(result.user, {
-                            openid: result.user && (result.user._openid || result.user.openid)
-                        });
-
-                        // 缓存用户信息
-
-                        if (result.needPhoneBinding) {
-                            // 需要绑定手机号
-                            this.showBindPhoneModal = true;
-                        } else {
-                            // 直接跳转到主页
-                            uni.showToast({
-                                title: '登录成功',
-                                icon: 'success',
-                                duration: 2000
-                            });
-
-                            setTimeout(() => {
-                                uni.switchTab({
-                                    url: '/pages/poem-square/poem-square'
-                                });
-                            }, 1500);
-                        }
+                        await this.finishGitHubLogin(result);
                     } else {
                         throw new Error(result.message || 'GitHub 登录失败');
                     }
@@ -745,56 +696,24 @@ export default {
             // #endif
         },
 
-        // 已有本地登录信息则自动跳转
+        // 由启动流程统一恢复会话，避免登录页把旧缓存或匿名 openid 重新写成已登录。
         tryAutoRedirect: async function () {
             try {
-                const cachedUserInfo = uni.getStorageSync('userInfo');
-                const cachedOpenId = uni.getStorageSync('userOpenId');
-                if (cachedUserInfo && (cachedUserInfo._openid || cachedOpenId)) {
-                    this.applyUserSession(cachedUserInfo, cachedUserInfo._openid || cachedOpenId, {
-                        isLoggedIn: true
-                    });
-                    if (needsProfileSetup(cachedUserInfo)) {
-                        console.log('🔍 [登录页面] 微信账号尚未完善资料，进入资料填写');
-                        uni.reLaunch({ url: '/pages-user/profile-setup/profile-setup' });
-                        return;
-                    }
-                    console.log('✅ [登录页面] 检测到已登录用户，自动跳转');
+                await waitForLoginReady();
+                if (this.loginPageUnloaded || this._skipAutoRedirect) return;
+                const { userInfo, openid } = getAppState();
+                if (!userInfo || !getActiveAccountId()) {
+                    if (!openid) await ensureRuntimeOpenid();
+                    return;
+                }
+                if (needsProfileSetup(userInfo)) {
+                    uni.reLaunch({ url: '/pages-user/profile-setup/profile-setup' });
+                } else {
                     uni.switchTab({ url: '/pages/poem-square/poem-square' });
                 }
             } catch (e) {
                 console.log('⚠️ [登录页面] 自动跳转检查失败(忽略)：', e);
             }
-        },
-        // 检查并初始化openid
-        checkAndInitializeOpenid: function () {
-            console.log('🔍 [登录页面] 检查openid状态');
-            
-            const openid = getOpenid();
-            
-            if (!openid) {
-                console.log('⚠️ [登录页面] 未检测到openid，尝试重新初始化');
-                this.initializeAnonymousOpenid();
-            } else {
-                console.log('✅ [登录页面] openid已存在:', openid);
-            }
-        },
-
-        // 初始化匿名openid
-        initializeAnonymousOpenid: function () {
-            console.log('🔄 [登录页面] 初始化匿名openid');
-
-            ensureRuntimeOpenid({ force: true }).then((openid) => {
-                if (openid) {
-                    patchAppState({ openid });
-                    console.log('✅ [登录页面] 匿名openid已设置:', openid);
-                    uni.setStorageSync('userOpenId', openid);
-                } else {
-                    console.error('❌ [登录页面] 无法获取匿名openid');
-                }
-            }).catch((error) => {
-                console.error('❌ [登录页面] 匿名openid初始化失败:', error);
-            });
         },
 
         // 统一云函数调用方法
@@ -816,6 +735,7 @@ export default {
                 return;
             }
 
+            this._skipAutoRedirect = true;
             this.isLogging = true;
             uni.showLoading({
                 title: '登录中...',
@@ -853,6 +773,7 @@ export default {
 
         goToRegister() {
             // 跳转到注册页面（原有的注册页面）
+            this._skipAutoRedirect = true;
             uni.navigateTo({
                 url: '/pages/register/register'
             });
@@ -861,6 +782,7 @@ export default {
         // 取消登录（从登录页返回）
         handleLogout() {
             // 直接返回上一页，不需要确认和清除数据
+            this._skipAutoRedirect = true;
             const pages = getCurrentPages();
             if (pages.length > 1) {
                 // 有上一页，返回上一页
@@ -994,9 +916,7 @@ export default {
                 }
                 // #endif
 
-                this.applyUserSession(result.userInfo, result.openid, {
-                    isLoggedIn: true
-                });
+                const owner = this.applyUserSession(result.userInfo, result.openid);
                 // 手动登录不会重走 App 启动流程。复用身份缓存和进行中的请求，不阻塞跳转。
                 isCurrentUserAdmin();
 
@@ -1007,7 +927,7 @@ export default {
                     this.loginSmsCode = '';
                     clearTimeout(this._wechatNavigationTimer);
                     this._wechatNavigationTimer = setTimeout(() => {
-                        if (!this.loginPageUnloaded) {
+                        if (!this.loginPageUnloaded && getActiveAccountId() === owner) {
                             uni.reLaunch({ url: '/pages-user/profile-setup/profile-setup' });
                         }
                     }, 300);
@@ -1037,7 +957,9 @@ export default {
                     this.loginSmsCode = '';
                     clearTimeout(this._wechatNavigationTimer);
                     this._wechatNavigationTimer = setTimeout(() => {
-                        if (!this.loginPageUnloaded) uni.switchTab({ url: '/pages/poem-square/poem-square' });
+                        if (!this.loginPageUnloaded && getActiveAccountId() === owner) {
+                            uni.switchTab({ url: '/pages/poem-square/poem-square' });
+                        }
                     }, 1500);
                 // #ifndef MP-WEIXIN
                 }
@@ -1059,6 +981,8 @@ export default {
                 return;
             }
 
+            const owner = getActiveAccountId();
+            if (!owner) return;
             this.isBindingPhone = true;
             uni.showLoading({
                 title: '绑定中...',
@@ -1080,20 +1004,15 @@ export default {
                     }
                 });
 
+                if (this.loginPageUnloaded || getActiveAccountId() !== owner) return;
                 if (verifyRes.result && verifyRes.result.success === true) {
-                    // 验证成功，更新用户手机号
-                    const userOpenid = getOpenid();
-
-                    if (!userOpenid) {
-                        throw new Error('未获取到用户标识');
-                    }
-
                     // 调用腾讯云函数更新用户信息
                     const updateRes = await this.callCloudFunction('updateUser', {
                         phoneNumber: this.smsPhoneNumber,
                         isPhoneVerified: true
                     });
 
+                    if (this.loginPageUnloaded || getActiveAccountId() !== owner) return;
                     if (updateRes.result && updateRes.result.success) {
                         // 更新本地用户信息
                         this.updateStoredUserInfo({

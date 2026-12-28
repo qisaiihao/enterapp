@@ -126,7 +126,7 @@ function component(file) {
     colorPalettes: [], poemLines: [], tagCategories: [], module: { exports: {} },
     attachPoemDisplayFields: post => post,
     getRecentActivities: () => Promise.resolve({ activities: [] }),
-    getOpenid: () => 'test-user',
+    getActiveAccountId: () => 'test-user',
     contentAudit: data => requestPost(data),
     updatePostContent: (id, { data }) => requestPost(data, id),
     getMountainPoems: async () => [{ author: '已知作者' }],

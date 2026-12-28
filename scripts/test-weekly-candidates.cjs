@@ -11,7 +11,8 @@ async function identity() {
   const storage = new Map();
   const ctx = {
     console, shallowRef, module: { exports: {} },
-    getApp: () => ({ globalData: { userInfo: { _openid: user } } }),
+    getAppState: () => ({ userInfo: { _openid: user } }),
+    getActiveAccountId: () => user, waitForLoginReady: async () => {},
     uni: {
       getStorageSync: key => storage.get(key),
       setStorageSync: (key, value) => storage.set(key, value),

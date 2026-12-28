@@ -1,5 +1,6 @@
 import followCache from '@/cache/stores/follow.js';
-import { getOpenid } from '@/utils/app-state.js';
+import { getActiveAccountId } from '@/utils/app-state.js';
+import { checkLoginOrPrompt } from '@/utils/authHelper.js';
 
 function target(vm) {
   return vm.targetUserId || (!vm.post?.isAnonymous && vm.post?._openid);
@@ -9,7 +10,7 @@ function target(vm) {
 export default {
   onLoad() {
     this._onFollowChanged = change => {
-      if (change.userId === getOpenid()) this.applyFollowChange(change);
+      if (change.userId === getActiveAccountId()) this.applyFollowChange(change);
     };
     uni.$on('follow-changed', this._onFollowChanged);
   },
@@ -18,13 +19,13 @@ export default {
     this._onFollowChanged = null;
   },
   methods: {
-    changeFollow(targetUserId, before) {
-      const userId = getOpenid();
-      if (!userId) return uni.showToast({ title: '请先登录', icon: 'none' });
+    async changeFollow(targetUserId, before) {
+      if (!getActiveAccountId() && !await checkLoginOrPrompt({ content: '关注需要登录，请先登录' })) return;
+      const userId = getActiveAccountId();
       if (!targetUserId || targetUserId === userId || followCache.pendingStatus(userId, targetUserId)) return;
       const origin = getCurrentPages().slice(-1)[0];
       return followCache.toggleFollowStatus(userId, targetUserId, before, this).then(result => {
-        if (result === false && this._onFollowChanged && userId === getOpenid() && origin === getCurrentPages().slice(-1)[0]) {
+        if (result === false && this._onFollowChanged && userId === getActiveAccountId() && origin === getCurrentPages().slice(-1)[0]) {
           uni.showToast({ title: '操作失败，请重试', icon: 'none' });
         }
       });
@@ -64,13 +65,13 @@ export default {
     },
 
     async fetchFollowStatusWithCache(targetUserId) {
-      const viewer = getOpenid();
+      const viewer = getActiveAccountId();
       if (!targetUserId || !viewer) return;
       const token = ++this.followStatusToken;
       const state = followCache.pendingStatus(viewer, targetUserId) ||
         await followCache.getFollowStatus(viewer, targetUserId);
       if (!state || !this._onFollowChanged || token !== this.followStatusToken ||
-          getOpenid() !== viewer || target(this) !== targetUserId) return;
+          getActiveAccountId() !== viewer || target(this) !== targetUserId) return;
       this.setData({
         followPending: !!state.pending, isFollowing: state.isFollowing,
         isFollowedByAuthor: state.isFollowedByAuthor, isMutualFollow: state.isMutualFollow

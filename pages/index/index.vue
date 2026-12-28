@@ -6,7 +6,16 @@
         <view class="container" :class="{ 'container--wide-rail': hasLeftNavRail }">
             <page-tabs ref="pageTabs" :current-tab="currentTab" @tab-change="onTabChange"></page-tabs>
 
-            <view class="square-mode-container" :style="squareContainerStyle">
+            <view class="home-feed-container" :style="squareContainerStyle">
+                <!-- 头像栏独立于切页 swiper 和帖子列表，翻帖时仍可切回全部。 -->
+                <following-avatar-bar
+                    v-if="swiperCurrent === 1"
+                    ref="followingAvatarBar"
+                    :self-user="followingSelf"
+                    :selected-user-id="followingSelectedUserId"
+                    @select-user="onFollowingUserSelect"
+                    @back="onFollowingAvatarBarBack"
+                />
                 <swiper
                     class="page-swiper"
                     :current="swiperCurrent"
@@ -64,7 +73,8 @@
                             @touch-end="onTouchEnd"
                         >
                             <template #filter>
-                                <poem-outbox :active="feedVisible && swiperCurrent === 0" :post-ids="homeTopPostIds"
+                                <poem-outbox v-if="followingViewerId" :key="followingViewerId"
+                                    :active="feedVisible && swiperCurrent === 0" :post-ids="homeTopPostIds"
                                     @visibility-change="showingOutbox = $event" />
                             </template>
                         </feed-list>
@@ -72,6 +82,7 @@
 
                     <swiper-item>
                         <feed-list
+                            :key="showingOwnPoems ? 'following-self' : 'following-users'"
                             class="swiper-page"
                             :posts="followingPostList"
                             :preview-active="feedVisible && swiperCurrent === 1"
@@ -86,8 +97,8 @@
                             list-type="following"
                             :expanded="allPostsExpanded"
                             container-id="following-list-container"
-                            empty-text="关注的人还没有发帖"
-                            empty-subtext="去关注更多有趣的人吧！"
+                            :empty-text="showingOwnPoems ? '暂无公开的原创诗歌' : '关注的人还没有发帖'"
+                            :empty-subtext="showingOwnPoems ? '' : '去关注更多有趣的人吧！'"
                             end-text="--- 没有更多了呢 ---"
                             :scroll-enabled="!isSwiping"
                             :refresher-enabled="!isSwiping"
@@ -107,17 +118,7 @@
                             @touch-start="onTouchStart"
                             @touch-move="onTouchMove"
                             @touch-end="onTouchEnd"
-                        >
-                            <template #filter>
-                                <following-avatar-bar
-                                    v-if="swiperCurrent === 1"
-                                    ref="followingAvatarBar"
-                                    :selected-user-id="followingSelectedUserId"
-                                    @select-user="onFollowingUserSelect"
-                                    @back="onFollowingAvatarBarBack"
-                                />
-                            </template>
-                        </feed-list>
+                        />
                     </swiper-item>
 
                     <swiper-item>
@@ -255,6 +256,7 @@ import { getPostDetail } from '@/api-cache/post.js';
 import { isPublicPreview } from '@/api-cache/detail-preview.js';
 import { poemOutboxRows, dismissPoem } from '@/utils/poemOutbox.js';
 import { getFollowingPosts, invalidateFollowingPosts } from '@/api-cache/following.js';
+import { getOwnPoemPage } from '@/api-cache/own-poems.js';
 import { getDiscussionPosts, invalidateDiscussionPosts } from '@/api-cache/discussion.js';
 
 // 工具函数导入
@@ -270,9 +272,9 @@ import { previewImage } from '@/utils/imagePreview.js';
 import { processPostList, processPostListSync } from '@/utils/postProcessor.js';
 import postGalleryMixin from '@/mixins/postGallery.js';
 import { getShareAppMessageConfig, getShareTimelineConfig } from '@/utils/shareHelper.js';
-import { getOpenid } from '@/utils/app-state.js';
+import { getActiveAccountId, getOpenid } from '@/utils/app-state.js';
 import { getSystemInfoCompat } from '@/utils/system-info.js';
-import { isUserLoggedIn, requireLogin } from '@/utils/authHelper.js';
+import { getCurrentUser, isUserLoggedIn, requireLogin } from '@/utils/authHelper.js';
 
 // 常量定义
 const PAGE_SIZE = 10;
@@ -333,7 +335,6 @@ export default {
             page: 0,
             hasMore: true,
             isLoading: true,
-            openid: '',
             isRefreshing: false,
             isLoadingMore: false,
             swiperHeights: {},
@@ -398,6 +399,20 @@ export default {
         };
     },
     computed: {
+        followingViewerId() {
+            return getActiveAccountId();
+        },
+        followingSelf() {
+            const id = this.followingViewerId;
+            if (!id || this.swiperCurrent !== 1 || !this.feedVisible) return null;
+            const profile = getCurrentUser();
+            const profileId = profile?._openid || profile?.openid;
+            const avatarUrl = profileId && profileId !== id ? '' : profile?.avatarFileID || profile?.avatarUrl || '';
+            return { _openid: id, avatarUrl };
+        },
+        showingOwnPoems() {
+            return !!this.followingViewerId && this.followingSelectedUserId === this.followingViewerId;
+        },
         homeFeedPosts() {
             if (this.useRecommendFeed) return this.discoverPostList;
             if (!this.publishedPoems.length || this.showNormalPostsOnly || this.isRandomHomeOrder) return this.postList;
@@ -439,7 +454,7 @@ export default {
                 top: 'calc(var(--app-safe-area-top, 0px) + 220rpx)'
             };
         },
-        // 计算 square-mode-container 的样式
+        // 计算首页内容区的样式
         squareContainerStyle() {
             // #ifdef MP-WEIXIN
             return {
@@ -453,6 +468,15 @@ export default {
         }
     },
     watch: {
+        followingViewerId() {
+            this.resetFollowingFeed();
+            this.showingOutbox = false;
+            if (this.feedVisible) this.resumePublishedPoems();
+            else {
+                this._publishedReads = null;
+                this.publishedPoems = [];
+            }
+        },
         canShowPublishedPoems(visible) {
             if (visible && this._publishedDeferred) this.resumePublishedPoems();
         }
@@ -465,7 +489,6 @@ export default {
         });
         console.log('🚀 [onLoad] displayMode 设置为 square');
         this.pageLoadStartTime = Date.now();
-        this.initOpenid();
         this.waitForLoginThenInit();
         this.ensureGlobalEventBindings();
         console.log('🚀 [onLoad] 页面加载完成');
@@ -482,7 +505,6 @@ export default {
                 displayMode: 'square'
             });
             this.pageLoadStartTime = Date.now();
-            this.initOpenid();
             this.waitForLoginThenInit();
             this.ensureGlobalEventBindings();
         }
@@ -503,7 +525,7 @@ export default {
                 return;
             }
             const author = uni.getStorageSync('revealPoemOutbox');
-            if (author && author === getOpenid()) {
+            if (author && author === getActiveAccountId()) {
                 uni.removeStorageSync('revealPoemOutbox');
                 if (this.swiperCurrent !== 0) this.onTabChange('square');
                 this.homeFeedScrollTop = 0;
@@ -657,7 +679,7 @@ export default {
         },
 
         onPublishedPoem({ userId, postId } = {}) {
-            if (!postId || userId !== getOpenid() || !this.feedVisible) return;
+            if (!postId || userId !== getActiveAccountId() || !this.feedVisible) return;
             if (this.resumePublishedPoems()) uni.removeStorageSync('shouldRefreshIndex');
         },
 
@@ -665,6 +687,9 @@ export default {
             if (!isHidden || !postId) return;
             this.publishedPoems = this.publishedPoems.filter(post => post._id !== postId);
             this.postList = this.postList.filter(post => post._id !== postId);
+            if (this.showingOwnPoems) {
+                this.followingPostList = this.followingPostList.filter(post => post._id !== postId);
+            }
             const row = poemOutboxRows().find(item => item.postId === postId);
             if (row) {
                 this._publishedReads?.delete(row.id);
@@ -673,7 +698,7 @@ export default {
         },
 
         resumePublishedPoems() {
-            const user = getOpenid();
+            const user = getActiveAccountId();
             if (this._publishedUser !== user || !this._publishedReads) {
                 this._publishedUser = user;
                 this._publishedReads = new Map();
@@ -706,7 +731,7 @@ export default {
 
         async loadPublishedPoem(user, row, entry) {
             const { postId } = row;
-            const current = () => getOpenid() === user && this._publishedReads?.get(row.id) === entry;
+            const current = () => getActiveAccountId() === user && this._publishedReads?.get(row.id) === entry;
             let post;
             try {
                 const detail = await getPostDetail(postId, { silent: true, context: this });
@@ -1330,23 +1355,9 @@ export default {
             followCache.preloadFollowStatusFromPosts(posts, currentUserId);
         },
 
-        // 初始化 openid
-        initOpenid: function () {
-            const openid = getOpenid();
-            if (openid) {
-                this.setData({ openid });
-            } else {
-                // 从本地存储获取
-                const storedOpenid = uni.getStorageSync('openid') || uni.getStorageSync('userOpenId');
-                if (storedOpenid) {
-                    this.setData({ openid: storedOpenid });
-                }
-            }
-        },
-
-        // 获取当前用户ID
+        // Tab 常驻，点击时读取当前会话，避免使用首次进入广场时的账号。
         getCurrentUserId: function () {
-            return this.openid || uni.getStorageSync('openid') || uni.getStorageSync('userOpenId');
+            return getActiveAccountId();
         },
 
         // 新增：跳转到用户个人主页
@@ -1361,7 +1372,7 @@ export default {
                     userId: dataset.userId || dataset.userid || dataset.user || '',
                     authorName: dataset.authorName || '未知用户',
                     isAnonymous: dataset.isAnonymous || false,
-                    currentUserId: this.openid || this.getCurrentUserId()
+                    currentUserId: this.getCurrentUserId()
                 });
             } catch (err) {
                 console.error('【头像点击】处理失败:', err);
@@ -1699,7 +1710,7 @@ export default {
                 userId: data.userId,
                 authorName: data.authorName || '未知用户',
                 isAnonymous: data.isAnonymous || false,
-                currentUserId: this.openid || this.getCurrentUserId()
+                currentUserId: this.getCurrentUserId()
             });
         },
 
@@ -2152,8 +2163,10 @@ export default {
                 return;
             }
 
-            // 更新选中状态并重新加载帖子
+            // 切换时立即丢弃旧筛选的请求，避免它在 setData 回调前覆盖新列表。
+            const requestId = this._followingRequestId = (this._followingRequestId || 0) + 1;
             this.setData({
+                isRefreshing: false,
                 followingSelectedUserId: userId,
                 followingPostList: [],
                 followingPage: 0,
@@ -2162,33 +2175,13 @@ export default {
                 followingIsLoadingMore: false,
                 followingHasEverLoaded: false
             }, () => {
-                // 移除强制刷新参数，让缓存机制生效
-                this.loadFollowingPosts(null, false);
+                if (requestId === this._followingRequestId) this.loadFollowingPosts();
             });
         },
 
         // 关注头像栏返回按钮点击（取消用户筛选，回到全部）
         onFollowingAvatarBarBack: function () {
-            console.log('关注头像栏返回按钮点击');
-
-            // 如果已经是全部状态，不做处理
-            if (!this.followingSelectedUserId) {
-                return;
-            }
-
-            // 取消用户筛选
-            this.setData({
-                followingSelectedUserId: null,
-                followingPostList: [],
-                followingPage: 0,
-                followingHasMore: true,
-                followingIsLoading: false,
-                followingIsLoadingMore: false,
-                followingHasEverLoaded: false
-            }, () => {
-                // 移除强制刷新参数，让缓存机制生效
-                this.loadFollowingPosts(null, false);
-            });
+            this.onFollowingUserSelect(null);
         },
 
         // 加载关注页数据
@@ -2203,6 +2196,7 @@ export default {
                 followingSelectedUserId: null, followingPostList: [], followingHasEverLoaded: false
             });
             if (this.currentPage === 'following') {
+                this.isRefreshing = false;
                 this.$refs.followingAvatarBar?.refresh();
                 this.loadFollowingPosts();
             }
@@ -2231,21 +2225,27 @@ export default {
             const requestPage = this.followingPage;
             const startedAt = Date.now();
             let source;
-            getFollowingPosts({
-                page: requestPage,
-                onSource: value => { source = value; },
-                pageSize: PAGE_SIZE,
-                context: this,
-                forceRefresh: forceRefresh,
-                filterByUserId: this.followingSelectedUserId || undefined,
-                onBackgroundUpdate: ({ posts, hasMore }) => {
-                    if (requestId !== this._followingRequestId || requestPage !== 0 || this.followingPage !== 1) return;
-                    if (this.currentPage !== 'following' || this.swiperCurrent !== 1) return;
-                    const firstPage = processPostListSync(posts, { useCachedLikeStatus: true });
-                    this.setData({ followingPostList: firstPage, followingHasMore: hasMore });
-                    hydrateFeedImages(this, 'followingPostList', 0, firstPage.length);
-                }
-            }).then(async ({ posts, hasMore }) => {
+            const request = this.showingOwnPoems
+                ? getOwnPoemPage({
+                    page: requestPage, pageSize: PAGE_SIZE, context: this, forceRefresh,
+                    isCurrent: () => requestId === this._followingRequestId && this.showingOwnPoems
+                })
+                : getFollowingPosts({
+                    page: requestPage,
+                    onSource: value => { source = value; },
+                    pageSize: PAGE_SIZE,
+                    context: this,
+                    forceRefresh,
+                    filterByUserId: this.followingSelectedUserId || undefined,
+                    onBackgroundUpdate: ({ posts, hasMore }) => {
+                        if (requestId !== this._followingRequestId || requestPage !== 0 || this.followingPage !== 1) return;
+                        if (this.currentPage !== 'following' || this.swiperCurrent !== 1) return;
+                        const firstPage = processPostListSync(posts, { useCachedLikeStatus: true });
+                        this.setData({ followingPostList: firstPage, followingHasMore: hasMore });
+                        hydrateFeedImages(this, 'followingPostList', 0, firstPage.length);
+                    }
+                });
+            request.then(({ posts, hasMore, nextPage = requestPage + 1 }) => {
                 if (requestId !== this._followingRequestId) return;
                 if (posts && posts.length > 0) {
                     // 使用统一处理函数，优先使用本地缓存中的点赞状态
@@ -2259,7 +2259,7 @@ export default {
 
                     this.setData({
                         followingPostList: newList,
-                        followingPage: this.followingPage + 1,
+                        followingPage: nextPage,
                         followingHasMore: hasMore,
                         followingIsLoading: false,
                         followingIsLoadingMore: false,
@@ -2293,10 +2293,10 @@ export default {
                         followingIsLoadingMore: false,
                         ...(this.followingPage === 0 ? { followingPostList: [] } : {}),
                         followingHasMore: hasMore,
-                        followingPage: this.followingPage + 1,
+                        followingPage: nextPage,
                         followingHasEverLoaded: true
                     });
-                    if (isInitialLoad) {
+                    if (isInitialLoad && !this.showingOwnPoems) {
                         uni.showToast({
                             title: '暂无关注的人发帖',
                             icon: 'none'
@@ -2334,14 +2334,14 @@ export default {
                 console.warn('清理关注页缓存失败:', e);
             }
 
-            // 刷新时重置用户筛选，回到全部状态
+            // 查看自己的诗歌时，下拉刷新仍停留在“我”。
             this.setData({
                 followingPostList: [],
                 followingPage: 0,
                 followingHasMore: true,
                 followingIsLoading: false,
                 followingIsLoadingMore: false,
-                followingSelectedUserId: null
+                followingSelectedUserId: this.showingOwnPoems ? this.followingSelectedUserId : null
             });
 
             // 刷新头像栏
@@ -2519,8 +2519,9 @@ export default {
     display: block;
 }
 
-.square-mode-container {
-    display: block;
+.home-feed-container {
+    display: flex;
+    flex-direction: column;
     height: 100%;
     overflow: hidden;
     position: relative;
@@ -2788,20 +2789,8 @@ export default {
 }
 
 .page-swiper {
-    /* #ifdef APP-PLUS || APP-HARMONY */
-    /* 与 .container 的 padding 保持一致：顶部 top-bar+tabs+安全区，底部 TabBar+安全区 */
-    height: calc(100vh - 208rpx - var(--safe-area-inset-top, env(safe-area-inset-top, 44px)) - 140rpx - env(safe-area-inset-bottom, 0px));
-    height: calc(100vh - 208rpx - var(--safe-area-inset-top, env(safe-area-inset-top, 44px)) - 140rpx - constant(safe-area-inset-bottom));
-    height: calc(100vh - 208rpx - var(--safe-area-inset-top, env(safe-area-inset-top, 44px)) - 140rpx - var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
-    /* #endif */
-    /* #ifdef H5 */
-    height: calc(100vh - 208rpx - var(--safe-area-inset-top, env(safe-area-inset-top, 0px)) - 140rpx - env(safe-area-inset-bottom, 0px));
-    height: calc(100vh - 208rpx - var(--safe-area-inset-top, env(safe-area-inset-top, 0px)) - 140rpx - constant(safe-area-inset-bottom));
-    height: calc(100vh - 208rpx - var(--safe-area-inset-top, env(safe-area-inset-top, 0px)) - 140rpx - var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
-    /* #endif */
-    /* #ifdef MP-WEIXIN */
-    height: 100%; /* 小程序端：使用父容器的高度 */
-    /* #endif */
+    flex: 1;
+    min-height: 0;
     width: 100%;
     overflow: hidden;
     overscroll-behavior: none;
@@ -2848,10 +2837,6 @@ export default {
     padding-bottom: var(--app-safe-area-bottom, 0px) !important;
     padding-left: var(--app-nav-rail-width, 0px) !important;
     padding-right: var(--app-safe-area-right, 0px) !important;
-}
-
-.container--wide-rail .page-swiper {
-    height: 100% !important;
 }
 
 .container--wide-rail .home-filter-layer {

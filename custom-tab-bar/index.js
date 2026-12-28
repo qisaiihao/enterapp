@@ -98,6 +98,9 @@ Component({
     // 一次提交背景、图标和选中项，避免新 Tab 先画出白底或错误选中态。
     this.syncPresentation();
   },
+  detached() {
+    this._profileTapVersion = null;
+  },
   
   pageLifetimes: {
     show() {
@@ -190,7 +193,7 @@ Component({
       }
     },
     
-    switchTab(e) {
+    async switchTab(e) {
       const data = e.currentTarget.dataset;
       const url = data.path;
       const index = normalizeTabIndex(data.index);
@@ -202,14 +205,26 @@ Component({
         return;
       }
       if (this._switchingTab) return;
+      const tap = (this._profileTapVersion || 0) + 1;
+      this._profileTapVersion = tap;
       console.log('点击 index:', index, 'url:', url);
       
       // 【小程序审核优化】点击"我"时检查登录状态
       if (index === 3) { // "我"的索引是3
         const app = getApp();
-        const isLoggedIn = app && app.globalData && app.globalData.isLoggedIn;
-        
-        if (!isLoggedIn) {
+        let state = app && app.globalData;
+        if (state && !state.isLoggedIn && state._loginProcessStarted && !state._loginProcessCompleted) {
+          // 原生 Tab 不经过 Vue 编译，复用 App 暴露的同一份启动任务。
+          const origin = getCurrentPages().slice(-1)[0];
+          await app.waitForLoginReady();
+          if (this._profileTapVersion !== tap || getCurrentPages().slice(-1)[0] !== origin) return;
+          state = getApp().globalData;
+          if (!state.isLoggedIn && state._loginProcessStarted && !state._loginProcessCompleted) {
+            wx.showToast({ title: '正在恢复登录状态，请稍后再试', icon: 'none' });
+            return;
+          }
+        }
+        if (!state || !state.isLoggedIn) {
           console.log('⚠️ [TabBar] 用户未登录，提示登录');
           wx.showModal({
             title: '需要登录',

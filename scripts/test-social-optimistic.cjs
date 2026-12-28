@@ -21,7 +21,7 @@ const followCache = load('cache/stores/follow.js', {
     return task.promise;
   }
 });
-const interaction = load('mixins/followInteraction.js', { uni, getOpenid, followCache, getCurrentPages: () => ['detail'] });
+const interaction = load('mixins/followInteraction.js', { uni, getActiveAccountId: getOpenid, followCache, getCurrentPages: () => ['detail'] });
 function mount(options) {
   const page = { ...interaction.methods,
     showFollowButton: true, isFollowing: false, isFollowedByAuthor: true, isMutualFollow: false,
@@ -111,7 +111,7 @@ async function follow() {
 }
 
 async function favorite() {
-  const state = load('cache/favorites.js', { cacheManager, getOpenid }, [
+  const state = load('cache/favorites.js', { cacheManager, getOpenid, getActiveAccountId: getOpenid }, [
     'captureFavoriteSession', 'knownFavoriteIds', 'rememberFavoriteRows', 'invalidateFavoriteCaches'
   ]);
   const { beginFavoriteChange, visibleFavoriteRows, favoriteActive } = load('utils/favoriteInteraction.js',

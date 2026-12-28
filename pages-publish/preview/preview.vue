@@ -351,17 +351,15 @@
 
           <view v-if="showPoemVisibility" class="poem-visibility">
             <radio-group aria-label="作品可见范围" @change="selectPoemVisibility($event.detail.value)">
-              <label v-for="option in poemVisibilityOptions" :key="option.value" class="poem-visibility-option" :class="{ 'is-disabled': option.value === 'society' && !canSelectSocietyVisibility }">
-                <radio class="poem-visibility-radio" :value="option.value" :checked="visibilitySelection.mode === option.value" :disabled="option.value === 'society' && !canSelectSocietyVisibility" />
+              <label v-for="option in poemVisibilityOptions" :key="option.value" class="poem-visibility-option">
+                <radio class="poem-visibility-radio" :value="option.value" :checked="visibilitySelection.mode === option.value" />
                 <view class="poem-visibility-checkbox" :class="{ 'is-checked': visibilitySelection.mode === option.value }" aria-hidden="true" />
                 <text>{{ option.label }}</text>
               </label>
             </radio-group>
-            <view v-if="!canSelectSocietyVisibility || visibilitySelection.mode === 'society'" class="poem-visibility-extra">
-              <text v-if="visibilitySocietiesLoading" class="preview-meta-value">正在加载诗社…</text>
-              <button v-else-if="visibilitySocietiesError" size="mini" @tap="loadVisibilitySocieties">重新加载诗社</button>
-              <text v-else-if="!canSelectSocietyVisibility" class="preview-meta-value">加入诗社后可选</text>
-              <picker v-else :range="visibilitySocietyOptions" range-key="name" :value="visibilitySocietyIndex" @change="selectVisibilitySociety">
+            <button v-if="visibilitySocietiesError" size="mini" @tap="loadVisibilitySocieties">重新加载可见范围</button>
+            <view v-else-if="canSelectSocietyVisibility && visibilitySelection.mode === 'society'" class="poem-visibility-extra">
+              <picker :range="visibilitySocietyOptions" range-key="name" :value="visibilitySocietyIndex" @change="selectVisibilitySociety">
                 <view class="poem-visibility-picker"><text>{{ selectedVisibilitySociety || '选择诗社' }}</text><text>›</text></view>
               </picker>
             </view>
@@ -476,7 +474,8 @@ import { applyThemeMode, getThemeMode } from '@/utils/theme.js';
 
 import { clearPublishDraftStorage } from '@/utils/publishDraft.js';
 import { queuePoem } from '@/utils/poemOutbox.js';
-import { getOpenid } from '@/utils/app-state.js';
+import { getActiveAccountId } from '@/utils/app-state.js';
+import { getCurrentUser, checkLoginOrPrompt } from '@/utils/authHelper.js';
 import { submitPublishedPoemToSociety } from '@/utils/societySubmission.js';
 import { societyRequest } from '@/api-cache/societies.js';
 import PoemCreationMeta from '@/components/poem/PoemCreationMeta.vue';
@@ -489,12 +488,10 @@ import PoemRichText from '@/components/poem/PoemRichText.vue';
 import AppDialog from '@/components/overlay/AppDialog.vue';
 
 import { getMountainPoems } from '@/api-cache/poems.js';
-const poemVisibilityOptions = [
-  { value: 'public', label: '公开可见' },
-  { value: 'self', label: '仅自己可见' },
-  { value: 'society', label: '诗社成员可见' }
-];
 
+function isSeriesFromSingles(data) {
+  return data?.isSeries && data.seriesSourceMode === 'existing-posts';
+}
 
 export default {
   components: { PoemRichText, PoemCreationMeta, PoemCreationEditor, AppDialog },
@@ -505,7 +502,6 @@ export default {
 
       post: null,
       showNewPoetConfirm: false,
-      poemVisibilityOptions,
       visibilitySocieties: [],
       visibilitySocietiesLoading: false,
       visibilitySocietiesLoaded: false,
@@ -592,6 +588,15 @@ export default {
 
     canSelectSocietyVisibility() {
       return this.visibilitySocietiesLoaded && this.visibilitySocieties.length > 0;
+    },
+
+    poemVisibilityOptions() {
+      const options = [
+        { value: 'public', label: '公开可见' },
+        { value: 'self', label: '仅自己可见' }
+      ];
+      if (this.canSelectSocietyVisibility) options.push({ value: 'society', label: '诗社成员可见' });
+      return options;
     },
 
     visibilitySocietyOptions() {
@@ -848,7 +853,12 @@ export default {
       this.visibilitySocietiesLoading = true;
       this.visibilitySocietiesError = false;
       try {
-        const result = await societyRequest('mine', {}, this);
+        const result = await societyRequest('mine', {}, this, {
+          // #ifdef MP-WEIXIN
+          // 发布入口已检查登录。预加载可见范围失败时留在预览页重试，避免跳转丢失编辑进度。
+          showLoginPrompt: false
+          // #endif
+        });
         this.visibilitySocieties = (result.societies || []).filter(society => society.role);
         this.visibilitySocietiesLoaded = true;
       } catch (_) {
@@ -1504,7 +1514,7 @@ export default {
 
       try {
 
-        const userInfo = uni.getStorageSync('userInfo');
+        const userInfo = getCurrentUser();
 
         return userInfo ? userInfo.nickName : '匿名用户';
 
@@ -1675,50 +1685,14 @@ export default {
     publishFromAddPage() {
       if (this._queueingPoem || this._checkingPoem) return;
 
+      // 合成页没有写作页的正文字段，校验和提交都要使用预览时选好的诗歌。
+      const editData = this.post?.editData;
+      const fromExistingPosts = isSeriesFromSingles(editData);
       const pages = getCurrentPages();
-
-      const addPage = pages[pages.length - 2]; // 获取发布页面
-
-
-
-      if (!addPage || !addPage.$vm) {
-
-        uni.showToast({
-
-          title: '获取发布数据失败',
-
-          icon: 'none'
-
-        });
-
-        return;
-
-      }
-
-
-
-      // 获取add页面的数据，Vue实例就是数据容器
-
-      const addData = addPage.$vm;
-
-
-
-      // 检查addData是否有效
-
+      const addData = fromExistingPosts ? editData : pages[pages.length - 2]?.$vm;
       if (!addData) {
-
-        console.error('【preview】addPage.$vm为空或undefined');
-
-        uni.showToast({
-
-          title: '发布数据获取失败',
-
-          icon: 'none'
-
-        });
-
+        uni.showToast({ title: '获取发布数据失败', icon: 'none' });
         return;
-
       }
 
 
@@ -1836,6 +1810,11 @@ export default {
       const normalizedIsOriginal = normalizedIsPoem ? !!addData.isOriginal : false;
 
       const visibility = this.showPoemVisibility ? this.visibilitySelection.mode : undefined;
+      // createSeriesFromSingles 按当前账号署名公开，不能忽略用户选择的可见范围。
+      if (fromExistingPosts && (this.post.isAnonymous || (visibility && visibility !== 'public'))) {
+        uni.showToast({ title: '组诗合成仅支持署名公开发布', icon: 'none' });
+        return;
+      }
       if (visibility === 'society' && (!this.selectedVisibilitySociety || this.post.isAnonymous)) {
         uni.showToast({ title: this.post.isAnonymous ? '诗社成员可见的作品须署名发布' : '请选择已加入的诗社', icon: 'none' });
         return;
@@ -1846,8 +1825,8 @@ export default {
 
       const publishData = {
 
-        // Vue 生产模式不枚举页面实例的数据字段，必须从 $data 复制发布状态。
-        ...addData.$data,
+        // 合成数据是普通对象，写作页的 Vue 实例在生产模式下需从 $data 复制。
+        ...(fromExistingPosts ? editData : addData.$data),
 
         title: addData.title || (this.post && this.post.title) || '',
 
@@ -2021,7 +2000,8 @@ export default {
       if (this._checkingPoem || this._queueingPoem) return;
       if (!addData.__skipNewPoetConfirm) {
         this._publishOrigin = getCurrentPages().slice(-1)[0];
-        this._publishUser = getOpenid();
+        if (!getActiveAccountId() && !await checkLoginOrPrompt({ content: '发帖前请先登录' })) return;
+        this._publishUser = getActiveAccountId();
       }
       if (!this.isCurrentPublish()) return;
       this._checkingPoem = true;
@@ -2038,7 +2018,7 @@ export default {
     },
 
     isCurrentPublish() {
-      return this._publishUser === getOpenid() && this._publishOrigin === getCurrentPages().slice(-1)[0];
+      return !!this._publishUser && this._publishUser === getActiveAccountId() && this._publishOrigin === getCurrentPages().slice(-1)[0];
     },
 
 
@@ -2196,7 +2176,7 @@ export default {
       if (!this.isCurrentPublish()) return;
       // 编辑、权限受限、投稿和合并已发布单诗仍由原流程处理，保留相应跳转和确认。
       if (addData.publishMode === 'poem' && !addData.isEditMode && !addData.societyCallId &&
-          !addData.isActivityMode && !(addData.isSeries && addData.seriesSourceMode === 'existing-posts') &&
+          !addData.isActivityMode && !isSeriesFromSingles(addData) &&
           (!addData.visibility || addData.visibility === 'public')) {
         return this.submitToDatabase(addData, [], true);
       }
@@ -2454,9 +2434,7 @@ export default {
 
 
 
-      // 如果是编辑模式，调用更新接口
-
-      if (!isEditMode && addData.isSeries && addData.seriesSourceMode === 'existing-posts') {
+      if (!isEditMode && isSeriesFromSingles(addData)) {
 
         // 只选了一首已发布诗歌时直接打开原帖，无需创建组诗。
         if (seriesBlocks.length === 1) {
@@ -2528,7 +2506,7 @@ export default {
 
           if (addData.isOriginal) {
 
-            const userInfo = uni.getStorageSync('userInfo');
+            const userInfo = getCurrentUser();
 
             const userNickName = userInfo ? userInfo.nickName : '匿名用户';
 
@@ -2664,7 +2642,7 @@ export default {
 
         if (addData.isOriginal) {
 
-          const userInfo = uni.getStorageSync('userInfo');
+          const userInfo = getCurrentUser();
 
           const userNickName = userInfo ? userInfo.nickName : '匿名用户';
 
@@ -2718,7 +2696,7 @@ export default {
 
         anonymousAuthorName: this.post.anonymousAuthorName || '匿名用户',
 
-        realAuthorOpenid: this.post.isAnonymous ? (uni.getStorageSync('openid') || uni.getStorageSync('userOpenId')) : null
+        realAuthorOpenid: this.post.isAnonymous ? getActiveAccountId() : null
 
       };
 
@@ -2858,7 +2836,7 @@ export default {
 
         anonymousAuthorName: this.post.anonymousAuthorName || '匿名用户',
 
-        realAuthorOpenid: this.post.isAnonymous ? (uni.getStorageSync('openid') || uni.getStorageSync('userOpenId')) : null
+        realAuthorOpenid: this.post.isAnonymous ? getActiveAccountId() : null
 
       };
       if (background) return this.queuePublicPoem(payload, addData.imageList || []);
@@ -2897,7 +2875,7 @@ export default {
 
     async queuePublicPoem(payload, images) {
       if (this._queueingPoem) return;
-      const user = getOpenid();
+      const user = getActiveAccountId();
       if (!user) return uni.showToast({ title: '请先登录', icon: 'none' });
       const origin = getCurrentPages().slice(-1)[0];
       const sessionId = this._submittedDraftSessionId;
@@ -2912,7 +2890,7 @@ export default {
         }
         return;
       }
-      if (user !== getOpenid()) {
+      if (user !== getActiveAccountId()) {
         this._queueingPoem = false;
         return;
       }
@@ -3208,6 +3186,10 @@ export default {
 
     publishAnonymously() {
       if (this._queueingPoem || this._checkingPoem) return;
+      if (isSeriesFromSingles(this.post?.editData)) {
+        uni.showToast({ title: '组诗合成暂不支持匿名发布', icon: 'none' });
+        return;
+      }
       if (this.showPoemVisibility && this.visibilitySelection.mode === 'society') {
         uni.showToast({ title: '诗社成员可见的作品须署名发布', icon: 'none' });
         return;
@@ -3827,10 +3809,6 @@ page {
   color: var(--app-primary-text, #333);
 }
 
-.poem-visibility-option.is-disabled {
-  opacity: 0.5;
-}
-
 .poem-visibility-radio {
   position: absolute;
   inset: 0;
@@ -3874,10 +3852,6 @@ page {
   margin-top: 12rpx;
   padding-top: 16rpx;
   border-top: 1rpx solid var(--app-border-color, #eceef2);
-}
-
-.poem-visibility-extra .preview-meta-value {
-  font-size: 22rpx;
 }
 
 .poem-visibility-picker {

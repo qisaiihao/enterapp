@@ -90,6 +90,7 @@
 <script>
 import { lightImpact } from '@/utils/haptics.js';
 import { requireLogin } from '@/utils/authHelper.js';
+import { waitForLoginReady } from '@/utils/app-state.js';
 import { switchTabSmooth } from '@/utils/appTabTransition.js';
 import activityBadge from '@/cache/stores/activity-badge.js';
 import unreadBadge from '@/cache/stores/unread-badge.js';
@@ -173,6 +174,7 @@ export default {
         this._unreadBadgeUnsubscribe = unreadBadge.subscribe(count => { this.unreadMessageCount = count; });
     },
     beforeUnmount() {
+        this._profileTapVersion = null;
         this._activityBadgeUnsubscribe?.();
         this._unreadBadgeUnsubscribe?.();
     },
@@ -238,20 +240,31 @@ export default {
 
             if (cachedIndex !== null) this.updateSelected(cachedIndex);
         },
-        switchTab(e) {
+        async switchTab(e) {
             const data = e.currentTarget.dataset;
             const url = data.path;
             const index = normalizeTabIndex(data.index);
             const currentTime = Date.now();
 
             if (index === null || this._switchingTab) return;
+            const tap = (this._profileTapVersion || 0) + 1;
+            this._profileTapVersion = tap;
 
             // 【小程序审核优化】点击"我"时检查登录状态
             if (index === 3) { // "我"的索引是3
-                const app = getApp();
-                const isLoggedIn = app && app.globalData && app.globalData.isLoggedIn;
-                
-                if (!isLoggedIn) {
+                let state = getApp()?.globalData;
+                if (!state?.isLoggedIn && state?._loginProcessStarted && !state._loginProcessCompleted) {
+                    // 等待期间点了其他入口或离开页面，不再执行旧的跳转。
+                    const origin = getCurrentPages().slice(-1)[0];
+                    await waitForLoginReady();
+                    if (this._profileTapVersion !== tap || getCurrentPages().slice(-1)[0] !== origin) return;
+                    state = getApp()?.globalData;
+                    if (!state?.isLoggedIn && state?._loginProcessStarted && !state._loginProcessCompleted) {
+                        uni.showToast({ title: '正在恢复登录状态，请稍后再试', icon: 'none' });
+                        return;
+                    }
+                }
+                if (!state?.isLoggedIn) {
                     console.log('⚠️ [TabBar] 用户未登录，提示登录');
                     requireLogin({
                         content: '查看个人主页需要登录，请先登录'

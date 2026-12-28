@@ -13,7 +13,7 @@
             </view>
         </view>
 
-        <!-- 展开/收起全部帖子按钮（仅第一个帖子显示） -->
+        <!-- 展开/收起当前帖子 -->
         <view
             v-if="showExpandToggle"
             class="expand-toggle-btn"
@@ -21,6 +21,20 @@
         >
             <view :class="['expand-triangle', { 'expand-triangle--down': expanded }]"></view>
         </view>
+
+        <button
+            v-if="showVisibilityLock || unlocking"
+            class="post-lock-btn"
+            :class="{ 'post-lock-btn--opening': unlocking }"
+            :disabled="visibilityPending || unlocking"
+            aria-label="取消隐藏"
+            hover-class="none"
+            @tap.stop.prevent="$emit('unhide', item._id)"
+            @animationend="unlocking = false"
+        >
+            <view class="post-lock-shackle"></view>
+            <view class="post-lock-body"></view>
+        </button>
 
         <!-- 作者信息 -->
         <view class="author-info-outside">
@@ -41,10 +55,8 @@
         <!-- 可点击的内容区域 - 跳转到详情页 -->
         <navigator class="post-content-navigator" :url="'/pages/post-detail/post-detail?id=' + item._id" hover-class="none">
             <view class="post-item" @tap="stageDetailPreview">
-                <view v-if="!profilePreview" class="post-title" :class="{ 'post-title--expanded': expanded }">{{ item.title }} <text v-if="item.isHidden" class="hidden-tag">已隐藏</text></view>
-                <view v-else-if="hasDisplayTitle || item.isHidden" class="post-title" :class="{ 'post-title--expanded': expanded }">
-                    <text v-if="hasDisplayTitle">{{ displayTitle }}</text>
-                    <text v-if="item.isHidden" class="hidden-tag">已隐藏</text>
+                <view v-if="hasDisplayTitle" class="post-title" :class="{ 'post-title--expanded': expanded }">
+                    {{ profilePreview ? displayTitle : item.title }}
                 </view>
                 <!-- 诗歌作者信息 -->
                 <view v-if="showPoemAuthor && item.isPoem && item.author" class="poem-author">{{ item.isAnonymous ? '匿名用户' : item.author }}</view>
@@ -209,6 +221,7 @@ export default {
     data() {
         return {
             voteMotionVersion: 0,
+            unlocking: false,
             multiPointerDown: false,
             multiTouchStartX: 0,
             multiTouchStartY: 0,
@@ -216,7 +229,7 @@ export default {
             lastMultiSwipeAt: 0
         };
     },
-    emits: ['show-action-menu', 'avatar-error', 'avatar-load', 'navigate-to-user', 'preview-image', 'image-error', 'image-load', 'tag-click', 'vote', 'comment-click', 'like-icon-error', 'toggle-expand', 'inner-swiper-touch-change'],
+    emits: ['show-action-menu', 'unhide', 'avatar-error', 'avatar-load', 'navigate-to-user', 'preview-image', 'image-error', 'image-load', 'tag-click', 'vote', 'comment-click', 'like-icon-error', 'toggle-expand', 'inner-swiper-touch-change'],
     beforeUnmount() {
         this.unbindMultiMouseListeners();
         if (this.multiPointerDown) {
@@ -281,13 +294,20 @@ export default {
             type: Boolean,
             default: false
         },
-        // 是否显示展开/收起按钮（仅在第一个帖子显示）
+        // 仅“我的帖子”提供取消隐藏入口
+        showVisibilityLock: Boolean,
+        visibilityPending: Boolean,
+        // 是否显示展开/收起按钮
         showExpandToggle: {
             type: Boolean,
             default: false
         }
     },
     watch: {
+        showVisibilityLock(visible, wasVisible) {
+            // 等父页面确认取消隐藏后，保留按钮直到开锁动画结束。
+            this.unlocking = wasVisible && !visible;
+        },
         voteMotionState(next, previous) {
             if (!previous || next.id !== previous.id) { this.voteMotionVersion = 0; return; }
             if (next.id && (next.votes !== previous.votes || next.voted !== previous.voted)) this.voteMotionVersion += 1;
@@ -798,6 +818,81 @@ export default {
     transform: rotate(180deg);
 }
 
+.post-lock-btn,
+.post-lock-btn[disabled] {
+    position: absolute;
+    z-index: 10;
+    top: 2rpx;
+    right: 118rpx;
+    width: 60rpx;
+    height: 60rpx;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    color: var(--app-post-menu-dot-color, #666);
+}
+
+.post-lock-btn::after {
+    border: none;
+}
+
+.post-lock-btn:active,
+.post-lock-btn[disabled] {
+    opacity: 0.55;
+}
+
+.post-lock-shackle {
+    box-sizing: border-box;
+    width: 18rpx;
+    height: 14rpx;
+    margin-bottom: -1rpx;
+    border: 3rpx solid currentColor;
+    border-bottom: none;
+    border-radius: 10rpx 10rpx 0 0;
+    transform-origin: 90% 100%;
+    transition: transform 220ms cubic-bezier(0.2, 0.9, 0.3, 1.3);
+}
+
+.post-lock-body {
+    width: 24rpx;
+    height: 17rpx;
+    border-radius: 4rpx;
+    background: currentColor;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.post-lock-body::after {
+    content: '';
+    width: 4rpx;
+    height: 8rpx;
+    border-radius: 4rpx;
+    background: var(--app-page-bg, #fff);
+}
+
+.post-lock-btn--opening .post-lock-shackle {
+    transform: rotate(38deg);
+}
+
+.post-lock-btn--opening {
+    animation: postUnlock 520ms ease-in forwards;
+}
+
+@keyframes postUnlock {
+    0%, 60% { opacity: 1; transform: scale(1); }
+    100% { opacity: 0; transform: translateY(-6rpx) scale(0.7); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .post-lock-btn--opening { animation-duration: 1ms; }
+    .post-lock-shackle { transition: none; }
+}
+
 /* 外部作者信息样式 */
 .author-info-outside {
     display: flex;
@@ -821,6 +916,16 @@ export default {
     font-size: 28rpx;
     color: var(--app-post-author-color, #333);
     font-weight: 500;
+}
+
+.post-lock-btn + .author-info-outside {
+    padding-right: 186rpx;
+}
+
+.post-lock-btn + .author-info-outside .author-name {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
 }
 
 /* 匿名标签样式 */
@@ -886,16 +991,6 @@ export default {
     text-align: center;
     margin: 5rpx 0 15rpx 0;
     letter-spacing: 2rpx;
-}
-
-/* 隐藏标签 */
-.hidden-tag { 
-    font-size: 22rpx; 
-    color: #ff6b6b; 
-    margin-left: 8rpx; 
-    padding: 2rpx 8rpx; 
-    border: 1rpx solid #ffadb0; 
-    border-radius: 6rpx; 
 }
 
 /* 图片容器占位样式 */

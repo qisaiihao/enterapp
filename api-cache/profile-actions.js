@@ -1,5 +1,4 @@
 import { cloudCall } from '@/utils/cloudCall.js';
-import { resetAllCachesOnAccountChange } from '@/utils/accountCacheReset.js';
 import { getOpenid } from '@/utils/app-state.js';
 import { callCloudAndUnwrap, getResult } from './_shared/cloud-wrapper.js';
 import { removeFavoriteRecord } from './favorite-actions.js';
@@ -193,8 +192,7 @@ export async function logout(context) {
 
   const result = getResult(res);
   if (result.openid) {
-    resetAllCachesOnAccountChange();
-
+    // 退出入口已同步清空缓存。匿名身份响应可能晚于下一次登录。
     return {
       success: true,
       anonymousOpenid: result.openid

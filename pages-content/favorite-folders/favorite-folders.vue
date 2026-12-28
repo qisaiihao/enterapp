@@ -213,7 +213,7 @@ import { cloudCall } from '../../utils/cloudCall.js';
 import { readFileAsBase64 } from '@/utils/fileReader.js';
 import folderRename from '@/utils/folderRename.js';
 import { checkLoginOrPrompt } from '@/utils/authHelper.js';
-import { getOpenid } from '@/utils/app-state.js';
+import { getActiveAccountId } from '@/utils/app-state.js';
 import { hasCachedAdminAccess } from '@/utils/admin.js';
 import dualActionTopBar from '@/components/dual-action-top-bar/dual-action-top-bar.vue';
 
@@ -248,6 +248,7 @@ export default {
         };
     },
     computed: {
+        pageAccountId() { return getActiveAccountId(); },
         showWeeklyCandidate() {
             return hasCachedAdminAccess(this.folderOwner);
         },
@@ -255,35 +256,47 @@ export default {
             return this.isSorting ? ['编辑', '完成排序', '删除'] : ['编辑', '排序', '删除'];
         }
     },
+    watch: {
+        pageAccountId(id) {
+            if (this._folderShowing && id !== this.folderOwner) this.loadForCurrentAccount();
+        }
+    },
     onShow() {
-        this.folderOwner = getOpenid();
+        return this.loadForCurrentAccount();
     },
     onHide() {
-        this.folderOwner = '';
+        this._folderShowing = null;
         this.isSorting = false;
         this.actionMenuFolder = null;
     },
-    async onLoad() {
-        console.log('=== 收藏夹列表页面 onLoad ===');
-        
-        // 检查登录状态
-        const isLoggedIn = await checkLoginOrPrompt({
-            content: '查看收藏夹需要登录，请先登录',
-            onCancel: () => {
-                uni.navigateBack();
-            }
-        });
-        
-        if (!isLoggedIn) {
-            return;
-        }
-        
-        this._favoriteFoldersReady = true;
-        this.loadFolders().catch(() => {});
+    onUnload() {
+        this._folderShowing = null;
     },
     methods: {
+        async loadForCurrentAccount() {
+            const showing = this._folderShowing = {};
+            const owner = getActiveAccountId();
+            if (owner && this.folderOwner === owner) return;
+            this.folderOwner = '';
+            this.folders = [];
+            this.isLoading = true;
+            if (this._openingLogin && !owner) {
+                this._openingLogin = false;
+                uni.navigateBack();
+                return;
+            }
+            if (!owner && !await checkLoginOrPrompt({
+                content: '查看收藏夹需要登录，请先登录',
+                isCurrent: () => showing === this._folderShowing,
+                onConfirm: () => { this._openingLogin = true; },
+                onCancel: () => { uni.navigateBack(); }
+            })) return;
+            if (showing !== this._folderShowing) return;
+            this.folderOwner = getActiveAccountId();
+            if (this.folderOwner) return this.loadFolders().catch(() => {});
+        },
         openWeeklyCandidates() {
-            if (!this.showWeeklyCandidate || this.folderOwner !== getOpenid()) return;
+            if (!this.showWeeklyCandidate || this.folderOwner !== getActiveAccountId()) return;
             uni.navigateTo({ url: '/pages-admin/weekly-management/weekly-management?source=candidates' });
         },
         acceptFavoriteChange(event) {
@@ -291,7 +304,7 @@ export default {
             return !event || event.source !== 'favorite-folders:reorder';
         },
         refreshFavoritesAfterChange() {
-            if (this._favoriteFoldersReady) return this.loadFolders();
+            if (this.folderOwner && this.folderOwner === getActiveAccountId()) return this.loadFolders();
         },
         onSafeAreaReady(height) {
             this.safeAreaTop = height || 0;

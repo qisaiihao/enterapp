@@ -5,6 +5,7 @@ import { requestPoemWidgetNext } from '@/uni_modules/poem-widget';
 import { getPoemWidgetNextToken, getPoemWidgetPostId } from '@/utils/poemWidget.js';
 import { queuePoemWidgetDetail } from '@/utils/poemWidgetNavigation.js';
 import { refreshLayoutSnapshot, syncDeviceOrientationLock } from '@/utils/layout.js';
+import { commitLoginSession } from '@/utils/accountCacheReset.js';
 // #endif
 // #ifdef APP-PLUS || H5
 import { cancelTabTransition } from '@/utils/appTabTransition.js';
@@ -14,7 +15,10 @@ import {
     markLoginProcessCompleted,
     markLoginProcessStarted,
     patchAppState,
-    setUserSession
+    prepareStartupSession,
+    setUserSession,
+    useStartupSession,
+    waitForLoginReady
 } from '@/utils/app-state.js';
 import { formatErrorForLog } from '@/utils/error-log.js';
 import { hasAcceptedPrivacyConsent, runAfterPrivacyConsent } from '@/utils/privacyConsent.js';
@@ -38,6 +42,7 @@ export default {
 
     onLaunch(options = {}) {
         installRuntimeBindings(this);
+        markLoginProcessStarted();
         this.syncGlobalDataFromAppState();
         // #ifdef APP-PLUS
         this.runWhenPlusReady((plusInstance) => {
@@ -46,10 +51,7 @@ export default {
         }, 'handle launch args');
         // #endif
 
-        uni.removeStorageSync('cachedPostList');
-
-        markLoginProcessStarted();
-        this.syncGlobalDataFromAppState();
+        try { uni.removeStorageSync('cachedPostList'); } catch (_) {}
 
         // #ifdef MP-WEIXIN
         if (!this.appState._mpBuiltinFontPreloadStarted) {
@@ -57,9 +59,9 @@ export default {
         }
         // #endif
 
-        this.$nextTick(() => {
-            this.runPrivacyGatedStartup(options);
-        });
+        // 在首个页面 onLoad 之前同步选定账号。未同意隐私协议时仍等待用户确认。
+        if (hasAcceptedPrivacyConsent()) this.runPrivacyGatedStartup(options);
+        else this.$nextTick(() => this.runPrivacyGatedStartup(options));
     },
 
     onShow() {
@@ -87,8 +89,13 @@ export default {
     },
 
     methods: {
+        // 小程序原生 TabBar 不经过 Vue 模块打包，通过 App 复用同一个等待入口。
+        waitForLoginReady() {
+            return waitForLoginReady();
+        },
+
         syncGlobalDataFromAppState() {
-            this.appState = Object.assign({}, this.appState, getAppState());
+            this.appState = getAppState();
         },
 
         applyAppState(partial = {}) {
@@ -96,23 +103,15 @@ export default {
             this.syncGlobalDataFromAppState();
         },
 
-        applyUserSession(userInfo, openid = null, extra = {}) {
-            setUserSession(userInfo, openid);
-            if (extra && Object.keys(extra).length > 0) {
-                patchAppState(extra);
-            }
-            this.syncGlobalDataFromAppState();
-        },
-
         // 隐私政策确认前不登录、不检查更新，同意后由事件放行。
         runPrivacyGatedStartup(options = {}) {
             if (hasAcceptedPrivacyConsent()) {
-                this.startConsentedStartup();
+                this.startConsentedStartup(options);
                 return;
             }
             this._privacyConsentRelease = runAfterPrivacyConsent(() => {
                 this._privacyConsentRelease = null;
-                this.startConsentedStartup();
+                this.startConsentedStartup(options);
             });
             // #ifdef H5
             const path = (options.path || '').replace(/^\//, '');
@@ -122,8 +121,12 @@ export default {
             // #endif
         },
 
-        startConsentedStartup() {
-            this.loginAndCheckUser();
+        startConsentedStartup(options = {}) {
+            if (!getAppState()._loginProcessCompleted) {
+                this.loginAndCheckUser();
+                const path = (options.path || '').replace(/^\//, '');
+                if (path && path !== 'pages/splash/splash') useStartupSession();
+            }
             // #ifdef APP-PLUS
             this.runWhenPlusReady(() => {
                 checkAndUpdate().catch((error) => {
@@ -249,12 +252,8 @@ export default {
                     const loginData = JSON.parse(data || '{}');
                     const userInfo = loginData.user;
 
-                    this.applyUserSession(userInfo, userInfo && (userInfo._openid || userInfo.openid), {
-                        _loginProcessCompleted: true,
-                        isLoggedIn: true
-                    });
-
-                    uni.setStorageSync('userInfo', userInfo);
+                    commitLoginSession(userInfo, userInfo && (userInfo._openid || userInfo.openid));
+                    this.syncGlobalDataFromAppState();
                     uni.setStorageSync('github_access_token', loginData.accessToken);
                     refreshAdminStatus().catch(() => {});
 
@@ -306,104 +305,87 @@ export default {
         },
 
         async loginAndCheckUser() {
-            installRuntimeBindings(this);
-
-            if (!this.$tcb) {
-                console.error('[App] runtime tcb unavailable');
-                this.finishLoginProcess({ _loginProcessFailed: true });
-                return;
-            }
-
+            const { userInfo: saved, loggedOut } = prepareStartupSession();
+            let version = getAppState()._sessionVersion;
+            // 在等待云端期间，用户可能通过登录页、原生回调或设置切换了账号。
+            const current = () => {
+                const state = getAppState();
+                return state._sessionVersion === version && !state._loginProcessCompleted;
+            };
+            const finish = (user, openid) => {
+                setUserSession(user, openid);
+                this.finishLoginProcess();
+                if (user) refreshAdminStatus().catch(() => {});
+            };
+            let fallback = saved;
             try {
+                installRuntimeBindings(this);
+                if (!this.$tcb) throw new Error('runtime tcb unavailable');
                 await ensureTcbAuthenticated(this.$tcb);
-                const bootstrappedOpenid = await ensureRuntimeOpenid();
-                if (bootstrappedOpenid) {
-                    this.applyAppState({ openid: bootstrappedOpenid });
-                }
-            } catch (error) {
-                console.warn(`[App] bootstrap openid failed: ${formatErrorForLog(error)}`);
-            }
+                if (!current()) return;
+                let openid = await ensureRuntimeOpenid();
+                if (!current()) return;
 
-            const cachedUserInfo = uni.getStorageSync('userInfo');
-            if (cachedUserInfo && cachedUserInfo._openid) {
-                try {
-                    await ensureTcbAuthenticated(this.$tcb);
-
-                    // 恢复登录只读取资料，避免开屏等待默认 20 条帖子及其图片、评论和点赞。
-                    const verifyRes = await this.$tcb.callFunction({
+                if (saved) {
+                    // 只查本人资料，保持与首屏预加载使用同一账号。
+                    openid = saved._openid;
+                    const res = await this.$tcb.callFunction({
                         name: 'getUserProfile',
-                        data: { userId: cachedUserInfo._openid, onlyProfile: true }
+                        data: { userId: openid, onlyProfile: true }
                     });
-
-                    if (verifyRes.result && verifyRes.result.success && verifyRes.result.userInfo) {
-                        const latestUserInfo = verifyRes.result.userInfo;
-                        this.applyUserSession(latestUserInfo, latestUserInfo._openid);
-                        uni.setStorageSync('userInfo', latestUserInfo);
-                        this.finishLoginProcess();
-                        refreshAdminStatus().catch(() => {});
+                    if (!current()) return;
+                    const result = res?.result;
+                    const latest = result?.userInfo;
+                    if (result?.success && latest && (latest._openid || latest.openid) === openid) {
+                        // 轻量接口没有返回的注册进度等字段仍属于当前账号。
+                        const sameRecord = !latest._id || !saved._id || latest._id === saved._id;
+                        finish(sameRecord ? { ...saved, ...latest } : latest, openid);
                         return;
                     }
+                    const missing = (result?.success && latest === null) ||
+                        result?.code === 'USER_NOT_FOUND' || result?.message === '用户不存在';
+                    if (!missing && !latest && !['USER_BLOCKED', 'AUTH_REQUIRED', 'NO_OPENID'].includes(result?.code)) {
+                        throw new Error(result?.error || '暂时无法核验用户资料');
+                    }
+                    // 账号失效后立即撤销提前进入时使用的缓存，后续查询失败也不能恢复它。
+                    fallback = null;
+                    version = setUserSession(null, openid)._sessionVersion;
+                    if (!missing) {
+                        this.finishLoginProcess();
+                        return;
+                    }
+                }
 
-                    uni.removeStorageSync('userInfo');
-                } catch (error) {
-                    console.error(`[App] verify cached user failed: ${formatErrorForLog(error)}`);
-                    // 临时网络失败不等于退出登录，沿用之前已保存的会话。
-                    this.applyUserSession(cachedUserInfo, cachedUserInfo._openid);
+                if (!openid) {
+                    const res = await this.$tcb.callFunction({ name: 'login', __skipOpenidGuard: true });
+                    if (!current()) return;
+                    openid = res?.result?.openid || res?.openid || res?.result?.uid;
+                }
+                if (!openid) throw new Error('云函数 login 未返回 openid');
+                if (loggedOut) {
+                    finish(null, openid);
+                    return;
+                }
+
+                patchAppState({ openid });
+                const db = this.$tcb.database();
+                const users = await db.collection('users').where({ _openid: openid }).get();
+                if (!current()) return;
+                if (!Array.isArray(users?.data)) throw new Error('用户查询结果无效');
+                const user = users.data[0] || null;
+                if (user && (user._openid || user.openid) !== openid) throw new Error('用户身份不匹配');
+                finish(user, openid);
+            } catch (error) {
+                if (!current()) return;
+                console.warn(`[App] login bootstrap failed: ${formatErrorForLog(error)}`);
+                if (fallback) {
+                    // 网络、SDK 或云端临时错误不应让已保存的账号退出。
+                    setUserSession(fallback, fallback._openid);
                     this.finishLoginProcess();
                     return;
                 }
-            }
-
-            try {
-                await ensureTcbAuthenticated(this.$tcb);
-
-                let openid = this.appState.openid;
-                if (!openid) {
-                    const loginRes = await this.$tcb.callFunction({
-                        name: 'login',
-                        __skipOpenidGuard: true
-                    });
-
-                    if (loginRes.result && loginRes.result.openid) {
-                        openid = loginRes.result.openid;
-                    } else if (loginRes.openid) {
-                        openid = loginRes.openid;
-                    } else if (loginRes.result && loginRes.result.uid) {
-                        openid = loginRes.result.uid;
-                    }
-                }
-
-                if (!openid) {
-                    throw new Error('云函数 login 未返回 openid');
-                }
-
-                this.applyAppState({ openid });
-                uni.setStorageSync('userOpenId', openid);
-
-                const db = this.$tcb.database();
-                const userRes = await db.collection('users').where({ _openid: openid }).get();
-
-                if (Array.isArray(userRes.data) && userRes.data.length > 0) {
-                    const userInfo = userRes.data[0];
-                    this.applyAppState({ userInfo });
-                    uni.setStorageSync('userInfo', userInfo);
-                } else {
-                    this.applyAppState({ userInfo: null });
-                }
-
-                this.finishLoginProcess({
-                    userInfo: this.appState.userInfo,
-                    openid: this.appState.openid,
-                    isLoggedIn: !!this.appState.userInfo
-                });
-                refreshAdminStatus().catch(() => {});
-            } catch (error) {
-                console.error(`[App] login bootstrap failed: ${formatErrorForLog(error)}`);
                 this.finishLoginProcess({ _loginProcessFailed: true });
-                uni.showToast({
-                    icon: 'none',
-                    title: '登录失败，请稍后重试'
-                });
+                if (this.$tcb) uni.showToast({ icon: 'none', title: '登录失败，请稍后重试' });
             }
         }
     }

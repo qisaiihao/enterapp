@@ -289,12 +289,11 @@ import {
 import { getCurrentPlatform } from '../../utils/platformDetector.js';
 import { processSignatureFile } from '../../utils/signatureImage.js';
 import { emitAvatarUpdated } from '@/utils/events.js';
-import { getOpenid } from '@/utils/app-state.js';
+import { getActiveAccountId, getAppState, setUserSession, waitForLoginReady } from '@/utils/app-state.js';
 import { dismissCurrentOverlay } from '@/utils/appOverlay.js';
 import { syncSavedProfileAvatar } from '@/utils/profileAvatarUpdate.js';
 import { resolveGrowthStatsVisibility, writeLocalGrowthStatsVisibility } from '@/utils/profileGrowthStatsVisibility.js';
 // pages/profile-edit/profile-edit.js
-const app = getApp();
 
 export default {
     components: { AppMotion, AppActionSheet, AppDialog },
@@ -397,12 +396,19 @@ export default {
         avatarPreviewSrc() {
             return resolveUserAvatar(
                 this.avatarUrl || this.tempAvatarPath || '',
-                this.currentUserSeed || this.poemId || this.nickName || (app && app.globalData && app.globalData.openid) || 'profile-edit-avatar'
+                this.currentUserSeed || this.poemId || this.nickName || getActiveAccountId() || 'profile-edit-avatar'
             );
         }
     },
-    onLoad: function (options = {}) {
+    async onLoad(options = {}) {
         this._profileDisposed = false;
+        if (!getActiveAccountId()) await waitForLoginReady();
+        if (this._profileDisposed) return;
+        if (!getActiveAccountId()) {
+            uni.showToast({ title: '请先登录', icon: 'none' });
+            this.navigateBackSafely();
+            return;
+        }
         this.fetchUserProfile();
         const today = new Date();
         const formattedDate = today.getFullYear() + '-' + (today.getMonth() + 1).toString().padStart(2, '0') + '-' + today.getDate().toString().padStart(2, '0');
@@ -455,13 +461,13 @@ export default {
         },
 
         fetchUserProfile: function () {
-            const userId = getOpenid();
+            const userId = getActiveAccountId();
             this._profileOwnerId = userId;
             return this.callCloudFunction('getMyProfileData', { onlyProfile: true }).then((res) => {
-                    if (this._profileDisposed || userId !== getOpenid()) return;
+                    if (this._profileDisposed || userId !== getActiveAccountId()) return;
                     if (res.result && res.result.success && res.result.userInfo) {
                         const user = res.result.userInfo;
-                        const profileOpenid = (app && app.globalData && app.globalData.openid) || user._openid || user.openid || '';
+                        const profileOpenid = userId;
                         const showGrowthStats = resolveGrowthStatsVisibility(user, profileOpenid, { allowLocalFallback: true });
                         const original = {
                             avatarUrl: user.avatarUrl || '',
@@ -496,7 +502,7 @@ export default {
                         });
                     }
                 }).catch((err) => {
-                    if (this._profileDisposed || userId !== getOpenid()) return;
+                    if (this._profileDisposed || userId !== getActiveAccountId()) return;
                     console.error('【profile-edit】❌ 获取用户资料异常:', err);
                     uni.showToast({
                         title: '加载失败',
@@ -862,21 +868,22 @@ export default {
 
         onEditPassword() {
             if (this.showEditPasswordModal || this._passwordDisposed) return;
+            if (!getActiveAccountId() || (this._profileOwnerId && getActiveAccountId() !== this._profileOwnerId)) return;
             this.resetPasswordFields();
             this.hasPassword = null;
-            this.passwordOwnerOpenid = getOpenid();
+            this.passwordOwnerOpenid = getActiveAccountId();
             this.showEditPasswordModal = true;
             return this.loadPasswordStatus();
         },
 
         isPasswordRequestCurrent(requestId, openid) {
             return !this._passwordDisposed && this.showEditPasswordModal &&
-                this.passwordRequestId === requestId && this.passwordOwnerOpenid === openid && getOpenid() === openid;
+                this.passwordRequestId === requestId && this.passwordOwnerOpenid === openid && getActiveAccountId() === openid;
         },
 
         async loadPasswordStatus() {
             if (!this.showEditPasswordModal || this.isCheckingPassword || this.isUpdatingPassword || this._passwordDisposed) return;
-            if (getOpenid() !== this.passwordOwnerOpenid) {
+            if (getActiveAccountId() !== this.passwordOwnerOpenid) {
                 this.closeEditPasswordModal();
                 return;
             }
@@ -898,7 +905,7 @@ export default {
             } finally {
                 if (this.passwordRequestId === requestId && !this._passwordDisposed) {
                     this.isCheckingPassword = false;
-                    if (getOpenid() !== openid) this.closeEditPasswordModal();
+                    if (getActiveAccountId() !== openid) this.closeEditPasswordModal();
                 }
             }
         },
@@ -915,7 +922,7 @@ export default {
 
         async submitPasswordChange() {
             if (!this.showEditPasswordModal || this.isCheckingPassword || this.isUpdatingPassword || this.hasPassword === null || this._passwordDisposed) return;
-            if (getOpenid() !== this.passwordOwnerOpenid) {
+            if (getActiveAccountId() !== this.passwordOwnerOpenid) {
                 this.closeEditPasswordModal();
                 return;
             }
@@ -933,7 +940,7 @@ export default {
             }
             const mode = this.hasPassword ? 'change' : 'set';
             const requestId = ++this.passwordRequestId;
-            const openid = getOpenid();
+            const openid = getActiveAccountId();
             this.isUpdatingPassword = true;
             this.passwordError = '';
             try {
@@ -958,7 +965,7 @@ export default {
             } finally {
                 if (this.passwordRequestId === requestId) {
                     this.isUpdatingPassword = false;
-                    if (!this._passwordDisposed && getOpenid() !== openid) this.closeEditPasswordModal();
+                    if (!this._passwordDisposed && getActiveAccountId() !== openid) this.closeEditPasswordModal();
                 }
             }
         },
@@ -1085,6 +1092,10 @@ export default {
             if (this.isVerifying || !this.newPhoneNumber || !this.smsCode) {
                 return;
             }
+            const owner = getActiveAccountId();
+            const current = () => !this._profileDisposed && owner && owner === this._profileOwnerId && owner === getActiveAccountId();
+            if (!current()) return;
+            const phoneNumber = this.newPhoneNumber;
 
             // 验证手机号格式
             const phoneRegex = /^1[3-9]\d{9}$/;
@@ -1115,20 +1126,21 @@ export default {
                 const verifyRes = await this.$tcb.callFunction({
                     name: 'verifySmsCode',
                     data: {
-                        phone: this.newPhoneNumber,
+                        phone: phoneNumber,
                         code: this.smsCode,
                         scene: 'updatePhone'
                     }
                 });
 
 
+                if (!current()) return;
                 if (verifyRes.result && verifyRes.result.success === true) {
                     // 2. 验证成功，更新用户手机号
                     const updateRes = await this.callCloudFunction('updateUser', {
-                        phoneNumber: this.newPhoneNumber,
+                        phoneNumber,
                         isPhoneVerified: true
                     });
-
+                    if (!current()) return;
                     if (updateRes.result && updateRes.result.success) {
                         uni.showToast({
                             title: '手机号修改成功',
@@ -1136,16 +1148,12 @@ export default {
                         });
 
                         // 更新本地数据
-                        this.phoneNumber = this.newPhoneNumber;
+                        this.phoneNumber = phoneNumber;
                         this.closeEditPhoneModal();
 
                         // 更新全局用户信息
-                        const app = getApp();
-                        if (app.globalData.userInfo) {
-                            app.globalData.userInfo.phoneNumber = this.newPhoneNumber;
-                            app.globalData.userInfo.isPhoneVerified = true;
-                            uni.setStorageSync('userInfo', app.globalData.userInfo);
-                        }
+                        const user = getAppState().userInfo;
+                        if (user) setUserSession({ ...user, phoneNumber, isPhoneVerified: true }, owner);
                     } else {
                         throw new Error(updateRes.result?.message || '更新手机号失败');
                     }
@@ -1177,12 +1185,12 @@ export default {
             }
 
             // 【内容审核】审核个人资料内容（仅小程序端）
-            const savingUserId = getOpenid();
+            const savingUserId = getActiveAccountId();
             if (this._profileOwnerId && this._profileOwnerId !== savingUserId) {
                 uni.showToast({ title: '账号已切换，请重新打开资料页', icon: 'none' });
                 return;
             }
-            const current = () => !this._profileDisposed && savingUserId && savingUserId === getOpenid();
+            const current = () => !this._profileDisposed && savingUserId && savingUserId === getActiveAccountId();
             if (!current()) return;
             const signatureTaskId = this.signatureTaskId;
             const profile = {
@@ -1257,7 +1265,6 @@ export default {
                         });
                         try {
                             uni.setStorageSync('shouldRefreshProfile', true);
-                            const appInstance = getApp();
                             const userId = savingUserId;
                             // 和云端相同，空昵称、生日、简介或 POEM ID 不覆盖已有值。
                             for (const key of ['nickName', 'birthday', 'bio', 'poemId']) {
@@ -1265,10 +1272,8 @@ export default {
                             }
                             if (profile.poemId) profile.poemId = profile.poemId.trim();
                             writeLocalGrowthStatsVisibility(userId, profile.showGrowthStats);
-                            if (appInstance && appInstance.globalData && appInstance.globalData.userInfo) {
-                                Object.assign(appInstance.globalData.userInfo, profile);
-                                uni.setStorageSync('userInfo', appInstance.globalData.userInfo);
-                            }
+                            const user = getAppState().userInfo;
+                            if (user) setUserSession({ ...user, ...profile }, userId);
                             if (savedAvatarUrl && syncSavedProfileAvatar(userId, savedAvatarUrl)) {
                                 // 本次选图可立即显示，云文件 ID 留给持久缓存和后续资料请求。
                                 emitAvatarUpdated(userId, {

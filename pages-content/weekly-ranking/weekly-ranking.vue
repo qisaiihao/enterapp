@@ -33,7 +33,7 @@ import { attachPoemDisplayFields } from '@/utils/poemDisplay.js';
 import likeIcon from '@/utils/likeIcon.js';
 import { togglePostLike } from '@/utils/likeService.js';
 import { getLatestLikeStatus } from '@/utils/likeStatusSync.js';
-import { isUserLoggedIn, requireLogin } from '@/utils/authHelper.js';
+import { isUserLoggedIn, checkLoginOrPrompt } from '@/utils/authHelper.js';
 import { navigateToPostDetail } from '@/utils/navigation.js';
 import { toggleArrayItemExpansion } from '@/utils/uiHelpers.js';
 
@@ -123,10 +123,7 @@ export default {
       const postId = payload && payload.postId;
       const index = Number(payload && payload.index);
       if (!postId) return;
-      if (!isUserLoggedIn()) {
-        requireLogin({ content: '点赞需要登录，请先登录' });
-        return;
-      }
+      if (!isUserLoggedIn() && !await checkLoginOrPrompt({ content: '点赞需要登录，请先登录' })) return;
       if (this.votingInProgress[postId]) return;
 
       const item = this.rankingItems[index];

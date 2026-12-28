@@ -49,7 +49,7 @@ async function main() {
     overlays.installAppOverlays();
     overlays.installAppOverlays();
     assert.equal((await overlays.showNativeModal({ title: 'after install' })).confirm, true);
-    const authGlobals = { ...globals, ...overlays, getAppState: () => state };
+    const authGlobals = { ...globals, ...overlays, getAppState: () => state, getActiveAccountId: () => state.isLoggedIn ? 'reader' : '' };
     const auth = load('utils/authHelper.js', authGlobals, ['requireLogin', 'checkLoginOrPrompt']);
 
     // No overlay host: App prompts must immediately reach the saved platform API.

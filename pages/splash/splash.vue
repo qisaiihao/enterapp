@@ -48,7 +48,7 @@ import { openPendingPoemWidgetDetail } from '@/utils/poemWidgetNavigation.js';
 // #endif
 import { createSplashGate, SPLASH_MIN_MS } from '@/utils/splashGate.js';
 import { hasPoemSquarePreload, preloadPoemSquare, retainPoemSquarePreload } from '@/utils/splashPreload.js';
-import { getAppState } from '@/utils/app-state.js';
+import { getAppState, useStartupSession } from '@/utils/app-state.js';
 import { needsProfileSetup } from '@/utils/profileSetup.js';
 
 export default {
@@ -241,6 +241,7 @@ export default {
             this._navigationFailed = false;
             clearTimeout(this._loginStateTimer);
             retainPoemSquarePreload();
+            if (!getAppState()._loginProcessCompleted) useStartupSession();
             const startupState = getAppState();
             const needsSetup = needsProfileSetup(startupState.userInfo);
             const onFail = () => {

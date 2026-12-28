@@ -128,15 +128,15 @@ function verifyNavigation() {
     const navigation = load('utils/poemWidgetNavigation.js', globals, ['queuePoemWidgetDetail', 'openPendingPoemWidgetDetail']);
     const app = load('App.vue', {
       ...globals, ...widget, ...navigation,
-      installRuntimeBindings() {}, getAppState: () => ({}), markLoginProcessStarted() {}, patchAppState() {},
-      syncDeviceOrientationLock() {}, refreshLayoutSnapshot() {}, unreadBadge: { startPolling() {} },
+      installRuntimeBindings() {}, getAppState: () => ({ _loginProcessCompleted: true }), markLoginProcessStarted() {}, patchAppState() {},
+      syncDeviceOrientationLock() {}, refreshLayoutSnapshot() {}, unreadBadge: { startPolling() {} }, checkAndUpdate: async () => {},
       runAfterPrivacyConsent: callback => { if (accepted) callback(); },
       requestPoemWidgetNext: token => nextTokens.push(token)
     });
     const appVm = { appState: {}, $nextTick() {} };
     for (const [name, method] of Object.entries(app.methods)) appVm[name] = method.bind(appVm);
     const splash = load('pages/splash/splash.vue', {
-      ...globals, ...navigation, getAppState: () => ({}), needsProfileSetup: () => needsSetup,
+      ...globals, ...navigation, getAppState: () => ({ _loginProcessCompleted: true }), needsProfileSetup: () => needsSetup,
       retainPoemSquarePreload() {}, clearTimeout() {}
     });
     const setup = load('pages-user/profile-setup/profile-setup.vue', { ...globals, ...navigation });

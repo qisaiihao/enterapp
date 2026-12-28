@@ -19,7 +19,7 @@ function runtime() {
     $emit(name, value) { events.push({ name, value }); listeners.get(name)?.forEach(fn => fn(value)); }
   };
   const stubs = {
-    'utils/app-state.js': { getOpenid: () => userId },
+    'utils/app-state.js': { getOpenid: () => userId, getActiveAccountId: () => userId },
     'utils/cloudCall.js': { async cloudCall(name, data, options) { requests.push({ name, data, options }); return { result: await respond(name, data) }; } },
     '_utils/file-url-cache.js': { default: {} },
     'utils/appBackground.js': { normalizeAppBackgroundMode() {} },

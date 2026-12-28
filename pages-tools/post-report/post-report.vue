@@ -66,6 +66,7 @@ import { postReportCategories } from '@/utils/postReportReasons.js';
 import { submitPostReport } from '@/api-cache/post-report.js';
 import { uploadFile } from '@/utils/uploader.js';
 import { getCurrentUserId } from '@/utils/auth.js';
+import { waitForLoginReady } from '@/utils/app-state.js';
 
 export default {
   data() {
@@ -93,6 +94,7 @@ export default {
     this.postId = typeof options.id === 'string' ? options.id : '';
     if (!this.postId) uni.showToast({ title: '帖子无效', icon: 'none' });
   },
+  onUnload() { this._reportClosed = true; },
   methods: {
     goBack() { uni.navigateBack(); },
     selectCategory(key) {
@@ -116,11 +118,18 @@ export default {
     previewEvidence(index) { uni.previewImage({ current: this.images[index], urls: this.images }); },
     async submit() {
       if (!this.canSubmit) return;
-      const openid = getCurrentUserId(this);
+      if (!getCurrentUserId()) await waitForLoginReady();
+      if (this._reportClosed || !this.canSubmit) return;
+      const openid = getCurrentUserId();
       if (!openid) {
         uni.showToast({ title: '请先登录', icon: 'none' });
         return;
       }
+      if (this._reportOwner && this._reportOwner !== openid) {
+        uni.showToast({ title: '账号已切换，请重新打开举报页', icon: 'none' });
+        return;
+      }
+      this._reportOwner = openid;
       this.submitting = true;
       uni.showLoading({ title: '提交中...' });
       try {
@@ -135,6 +144,10 @@ export default {
               fileId = await uploadFile(cloudPath, path, {
                 context: this, requireAuth: true, pageTag: 'post-report:evidence'
               });
+              if (this._reportClosed || openid !== getCurrentUserId()) {
+                uni.hideLoading();
+                return;
+              }
               if (fileId) this.uploadedEvidence[path] = fileId;
             }
             if (!fileId) throw new Error('证据图片上传失败');
@@ -146,6 +159,7 @@ export default {
           description: this.description.trim(), evidenceImages, requestId: this.requestId
         }, this);
         uni.hideLoading();
+        if (this._reportClosed || openid !== getCurrentUserId()) return;
         uni.showModal({
           title: '举报已提交', content: '管理员会核实举报内容。感谢你的反馈。',
           showCancel: false, success: () => this.goBack()

@@ -23,7 +23,7 @@
       <view class="sample-fields">
         <view class="sample-byline"><text>想个标题…</text><text>作者（默认使用昵称）</text></view>
         <view class="sample-creation"><text>创作时间（选填）</text><text>创作地点（选填）</text></view>
-        <view class="sample-visibility"><text>◉ 公开可见</text><text>○ 仅自己可见</text><text>○ 诗社成员可见</text></view>
+        <view class="sample-visibility"><text>◉ 公开可见</text><text>○ 仅自己可见</text></view>
       </view>
       <view class="sample-footer">
         <image src="/static/images/newicons/back.png" mode="aspectFit" />
@@ -69,7 +69,7 @@ const steps = [
   { title: '展开全诗', target: '.sample-paper', text: '看看字是怎么排的，纸色合不合心意。以后想改，点返回就能接着排。' },
   { title: '标题和作者', target: '.sample-byline', text: '这里给诗起名字。原创诗歌会用你的昵称，也能自己填署名。' },
   { title: '创作落款', target: '.sample-creation', text: '要不要记下写诗的那一刻？比如「冬至，傍晚」「我家屋顶」。留空也行。' },
-  { title: '谁能读到', target: '.sample-visibility', text: '想给大家读，选「公开可见」。想先留给自己，选「仅自己可见」。诗社内分享要署名。' },
+  { title: '谁能读到', target: '.sample-visibility', text: '想给大家读，选「公开可见」。想先留给自己，选「仅自己可见」。' },
   { title: '存草稿', target: '.sample-save', text: '没写完就存草稿。还记得吗？在「我」的菜单里能找到草稿箱。' },
   { title: '发布', target: '.sample-send', text: '写好以后，点最右边的图标发布。旁边是匿名发布，确认后就发出去了。' },
   { title: '练习完成', target: '.sample-paper', text: '好了，我把这首带走。接下来，第一行留给你。', finish: '开始写自己的诗' }

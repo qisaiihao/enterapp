@@ -121,6 +121,7 @@ import { poemLines } from '@/utils/poemLines.js'
 import { swatches, paperColors, paperStyle } from './paper.js'
 import { WIDTH, HEIGHT, place } from '@/functions/boardManager/layout.mjs'
 import { getCurrentUserId } from '@/utils/auth.js'
+import { waitForLoginReady } from '@/utils/app-state.js'
 import { isUserLoggedIn, requireLogin } from '@/utils/authHelper.js'
 import { getStatusBarHeightCompat } from '@/utils/system-info.js'
 import { checkBlockRelation, toggleBlockRelation } from '@/api-cache/relation.js'
@@ -145,6 +146,7 @@ export default {
     }
   },
   computed: {
+    pageAccountId() { return getCurrentUserId() },
     selection() { return this.editor && paperColors(this.editor.color) },
     editorPaper() { return this.editor && paperStyle(this.editor.color) },
     selectedPaper() { return this.selected && paperStyle(this.selected.color) },
@@ -168,24 +170,37 @@ export default {
     this.focusId = options.focusId || ''
     this.reply = options.reply === '1'
   },
-  onShow() {
-    const changed = getCurrentUserId() !== this.viewer
-    if (changed) {
-      this.clearPage()
-      if (this.personal) this.ownerId = getCurrentUserId() || ''
+  watch: {
+    pageAccountId(id) {
+      if (this._boardShowing && id !== this.viewer) this.loadForCurrentAccount()
     }
-    if (!changed && (this.draft || this.editor || this.busy)) return
-    this.load()
   },
-  onHide() { clearTimeout(this.expiryTimer) },
+  onShow() {
+    return this.loadForCurrentAccount()
+  },
+  onHide() { this._boardShowing = null; clearTimeout(this.expiryTimer) },
   onResize() { this.$refs.surface?.measure() },
-  onUnload() { this.clearPage() },
+  onUnload() { this._boardShowing = null; this.clearPage() },
   onBackPress(e) {
     if (e.from === 'navigateBack') return false
     if (this.busy) return true
     if (this.selected || this.bookVisible || this.editor || this.draft) { this.back(); return true }
   },
   methods: {
+    async loadForCurrentAccount() {
+      const showing = this._boardShowing = {}
+      if (!getCurrentUserId()) {
+        await waitForLoginReady()
+        if (showing !== this._boardShowing) return
+      }
+      const changed = getCurrentUserId() !== this.viewer
+      if (changed) {
+        this.clearPage()
+        if (this.personal) this.ownerId = getCurrentUserId() || ''
+      }
+      if (!changed && (this.draft || this.editor || this.busy)) return
+      return this.load()
+    },
     clearPage() {
       clearTimeout(this.expiryTimer)
       this.loadToken = null

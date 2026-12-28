@@ -433,8 +433,10 @@ async function testNativeFallbackAndCleanup() {
 async function testTabBarActions() {
   for (const native of [false, true]) {
     const time = fakeTime(), calls = [], storage = new Map();
-    const preloads = [];
+    const preloads = [], toasts = [];
     let component, loggedIn = true, prompts = 0, refreshes = 0, mode = 'normal';
+    let restoring = false, ready, origin = {};
+    const waitForLoginReady = () => ready.promise;
     const navigate = (options, preload) => {
       if (mode === 'throw') throw Error('navigation unavailable');
       if (mode === 'reject') return false;
@@ -443,10 +445,14 @@ async function testTabBarActions() {
     };
     const platform = {
       setStorageSync: (key, value) => storage.set(key, value),
-      switchTab: navigate, vibrateShort() {}, showModal: () => prompts++
+      switchTab: navigate, vibrateShort() {}, showModal: () => prompts++,
+      showToast: options => toasts.push(options.title)
     };
     const globals = { ...time.globals, uni: platform, wx: platform,
-      getApp: () => ({ globalData: { isLoggedIn: loggedIn } }),
+      getApp: () => ({ waitForLoginReady, globalData: {
+        isLoggedIn: loggedIn, _loginProcessStarted: true, _loginProcessCompleted: !restoring
+      } }),
+      waitForLoginReady, getCurrentPages: () => [origin],
       lightImpact() {}, requireLogin: () => prompts++, switchTabSmooth: navigate,
       prefetchMyProfile: () => preloads.push('profile'),
       getRecentActivities: options => { assert.equal(options.silent, true); preloads.push('activities'); },
@@ -489,13 +495,33 @@ async function testTabBarActions() {
     assert.equal(calls.length, 2);
     assert.equal(values.selected, 1, '登录提示不改变选中页');
     assert.deepEqual(preloads, [], '未登录和未接受的导航不预取');
-    if (!native) {
-      loggedIn = true; tap(3); tap(3);
-      assert.deepEqual(preloads, ['profile']);
-      calls[2].success({});
-      tap(2);
-      assert.deepEqual(preloads, ['profile', 'activities', 'notices']);
+    for (const outcome of ['timeout', 'guest', 'navigate-away', 'another-tab', 'login']) {
+      const before = prompts;
+      loggedIn = false;
+      restoring = true;
+      ready = deferred();
+      const first = tap(3), second = tap(3);
+      assert.equal(prompts, before, '恢复过程中不弹登录提示');
+      assert.equal(values.selected, 1);
+      if (outcome === 'navigate-away') origin = {};
+      if (outcome === 'another-tab') tap(1);
+      restoring = outcome === 'timeout';
+      loggedIn = outcome !== 'guest' && !restoring;
+      ready.resolve();
+      await Promise.all([first, second]);
+      assert.equal(prompts, before + (outcome === 'guest' ? 1 : 0));
+      assert.deepEqual(toasts, ['正在恢复登录状态，请稍后再试']);
+      assert.equal(calls.length, outcome === 'login' ? 3 : 2);
     }
+    assert.equal(calls[2].url, '/pages/profile/profile');
+    if (!native) assert.deepEqual(preloads, ['profile']);
+    calls[2].success({});
+    tap(2);
+    if (!native) assert.deepEqual(preloads, ['profile', 'activities', 'notices']);
+    calls[3].success({});
+    tap(3); tap(3);
+    assert.equal(calls.length, 5, '已登录时同步发起导航并防止连点');
+    if (!native) assert.deepEqual(preloads, ['profile', 'activities', 'notices', 'profile']);
   }
 }
 

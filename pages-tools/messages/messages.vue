@@ -134,6 +134,7 @@ import { applyThemeMode, getThemeMode } from '@/utils/theme.js';
 import { feedbackDetailUrl } from '../../utils/feedback.js';
 import { refreshAdminStatus } from '../../utils/admin.js';
 import { requireLogin } from '../../utils/authHelper.js';
+import { getActiveAccountId, waitForLoginReady } from '../../utils/app-state.js';
 import { invalidatePostDetail } from '../../api-cache/post.js';
 
 export default {
@@ -164,6 +165,7 @@ export default {
         };
     },
     computed: {
+        pageAccountId() { return getActiveAccountId(); },
         // 保留原始下标，滑动操作和回关等更新在删除回滚后仍然有效。
         visibleMessages() {
             return this.messages.map((item, sourceIndex) => ({ ...item, sourceIndex }))
@@ -179,28 +181,19 @@ export default {
     onLoad: function (options) {
         this.setupHeaderLayout();
     },
-    onShow: function () {
-        const mode = applyThemeMode(getThemeMode());
-        this.appThemeMode = mode;
-        const viewer = getMessageViewer();
-        if (viewer !== this._messageViewer) {
-            this._messageViewer = viewer;
-            this.removingMessageIds = [];
-            this._moreAfterRemoval = null;
-            this._deletedMessageIds = new Set();
-            this._markAllReadTask = null;
-            this._messageSnapshot = null;
-            this.setData({ messages: [], page: 0, hasMore: true, hasLoaded: false, unreadCount: 0 });
+    watch: {
+        pageAccountId(id) {
+            if (this._messageShowing && id !== this._messageViewer) this.loadForCurrentAccount();
         }
-        if (!viewer) {
-            this.hasLoaded = true;
-            requireLogin();
-            return;
-        }
-        this.markAllMessagesAsRead(viewer);
-        return this.loadMessages({ reset: true });
+    },
+    onShow() {
+        return this.loadForCurrentAccount();
+    },
+    onHide() {
+        this._messageShowing = null;
     },
     onUnload: function () {
+        this._messageShowing = null;
         this._messageViewer = null;
         this._messageRequestId = (this._messageRequestId || 0) + 1;
         if (this.longPressGuardTimer) {
@@ -215,6 +208,33 @@ export default {
         });
     },
     methods: {
+        async loadForCurrentAccount() {
+            const mode = applyThemeMode(getThemeMode());
+            this.appThemeMode = mode;
+            const showing = this._messageShowing = {};
+            let viewer = getMessageViewer();
+            if (!viewer) {
+                await waitForLoginReady();
+                if (this._messageShowing !== showing) return;
+                viewer = getMessageViewer();
+            }
+            if (viewer !== this._messageViewer) {
+                this._messageViewer = viewer;
+                this.removingMessageIds = [];
+                this._moreAfterRemoval = null;
+                this._deletedMessageIds = new Set();
+                this._markAllReadTask = null;
+                this._messageSnapshot = null;
+                this.setData({ messages: [], page: 0, hasMore: true, hasLoaded: false, unreadCount: 0 });
+            }
+            if (!viewer) {
+                this.hasLoaded = true;
+                requireLogin({ isCurrent: () => this._messageShowing === showing });
+                return;
+            }
+            this.markAllMessagesAsRead(viewer);
+            return this.loadMessages({ reset: true });
+        },
         setupHeaderLayout() {
             try {
                 const systemInfo = getSystemInfoCompat();

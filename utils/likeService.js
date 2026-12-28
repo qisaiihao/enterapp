@@ -3,6 +3,8 @@ import { cloudCall } from './cloudCall.js';
 import likeIcon from './likeIcon.js';
 import likeStatusCache from '../cache/stores/like-status.js';
 import { emitLikeChanged } from './events.js';
+import { getActiveAccountId } from './app-state.js';
+import { checkLoginOrPrompt } from './authHelper.js';
 
 const DEFAULT_ERROR_MESSAGE = '操作失败，请稍后重试';
 
@@ -103,6 +105,10 @@ async function togglePostLike(postId, options = {}) {
         icon: optimisticIcon
     });
 
+    if (requireAuth && !getActiveAccountId() && !await checkLoginOrPrompt({ content: '点赞需要登录，请先登录' })) {
+        return { success: false, rollback };
+    }
+    const viewer = getActiveAccountId();
     let response;
     try {
         response = await cloudCall(
@@ -136,6 +142,7 @@ async function togglePostLike(postId, options = {}) {
         };
     }
 
+    if (viewer !== getActiveAccountId()) return { success: false, rollback };
     const result = response && response.result ? response.result : response;
     const isSuccess = result && result.success === true;
 
