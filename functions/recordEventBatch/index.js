@@ -4,6 +4,26 @@ cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
 const _ = db.command
 
+async function recordImpressions(openid, batchId, items) {
+  if (!openid || typeof batchId !== 'string' || !/^[a-z0-9-]{1,40}$/.test(batchId) || items.length > 50) {
+    return { success: false, message: '曝光批次无效' }
+  }
+  const impressions = []
+  for (const item of items) {
+    if (!item || typeof item.postId !== 'string' || !item.postId || item.postId.length > 128 ||
+        typeof item.source !== 'string' || !/^[a-z_]{1,32}$/.test(item.source) ||
+        !Number.isInteger(item.position) || item.position < 1 || !Number.isFinite(item.ts)) continue
+    const { postId, source, position, ts } = item
+    impressions.push({ postId, source, position, ts })
+  }
+  if (!impressions.length) return { success: true, accepted: 0 }
+  // 同批重试覆盖同一文档。顶层不存 postId，周刊的浏览统计只匹配详情浏览。
+  await db.collection('view_events').doc('feed_' + openid + '_' + batchId).set({
+    data: { _openid: openid, kind: 'feed_impressions', ts: new Date(), impressions }
+  })
+  return { success: true, accepted: impressions.length }
+}
+
 function formatMinute(ts) {
   const d = new Date(ts)
   const pad = (n) => (n < 10 ? '0' + n : String(n))
@@ -17,6 +37,9 @@ function formatMinute(ts) {
 
 exports.main = async (event, context) => {
   const wxContext = cloud.getWXContext()
+  if (Array.isArray(event.impressions)) {
+    return recordImpressions(event.openid || wxContext.OPENID, event.batchId, event.impressions)
+  }
   const openid = wxContext.OPENID || event.openid
   const events = Array.isArray(event.events) ? event.events.slice(0, 100) : []
   const envId = wxContext.ENV || process.env.TCB_ENV || process.env.SCF_NAMESPACE || 'unknown-env'

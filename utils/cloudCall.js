@@ -186,7 +186,8 @@ export async function cloudCall(name, data = {}, options = {}) {
 
     for (let attempt = 1; attempt <= totalAttempts; attempt += 1) {
         try {
-            const logPayload = monitorRead ? { page: payload.skip ? 'more' : 'first' } : Object.assign({}, payload);
+            const logPayload = name === 'recordEventBatch' ? { count: payload.impressions?.length || payload.events?.length || 0 }
+                : monitorRead ? { page: payload.skip ? 'more' : 'first' } : Object.assign({}, payload);
             ['password', 'oldPassword', 'newPassword', 'confirmPassword', 'code', 'societyToken'].forEach(key => {
                 if (Object.prototype.hasOwnProperty.call(logPayload, key)) logPayload[key] = '***';
             });

@@ -40,7 +40,7 @@
                     <post-item
                         v-for="entry in leftColumnPosts"
                         :key="entry.item && entry.item._id ? entry.item._id : entry.index"
-                        :class="{ 'comment-preview-card': entry.item && entry.item.commentCount > 0 }"
+                        class="comment-preview-card"
                         :data-index="entry.index"
                         preview-enabled
                         :item="entry.item"
@@ -67,7 +67,7 @@
                     <post-item
                         v-for="entry in rightColumnPosts"
                         :key="entry.item && entry.item._id ? entry.item._id : entry.index"
-                        :class="{ 'comment-preview-card': entry.item && entry.item.commentCount > 0 }"
+                        class="comment-preview-card"
                         :data-index="entry.index"
                         preview-enabled
                         :item="entry.item"
@@ -95,7 +95,7 @@
                 <post-item
                     v-for="(item, index) in posts"
                     :key="item && item._id ? item._id : index"
-                    :class="{ 'comment-preview-card': item && item.commentCount > 0 }"
+                    class="comment-preview-card"
                     :data-index="index"
                     preview-enabled
                     :item="item"
@@ -149,6 +149,7 @@ export default {
     },
     emits: ['avatar-error', 'avatar-load', 'navigate-to-user', 'preview-image', 'image-error', 'image-load', 'tag-click', 'vote', 'comment-click', 'like-icon-error', 'inner-swiper-touch-change', 'refresh', 'load-more', 'scroll-top', 'touch-start', 'touch-move', 'touch-end'],
     props: {
+        impressionSource: String,
         previewActive: Boolean,
         hideEmpty: Boolean,
         loadFailed: Boolean,
@@ -275,7 +276,8 @@ export default {
     mounted() {
         watchVisibleCommentPreviews(this,
             () => this.previewActive && !this.refresherTriggered && this.posts,
-            () => this.useTwoColumnLayout);
+            () => this.useTwoColumnLayout,
+            () => this.impressionSource);
     },
     watch: {
         posts: {

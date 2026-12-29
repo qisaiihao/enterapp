@@ -3,7 +3,7 @@ import { prompt as androidPrivacyPrompt } from '../androidPrivacy.json';
 // #endif
 
 // 任一文件版本更新后，需要重新确认两份文件。
-export const PRIVACY_POLICY_VERSION = '2026-11-23';
+export const PRIVACY_POLICY_VERSION = '2026-12-22';
 export const USER_AGREEMENT_VERSION = '1';
 export const PRIVACY_CONSENT_VERSION = `${PRIVACY_POLICY_VERSION}:${USER_AGREEMENT_VERSION}`;
 export const PRIVACY_CONSENT_STORAGE_KEY = 'privacyConsentVersion';
@@ -55,18 +55,19 @@ export function hasAcceptedPrivacyConsent() {
     if (acceptedInSession) {
         return true;
     }
+    // 热更新保留原生同意标记。已有版本记录时，先确认用户同意的是本版政策。
+    try {
+        const version = uni.getStorageSync(PRIVACY_CONSENT_STORAGE_KEY);
+        if (version) return version === PRIVACY_CONSENT_VERSION;
+    } catch (error) {
+        return false;
+    }
     if (readNativePrivacyConsent() === true) {
         acceptedInSession = true;
         persistPrivacyConsent();
         return true;
     }
-    try {
-        return typeof uni !== 'undefined'
-            && typeof uni.getStorageSync === 'function'
-            && uni.getStorageSync(PRIVACY_CONSENT_STORAGE_KEY) === PRIVACY_CONSENT_VERSION;
-    } catch (error) {
-        return false;
-    }
+    return false;
 }
 
 export function acceptPrivacyConsent() {

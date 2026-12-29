@@ -24,18 +24,19 @@ async function main() {
     const page = await browser.newPage();
     const baseUrl = process.env.H5_URL || 'http://localhost:5174/';
     // 预设隐私同意版本号，避免测试会话被重定向至开屏页
-    await page.evaluateOnNewDocument(() => {
+    const consentVersion = require('../androidPrivacy.json').version;
+    await page.evaluateOnNewDocument(version => {
       try {
-        localStorage.setItem('privacyConsentVersion', JSON.stringify({ type: 'string', data: '2026-11-23:1' }));
+        localStorage.setItem('privacyConsentVersion', version);
       } catch (_) {}
-    });
+    }, consentVersion);
 
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
     await page.goto(baseUrl + '#/pages/index/index', { waitUntil: 'networkidle2' });
     await page.waitForFunction(() => typeof getCurrentPages === 'function' && getCurrentPages().at(-1)?.$vm);
-    await page.evaluate(() => {
-      try { uni.setStorageSync('privacyConsentVersion', '2026-11-23:1'); } catch (_) {}
-    });
+    await page.evaluate(version => {
+      try { uni.setStorageSync('privacyConsentVersion', version); } catch (_) {}
+    }, consentVersion);
     const currentRoute = await page.evaluate(() => getCurrentPages().at(-1)?.route || '');
     if (currentRoute !== 'pages/index/index') {
       await page.evaluate(() => uni.switchTab({ url: '/pages/index/index' }));

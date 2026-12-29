@@ -1185,6 +1185,14 @@ async function testPrivacyConsent() {
     templateBuild.options.onLoad.call(templateBuild.page);
     assert.equal(templateBuild.page.showPrivacyConsent, false, 'OPPO 和华为渠道包原生同意后直接放行');
 
+    const previous = new Map([[consent.PRIVACY_CONSENT_STORAGE_KEY, '2026-11-23:1']]);
+    const upgraded = consentRuntime(previous, [], { plus, androidPrivacyPrompt: 'template' });
+    const hotUpdate = splashRuntime(upgraded, deferred(), [], [], { count: 0 }, plus);
+    hotUpdate.options.onLoad.call(hotUpdate.page);
+    assert.equal(hotUpdate.page.showPrivacyConsent, true, '热更新后原生同意标记不能覆盖旧版政策记录');
+    assert.equal(previous.get(consent.PRIVACY_CONSENT_STORAGE_KEY), '2026-11-23:1');
+    assert.equal(upgraded.hasAcceptedPrivacyConsent(), false);
+
     const defaultApp = { plus, androidPrivacyPrompt: 'none' };
     const defaultConsent = consentRuntime(new Map(), [], defaultApp);
     assert.equal(defaultConsent.hasAcceptedPrivacyConsent(), false, '普通包首次启动等待自定义弹窗同意');

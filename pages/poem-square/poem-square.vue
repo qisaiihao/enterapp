@@ -130,7 +130,7 @@
             <block v-for="entry in leftColumnPoems" :key="entry.item && entry.item._id ? entry.item._id : entry.index">
               <poem-card
                 v-if="entry.item"
-                :class="{ 'comment-preview-card': entry.item.commentCount > 0 }"
+                class="comment-preview-card"
                 :data-index="entry.index"
                 :post="entry.item"
                 :index="entry.index"
@@ -148,7 +148,7 @@
             <block v-for="entry in rightColumnPoems" :key="entry.item && entry.item._id ? entry.item._id : entry.index">
               <poem-card
                 v-if="entry.item"
-                :class="{ 'comment-preview-card': entry.item.commentCount > 0 }"
+                class="comment-preview-card"
                 :data-index="entry.index"
                 :post="entry.item"
                 :index="entry.index"
@@ -166,7 +166,7 @@
         <block v-else v-for="(item, index) in postList" :key="item && item._id ? item._id : index">
           <poem-card
             v-if="item"
-            :class="{ 'comment-preview-card': item.commentCount > 0 }"
+            class="comment-preview-card"
             :data-index="index"
             :post="item"
             :index="index"
@@ -250,7 +250,8 @@ export default {
   mounted() {
     watchVisibleCommentPreviews(this,
       () => this.feedVisible && !this.isLoading && this.postList,
-      () => [this.useTwoColumnPoems, this.poemFontRenderTick]);
+      () => [this.useTwoColumnPoems, this.poemFontRenderTick],
+      () => this.impressionSource);
   },
   onShow() {
     this.feedVisible = true;
@@ -367,6 +368,12 @@ export default {
     };
   },
   computed: {
+    impressionSource() {
+      if (this.isReadingMode) return this.selectedPoetName ? 'reading_author' : 'reading';
+      if (this.isOwnPoemFilter) return 'original_own';
+      if (this.showFollowingOnly) return this.followingSelectedUserId ? 'original_following_author' : 'original_following';
+      return this.isRandomPoemOrder ? 'original_random' : 'original';
+    },
     isReadingMode() { return this.poemMode === 'reading'; },
     poemViewerId() { return getActiveAccountId(); },
     isOwnPoemFilter() { return !this.isReadingMode && this.showOwnOnly; },

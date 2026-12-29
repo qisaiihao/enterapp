@@ -31,11 +31,15 @@ async function main() {
         Date.now = () => now() + 95000;
       }
       const user = { _openid: 'reader', nickName: '读者', avatarUrl: '/static/images/seed.png' };
-      const state = window.feedTest = { calls: [], links: [], ready: {}, discussions: 0 };
+      const state = window.feedTest = { calls: [], links: [], ready: {}, discussions: 0, exposures: [] };
       window.__tcbAppInstance = {
         __skipAuth: true,
         database: () => ({ collection: () => ({ where: () => ({ get: async () => ({ data: [user] }) }) }) }),
         async callFunction({ name, data = {} }) {
+          if (name === 'recordEventBatch') {
+            state.exposures.push(data.impressions);
+            return { result: { success: true, accepted: data.impressions.length } };
+          }
           if (name === 'login') return { result: { openid: user._openid } };
           if (name === 'getFollowingUsersWithUpdate') {
             return { result: { success: true, users: Array.from({ length: 12 }, (_, i) => ({
@@ -89,6 +93,7 @@ async function main() {
     await page.click('uni-page[data-page] .tab-bar-item[data-index="0"]');
     await page.waitForFunction(() => document.querySelector('.post-item')?.textContent.includes('home正文0'));
     const home = await page.evaluate(() => ({
+      requestedAt: performance.timeOrigin + feedTest.home,
       ms: Math.round(performance.now() - feedTest.home),
       beforeLink: !feedTest.ready['cloud://photo-home'],
       loading: !!document.querySelector('uni-swiper-item:first-child .skeleton-wrapper')
@@ -96,6 +101,8 @@ async function main() {
     console.log({ poem, home });
     await page.waitForSelector('.post-item .post-image', { visible: true });
     await page.waitForFunction(() => document.querySelector('.post-image img')?.naturalWidth > 0);
+    await page.waitForSelector('.post-item-wrapper.comment-preview-card[data-index="0"]', { visible: true });
+    await new Promise(resolve => setTimeout(resolve, 1200));
     assert.equal(await page.evaluate(() => feedTest.calls.includes('following')), false, '首次访问广场不预取关注');
     await page.click('.page-tabs-wrapper .tab-item:nth-child(2)');
     await page.waitForFunction(() => Array.from(document.querySelectorAll('uni-swiper-item')).some(item =>
@@ -124,6 +131,23 @@ async function main() {
     assert.equal(links.filter(id => id === 'cloud://signature-original').length, 1);
     assert.equal(links.includes('cloud://avatar-original') || links.includes('cloud://photo-original'), false);
     console.log('PASS H5: text before slow media, late images, retry after failure, no duplicate requests');
+
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    assert.equal(await page.evaluate(() => feedTest.exposures.length), 0, '列表切换不逐页上报');
+    const otherTab = await browser.newPage();
+    await otherTab.bringToFront();
+    await page.waitForFunction(() => feedTest.exposures.length > 0, { polling: 100, timeout: 3000 });
+    const batches = await page.evaluate(() => feedTest.exposures);
+    console.log('可见卡片', batches[0].map(e => [e.source, e.position, e.postId]));
+    assert.equal(batches.length, 1);
+    assert.ok(batches[0].some(e => e.source === 'home' && e.position === 1 && e.postId === 'home0'));
+    assert.ok(batches[0].filter(e => e.source === 'home').every(e => e.ts >= Math.floor(home.requestedAt) + 1000));
+    assert.ok(batches[0].some(e => e.source === 'original' && e.position === 1 && e.postId === 'original0'));
+    assert.ok(!batches[0].some(e => e.source === 'reading' || e.postId === 'original9'), '预取及屏幕外卡片不计曝光');
+    await otherTab.close();
+    await page.bringToFront();
+    console.log('PASS H5: one batch for visible home and original cards');
+
     // 再次打开时，关注缓存和后台刷新窗口都已过期。
     await page.goto(new URL('?returning=1#/pages/index/index', base).href, { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.waitForFunction(() => document.querySelector('.post-item')?.textContent.includes('home正文0'));

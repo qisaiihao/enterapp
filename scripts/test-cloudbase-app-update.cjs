@@ -119,6 +119,33 @@ test('publish rejects a corrupted CDN file and only publishes the verified revis
     await assert.rejects(manager.setPublished(db, { id: r._id, revision: 1 }, true), /刷新/);
   } finally { global.fetch = originalFetch; }
 });
+test('WGT checks reject detail-only builds, missing sources and outdated consent before publication', async () => {
+  const AdmZip = require('adm-zip');
+  const { checkWgt } = require('./check-feed-bundle.cjs');
+  const { version } = require('../androidPrivacy.json');
+  const make = (call, sources, policy = version) => {
+    const zip = new AdmZip();
+    zip.addFile('androidPrivacy.json', Buffer.from(JSON.stringify({ version: policy })));
+    zip.addFile('app-service.js', Buffer.from([call, sources, '内容展示统计', version].join(';')));
+    return zip.toBuffer();
+  };
+  const sources = '"impression-source","home_random","original_following_author"';
+  const report = 'send("recordEventBatch",{openid:a,batchId:b,impressions:items})';
+  checkWgt(make(report, sources));
+  assert.throws(() => checkWgt(make(report, '"impression-source","home_random"')), /曝光栏目/);
+  assert.throws(() => checkWgt(make(report, sources, '2026-11-23:1')), /隐私政策版本/);
+  const bytes = make('send("recordEventBatch",{events:items})', sources);
+  const { db, records } = memoryDB();
+  const record = { ...input, type: 'wgt', legacy_migration: false, min_uni_version: '1.7.0' };
+  const pkg = { ...artifact, type: 'wgt', size: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
+  const row = await manager.save(db, { record, artifact: pkg });
+  const originalFetch = global.fetch;
+  try {
+    global.fetch = async url => ({ ok: true, url, body: [bytes] });
+    await assert.rejects(manager.setPublished(db, { id: row._id, revision: 1 }, true), /缺少列表曝光/);
+    assert.equal(records.get(row._id).stable_publish, false);
+  } finally { global.fetch = originalFetch; }
+});
 test('directory protection replaces per-package rules without changing ordinary write access', () => {
   const packages = Array.from({ length: 8 }, (_, index) => `app-updates/${appid}/wgt/1.8.${index}/${'a'.repeat(64)}.wgt`);
   const legacy = packages.reduce((write, key) => `(${write}) && resource.path != '${key}'`, 'true');

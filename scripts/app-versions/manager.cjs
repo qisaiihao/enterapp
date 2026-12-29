@@ -8,6 +8,7 @@ const { createManager, listCollectionNames } = require('../init-societies-db.cjs
 const domain = require('./domain.cjs');
 const config = require('./config.json');
 const { ensurePackageProtection, packageDirectory } = require('./storage-protection.cjs');
+const { checkWgt } = require('../check-feed-bundle.cjs');
 const root = path.resolve(__dirname, '../..');
 const output = path.join(root, 'unpackage/app-update-migration');
 const { assert } = domain;
@@ -20,7 +21,9 @@ function inspect(filename) {
     try { message = JSON.parse(error.stdout).error || message; } catch (_) {}
     throw Error(message);
   }
-  return JSON.parse(stdout);
+  const artifact = JSON.parse(stdout);
+  if (artifact.type === 'wgt') checkWgt(filename);
+  return artifact;
 }
 async function connect() {
   // The CLI maps transient errors in its read-only login check to AUTH_REQUIRED.
@@ -56,16 +59,19 @@ function backup(record, action) {
   fs.mkdirSync(path.join(output, 'history'), { recursive: true });
   fs.writeFileSync(path.join(output, 'history', `${Date.now()}-${crypto.randomBytes(4).toString('hex')}-${action}.json`), JSON.stringify(record, null, 2));
 }
-async function verifyDownload(url, expected) {
+async function verifyDownload(url, expected, inspectContents) {
   assert(new URL(url).protocol === 'https:', '下载地址必须为 HTTPS');
   const response = await fetch(url, { signal: AbortSignal.timeout(180000) });
   assert(response.ok && new URL(response.url).protocol === 'https:', '安装包无法通过 HTTPS 直接下载');
   const hash = crypto.createHash('sha256'); let size = 0;
+  const chunks = [];
   for await (const chunk of response.body) {
     hash.update(chunk); size += chunk.length;
     if (size > expected.size) { await response.body.cancel().catch(() => {}); throw Error('下载文件大小不匹配'); }
+    if (inspectContents) chunks.push(chunk);
   }
   assert(size === expected.size && hash.digest('hex') === expected.sha256, '云端下载文件与本地校验值不同，未发布');
+  if (inspectContents) inspectContents(Buffer.concat(chunks));
 }
 function describeCloudError(error, operation) {
   const requestId = error.requestId ? `，请求 ID ${error.requestId}` : '';
@@ -128,7 +134,8 @@ async function setPublished(db, request, publish) {
     if (previous.artifact?.protectionReadyAt > Date.now()) {
       throw Error(`安装包写保护正在生效，请在 ${Math.ceil((previous.artifact.protectionReadyAt - Date.now()) / 1000)} 秒后发布`);
     }
-    if (previous.artifact) await verifyDownload(previous.url, previous.artifact);
+    // 旧草稿也要检查，复用发布前已下载的同一份 WGT。
+    if (previous.artifact) await verifyDownload(previous.url, previous.artifact, previous.type === 'wgt' ? checkWgt : undefined);
     const records = await list(db);
     if (previous.artifact?.versionCode) {
       const others = records.filter(row => row._id !== previous._id && row.stable_publish && row.uni_platform === previous.uni_platform && row.type === 'native_app');

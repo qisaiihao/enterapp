@@ -33,11 +33,11 @@ async function main() {
   });
   try {
     const page = await browser.newPage();
-    await page.evaluateOnNewDocument(() => {
+    await page.evaluateOnNewDocument(version => {
       try {
-        localStorage.setItem('privacyConsentVersion', JSON.stringify({ type: 'string', data: '2026-11-23:1' }));
+        localStorage.setItem('privacyConsentVersion', version);
       } catch (_) {}
-    });
+    }, require('../androidPrivacy.json').version);
     await page.setViewport({ width: 320, height: 568, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
     await page.goto((process.env.H5_URL || 'http://127.0.0.1:8081/') + '#/pages/login/login', { waitUntil: 'networkidle2' });
     await page.waitForFunction(() => typeof getCurrentPages === 'function' && getCurrentPages().at(-1)?.$vm);
