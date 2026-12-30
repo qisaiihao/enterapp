@@ -1,1 +1,18 @@
-{"name":"getPortfolioItems","version":"1.0.0","description":"","main":"index.js","scripts":{"test":"echo \"Error: no test specified\" && exit 1"},"author":"","license":"ISC","dependencies":{"wx-server-sdk":"~2.6.3"}}
+{
+  "name": "getPortfolioItems",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "sax": "1.4.1",
+    "wx-server-sdk": "~2.6.3"
+  },
+  "overrides": {
+    "sax": "1.4.1"
+  }
+}

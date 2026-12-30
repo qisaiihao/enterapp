@@ -4,6 +4,10 @@
   "description": "Public weekly content reader",
   "main": "index.js",
   "dependencies": {
+    "sax": "1.6.1",
     "wx-server-sdk": "^3.0.1"
+  },
+  "overrides": {
+    "sax": "1.6.1"
   }
 }

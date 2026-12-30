@@ -275,7 +275,7 @@
       "runtime": "Nodejs16.13",
       "handler": "index.main",
       "root": "./functions/getPoemContentFeed",
-      "installDependency": false,
+      "installDependency": true,
       "params": {},
       "_comment": "TODO: AI推荐算法暂时停用",
       "_disabled": true
@@ -645,7 +645,7 @@
               "timeout": 60,
               "memory": 256,
               "runtime": "Nodejs16.13",
-              "installDependency": false,
+              "installDependency": true,
               "_comment": "TODO: AI推荐算法暂时停用",
               "_disabled": true
             },

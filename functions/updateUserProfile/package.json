@@ -9,6 +9,10 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "wx-server-sdk": "latest"
+    "sax": "1.6.0",
+    "wx-server-sdk": "3.0.4"
+  },
+  "overrides": {
+    "sax": "1.6.0"
   }
 }

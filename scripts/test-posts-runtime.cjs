@@ -8,6 +8,36 @@ cloud.init({ env: 'posts-runtime-test' });
 const command = cloud.database().command;
 const root = path.resolve(__dirname, '..');
 
+// xml2js 允许 sax >=0.6.0。旧 npm 忽略 overrides 和 v3 锁文件，需要同时固定直接依赖。
+const saxVersions = {
+  getPostList: '1.4.1',
+  getFollowingPosts: '1.4.1',
+  getPostDetail: '1.4.1',
+  getPortfolioItems: '1.4.1',
+  getOtherPortfolioItems: '1.4.1',
+  getMyProfileData: '1.4.1',
+  getUserProfile: '1.6.1',
+  updateUserProfile: '1.6.0',
+  getPoemContentFeed: '1.4.4',
+  societyManager: '1.6.1',
+  getWeeklyContent: '1.6.1'
+};
+const lockedFunctions = new Set(['getPostList', 'getMyProfileData', 'getUserProfile', 'updateUserProfile', 'getPoemContentFeed']);
+for (const [name, version] of Object.entries(saxVersions)) {
+  const dir = path.join(root, 'functions', name);
+  const pkg = require(path.join(dir, 'package.json'));
+  assert.equal(pkg.dependencies.sax, version, name + ' dependencies.sax');
+  assert.equal(pkg.overrides.sax, version, name + ' overrides.sax');
+  const lockPath = path.join(dir, 'package-lock.json');
+  if (!lockedFunctions.has(name) && !fs.existsSync(lockPath)) continue;
+  const { packages } = require(lockPath);
+  assert.deepEqual(packages[''].dependencies, pkg.dependencies, name + ' lock root');
+  assert.equal(packages['node_modules/sax'].version, version, name + ' lock sax');
+  for (const key of Object.keys(packages).filter(key => key.endsWith('/node_modules/sax'))) {
+    assert.equal(packages[key].version, version, name + ' ' + key);
+  }
+}
+
 // 隔离旧运行时能力，不能删除宿主 Object.fromEntries 来影响测试数据库或 SDK。
 function runtimeLoader(db) {
   const context = vm.createContext({ Date, setTimeout, clearTimeout, process: { env: {} }, console: { log() {}, warn() {}, error() {} } });
