@@ -4,6 +4,10 @@
   "description": "删除作品集",
   "main": "index.js",
   "dependencies": {
+    "sax": "1.4.1",
     "wx-server-sdk": "~2.6.3"
+  },
+  "overrides": {
+    "sax": "1.4.1"
   }
 }

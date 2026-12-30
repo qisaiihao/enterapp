@@ -38,6 +38,42 @@ for (const [name, version] of Object.entries(saxVersions)) {
   }
 }
 
+// 全量兜底：所有依赖 wx-server-sdk / xml2js 的云函数必须同时在 dependencies 与 overrides 固定 sax 1.x，防止云端装出要求 Node>=22 的 sax@2.x。
+const xmlTriggerDeps = ['wx-server-sdk', 'tcb-admin-node', '@cloudbase/node-sdk', 'cos-nodejs-sdk-v5', 'xml2js'];
+const cloudbaseConfig = JSON.parse(fs.readFileSync(path.join(root, 'cloudbaserc.json'), 'utf8').replace(/^\uFEFF/, ''));
+const configuredRuntimes = new Map();
+for (const fn of [...(cloudbaseConfig.functions || []), ...((cloudbaseConfig.framework?.plugins?.functions?.inputs?.functions) || [])]) {
+  if (fn && fn.name && fn.runtime && !configuredRuntimes.has(fn.name)) configuredRuntimes.set(fn.name, fn.runtime);
+}
+for (const baseDir of [path.join(root, 'functions'), path.join(root, '回车键新网站', 'cloudfunctions')]) {
+  if (!fs.existsSync(baseDir)) continue;
+  for (const entry of fs.readdirSync(baseDir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name.startsWith('_')) continue;
+    const dir = path.join(baseDir, entry.name);
+    const pkgPath = path.join(dir, 'package.json');
+    if (!fs.existsSync(pkgPath)) continue;
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    const deps = pkg.dependencies || {};
+    if (!xmlTriggerDeps.some(dep => Object.prototype.hasOwnProperty.call(deps, dep))) continue;
+    const label = path.relative(root, dir);
+    const version = deps.sax;
+    assert.match(String(version || ''), /^1\.\d+\.\d+$/, label + ' must pin dependencies.sax to exact 1.x');
+    if (configuredRuntimes.get(entry.name) === 'Nodejs10.15') {
+      assert.equal(version, '1.4.1', label + ' Nodejs10.15 must pin sax 1.4.1');
+    }
+    assert.equal(pkg.overrides && pkg.overrides.sax, version, label + ' overrides.sax must match dependencies.sax');
+    const lockPath = path.join(dir, 'package-lock.json');
+    if (fs.existsSync(lockPath)) {
+      const { packages } = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+      assert.deepEqual(packages[''].dependencies, deps, label + ' lock root dependencies');
+      assert.equal(packages['node_modules/sax'].version, version, label + ' lock sax');
+      for (const key of Object.keys(packages).filter(key => key.endsWith('/node_modules/sax'))) {
+        assert.equal(packages[key].version, version, label + ' ' + key);
+      }
+    }
+  }
+}
+
 // 隔离旧运行时能力，不能删除宿主 Object.fromEntries 来影响测试数据库或 SDK。
 function runtimeLoader(db) {
   const context = vm.createContext({ Date, setTimeout, clearTimeout, process: { env: {} }, console: { log() {}, warn() {}, error() {} } });

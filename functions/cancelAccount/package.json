@@ -4,6 +4,10 @@
   "description": "注销账号：验证身份后彻底删除账号、发布内容及关联数据",
   "main": "index.js",
   "dependencies": {
+    "sax": "1.4.1",
     "wx-server-sdk": "~2.6.3"
+  },
+  "overrides": {
+    "sax": "1.4.1"
   }
 }

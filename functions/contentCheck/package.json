@@ -9,8 +9,12 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "sax": "1.4.1",
     "tencentcloud-sdk-nodejs-ims": "4.1.321",
     "tencentcloud-sdk-nodejs-tms": "4.1.311",
     "wx-server-sdk": "^3.0.1"
+  },
+  "overrides": {
+    "sax": "1.4.1"
   }
 }

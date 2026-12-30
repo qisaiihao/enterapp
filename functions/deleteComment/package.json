@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "deleteComment",
   "version": "1.0.0",
   "description": "Deletes a user's own comment",
@@ -9,6 +9,10 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "sax": "1.4.1",
     "wx-server-sdk": "~2.6.3"
+  },
+  "overrides": {
+    "sax": "1.4.1"
   }
 }

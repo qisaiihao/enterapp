@@ -4,6 +4,10 @@
   "description": "用户注册云函数，支持poemid和password",
   "main": "index.js",
   "dependencies": {
+    "sax": "1.4.1",
     "wx-server-sdk": "~2.6.3"
+  },
+  "overrides": {
+    "sax": "1.4.1"
   }
 }

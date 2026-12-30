@@ -4,7 +4,10 @@
   "description": "上传拼贴诗云函数",
   "main": "index.js",
   "dependencies": {
+    "sax": "1.4.1",
     "wx-server-sdk": "~2.6.3"
+  },
+  "overrides": {
+    "sax": "1.4.1"
   }
 }
-

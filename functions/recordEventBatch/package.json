@@ -4,7 +4,10 @@
   "description": "Batch record view events to view_events collection",
   "main": "index.js",
   "dependencies": {
+    "sax": "1.4.1",
     "wx-server-sdk": "~2.6.3"
+  },
+  "overrides": {
+    "sax": "1.4.1"
   }
 }
-

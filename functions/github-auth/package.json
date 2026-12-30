@@ -4,10 +4,14 @@
   "description": "GitHub OAuth authentication for PoemEnter",
   "main": "index.js",
   "dependencies": {
+    "@cloudbase/node-sdk": "^2.4.0",
     "axios": "^0.21.4",
-    "@cloudbase/node-sdk": "^2.4.0"
+    "sax": "1.4.1"
   },
   "cloudbaseConfig": {
     "timeout": 60
+  },
+  "overrides": {
+    "sax": "1.4.1"
   }
 }
