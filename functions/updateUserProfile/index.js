@@ -8,6 +8,21 @@ cloud.init({
 
 const db = cloud.database();
 
+// 用户只保存两种卡片的设置。旧帖按高度比例定位的 y 字段仅在读取旧帖时兼容。
+function normalizeSignatureCard(card) {
+  if (!card || typeof card !== 'object' || Array.isArray(card)) return null;
+  const { size, position } = card;
+  if (position != null && (!Number.isFinite(position.x) || !Number.isFinite(position.bottom))) return null;
+  return {
+    visible: card.visible !== false,
+    size: Number.isFinite(size) ? Math.max(25, Math.min(150, Math.round(size))) : 100,
+    position: position == null ? null : {
+      x: Math.max(0, Math.min(1, position.x)),
+      bottom: Math.max(0, position.bottom)
+    }
+  };
+}
+
 function normalizeAppBackgroundUrl(url) {
   return typeof url === 'string' ? url.trim() : '';
 }
@@ -93,6 +108,7 @@ exports.main = async (event = {}, context = {}) => {
     birthday,
     bio,
     signatureUrl,
+    signatureLayout,
     occupation,
     region,
     school,
@@ -123,6 +139,15 @@ exports.main = async (event = {}, context = {}) => {
     }
     if (signatureUrl !== undefined) {
       updateData.signatureUrl = signatureUrl || '';
+    }
+    if (signatureLayout !== undefined) {
+      const excerpt = normalizeSignatureCard(signatureLayout && signatureLayout.excerpt);
+      const full = normalizeSignatureCard(signatureLayout && signatureLayout.full);
+      if (!excerpt || !full) {
+        return { success: false, code: 'INVALID_SIGNATURE_LAYOUT', message: '签名位置无效，请重新调整' };
+      }
+      // 整体替换，确保重置后的 null 位置可以再次改成对象。布局不回写到各个帖子。
+      updateData.signatureLayout = database.command.set({ excerpt, full });
     }
     if (occupation !== undefined) {
       updateData.occupation = occupation;
@@ -161,7 +186,7 @@ exports.main = async (event = {}, context = {}) => {
     const users = database.collection('users');
     const fields = ['nickName', 'avatarUrl', 'signatureUrl'].filter(key => key in updateData);
     let userId;
-    if (poemId || fields.length) {
+    if (poemId || fields.length || signatureLayout !== undefined) {
       const { data: matches } = await users.where({ _openid: openid }).limit(2).get();
       if (matches.length === 0) return { success: false, code: 'USER_NOT_FOUND', message: '账号不存在，请重新登录' };
       if (matches.length > 1) return { success: false, code: 'AMBIGUOUS_ACCOUNT', message: '账号信息重复，请联系管理员处理' };

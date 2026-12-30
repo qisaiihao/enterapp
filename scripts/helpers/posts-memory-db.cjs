@@ -99,7 +99,8 @@ function memoryDb(initial, command, options = {}) {
         async add({data}){options.beforeWrite?.({name,op:'add',data});calls.push({name,op:'add'});const _id=data._id||'new-'+(++sequence);if(tables[name].some(row=>row._id===_id))throw Error('duplicate key');tables[name].push({...clone(data),_id});return {_id};},
         async set({data}){options.beforeWrite?.({name,op:'set',data});calls.push({name,op:'set'});if(!state.id)throw Error('set requires document id');const index=tables[name].findIndex(row=>row._id===state.id);const row={...clone(data),_id:state.id};if(index<0)tables[name].push(row);else tables[name][index]=row;return {_id:state.id};},
         async update({data}){options.beforeWrite?.({name,op:'update',data});calls.push({name,op:'update'});const rows=selected();for(const row of rows)for(const [key,value]of Object.entries(data)){
-          if(value && value.operator==='remove')delete row[key];else if(value && value.operator==='inc')row[key]=(row[key]||0)+value.operands[0];else row[key]=clone(value);
+          if(value && value.operator==='set')row[key]=clone(value.operands[0]);
+          else if(value && value.operator==='remove')delete row[key];else if(value && value.operator==='inc')row[key]=(row[key]||0)+value.operands[0];else row[key]=clone(value);
         }return {stats:{updated:rows.length}};},
         async remove(){const rows=selected();tables[name]=tables[name].filter(row=>!rows.includes(row));return {stats:{removed:rows.length}};},
         aggregate(){return aggregate([]);}

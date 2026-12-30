@@ -49,13 +49,7 @@
                       </block>
                     </view>
 
-                    <view v-if="entry.item.isExpanded && entry.item.authorSignature" class="user-signature">
-                      <image v-if="mediaSrc(entry.item.authorSignature, 'optional')" class="signature-image" :src="mediaSrc(entry.item.authorSignature, 'optional')" @load="mediaReady(entry.item.authorSignature)" @error="mediaError(entry.item.authorSignature)" mode="aspectFit"></image>
-                    </view>
-
-                    <view v-if="!entry.item.isExpanded && entry.item.authorSignature" class="user-signature-small">
-                      <image v-if="mediaSrc(entry.item.authorSignature, 'optional')" class="signature-image-small" :src="mediaSrc(entry.item.authorSignature, 'optional')" @load="mediaReady(entry.item.authorSignature)" @error="mediaError(entry.item.authorSignature)" mode="aspectFit"></image>
-                    </view>
+                    <PostSignature :post="entry.item" :small="!entry.item.isExpanded" />
                   </view>
                 </view>
 
@@ -102,13 +96,7 @@
                       </block>
                     </view>
 
-                    <view v-if="entry.item.isExpanded && entry.item.authorSignature" class="user-signature">
-                      <image v-if="mediaSrc(entry.item.authorSignature, 'optional')" class="signature-image" :src="mediaSrc(entry.item.authorSignature, 'optional')" @load="mediaReady(entry.item.authorSignature)" @error="mediaError(entry.item.authorSignature)" mode="aspectFit"></image>
-                    </view>
-
-                    <view v-if="!entry.item.isExpanded && entry.item.authorSignature" class="user-signature-small">
-                      <image v-if="mediaSrc(entry.item.authorSignature, 'optional')" class="signature-image-small" :src="mediaSrc(entry.item.authorSignature, 'optional')" @load="mediaReady(entry.item.authorSignature)" @error="mediaError(entry.item.authorSignature)" mode="aspectFit"></image>
-                    </view>
+                    <PostSignature :post="entry.item" :small="!entry.item.isExpanded" />
                   </view>
                 </view>
 
@@ -152,15 +140,7 @@
                     </block>
                   </view>
 
-                  <!-- 作者签名 - 展开时显示大签名 -->
-                  <view v-if="item.isExpanded && item.authorSignature" class="user-signature">
-                    <image v-if="mediaSrc(item.authorSignature, 'optional')" class="signature-image" :src="mediaSrc(item.authorSignature, 'optional')" @load="mediaReady(item.authorSignature)" @error="mediaError(item.authorSignature)" mode="aspectFit"></image>
-                  </view>
-
-                  <!-- 作者签名 - 折叠时显示小签名 -->
-                  <view v-if="!item.isExpanded && item.authorSignature" class="user-signature-small">
-                    <image v-if="mediaSrc(item.authorSignature, 'optional')" class="signature-image-small" :src="mediaSrc(item.authorSignature, 'optional')" @load="mediaReady(item.authorSignature)" @error="mediaError(item.authorSignature)" mode="aspectFit"></image>
-                  </view>
+                  <PostSignature :post="item" :small="!item.isExpanded" />
                 </view>
               </view>
 
@@ -239,6 +219,7 @@ import AppMotion from '@/components/overlay/AppMotion.vue';
 import PoemSelectionItem from '@/components/poem/PoemSelectionItem.vue';
 import skeleton from '@/components/skeleton/skeleton';
 import dualActionTopBar from '@/components/dual-action-top-bar/dual-action-top-bar.vue';
+import PostSignature from '@/components/poem/PostSignature.vue';
 import PoemCardHeading from '@/components/poem/PoemCardHeading.vue';
 import { cloudCall } from '@/utils/cloudCall.js';
 import likeIcon from '@/utils/likeIcon.js';
@@ -248,7 +229,6 @@ import { getOpenid } from '@/utils/app-state.js';
 import { attachPoemDisplayFields } from '../../utils/poemDisplay.js';
 import { getLatestLikeStatus } from '../../utils/likeStatusSync.js';
 import { getWindowInfoCompat } from '@/utils/system-info.js';
-// authorSignature???????????????????ignatureCache
 
 const PAGE_SIZE = 10;
 
@@ -258,7 +238,8 @@ export default {
   components: { AppMotion, PoemSelectionItem,
     skeleton,
     dualActionTopBar,
-    PoemCardHeading
+    PoemCardHeading,
+    PostSignature
   },
   data() {
     return {
@@ -974,42 +955,6 @@ export default {
   height: 80rpx;
   filter: var(--app-post-action-icon-filter, none);
   opacity: var(--app-post-action-icon-opacity, 1);
-}
-
-/* 用户签名样式 */
-.user-signature {
-  position: absolute;
-  bottom: -25rpx; /* 从15rpx往下移动40rpx */
-  right: 60rpx;
-  z-index: 10;
-  pointer-events: none; /* 防止签名影响点击事件 */
-}
-
-.signature-image {
-  width: 180rpx;
-  height: 90rpx;
-  opacity: 0.8; /* 稍微透明，不抢夺主要内容的注意力 */
-  filter: drop-shadow(0 2rpx 4rpx rgba(0, 0, 0, 0.1)); /* 添加轻微阴影 */
-  display: block; /* 确保图片正确显示 */
-  background: transparent; /* 确保背景透明 */
-}
-
-/* 小签名样式 - 折叠状态下显示 */
-.user-signature-small {
-  position: absolute;
-  bottom: 30rpx;
-  right: 60rpx;
-  z-index: 10;
-  pointer-events: none; /* 防止签名影响点击事件 */
-}
-
-.signature-image-small {
-  width: 100rpx;
-  height: 50rpx;
-  opacity: 0.6; /* 更透明，不抢夺主要内容的注意力 */
-  filter: drop-shadow(0 1rpx 2rpx rgba(0, 0, 0, 0.1)); /* 添加轻微阴影 */
-  display: block; /* 确保图片正确显示 */
-  background: transparent; /* 确保背景透明 */
 }
 
 .loading-footer { 

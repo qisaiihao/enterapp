@@ -46,6 +46,7 @@ const db = {
   }
 };
 const context = { exports: {}, console, require(name) {
+  if (name === './_lib/posts/signatures') return require('../functions/getWeeklyContent/_lib/posts/signatures');
   if (name === './_lib/posts') return { createPostsDatabase: raw => raw, withPostResponse: handler => handler };
   assert.equal(name, 'wx-server-sdk');
   return { init() {}, database: () => db };

@@ -13,6 +13,7 @@
         v-for="(item, index) in rankingItems"
         :key="item._id || item.postId || index"
         class="ranking-poem-card"
+        show-signature
         :post="item"
         :index="index"
         @card-tap="toggleCardExpansion"

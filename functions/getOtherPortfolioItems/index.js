@@ -1,4 +1,5 @@
 const { createPostsDatabase, withPostResponse, isRestricted } = require('./_lib/posts');
+const { signatureFields } = require('./_lib/posts/signatures');
 // 云函数 getOtherPortfolioItems 的入口文件
 const cloud = require('wx-server-sdk');
 
@@ -128,6 +129,7 @@ exports.main = async (event, context) => {
 
       return {
         ...post,
+        ...signatureFields(post, authorInfo),
         isVoted: userVotedPostIds.has(post._id),
         likeIcon: userVotedPostIds.has(post._id) ? '/static/images/seedplus.png' : '/static/images/seed.png',
         isExpanded: false, // 默认折叠状态

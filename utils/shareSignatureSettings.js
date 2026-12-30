@@ -1,7 +1,8 @@
 import { getActiveAccountId } from './app-state.js';
+import { resolveSignatureLayout } from './signatureLayout.js';
 
 export function readShareSignature(post) {
-    const full = post.signatureLayout?.full;
+    const full = resolveSignatureLayout(post)?.full;
     if (full) {
         return {
             signatureSize: full.size,
@@ -9,7 +10,7 @@ export function readShareSignature(post) {
             signaturePosition: full.position
         };
     }
-    // 尚未设置发布版式的旧诗，沿用本机之前选过的导出大小和显示状态。
+    // 作者尚未调整且旧诗没有单独布局时，沿用本机之前选过的导出设置。
     let saved;
     if (post._id) {
         try {

@@ -31,9 +31,9 @@
 
             <PoemCreationMeta v-if="showCreationMeta" :post="post" :color="cardTextColor" />
 
-            <PoemSignature v-if="canShowSignature" :src="post.authorSignature" :settings="post.signatureLayout?.full"
-              :vertical="post.poemVertical" :creation="showCreationMeta" series :editable="preview" :editing="editingSignature"
-              @select="$emit('signature-select', $event)" @change="$emit('signature-change', $event)" />
+            <PoemSignature v-if="canShowSignature" :src="post.authorSignature" :settings="signatureLayout?.full"
+              :vertical="post.poemVertical" :creation="showCreationMeta" series :editing="editingSignature"
+              @change="$emit('signature-change', $event)" />
           </view>
         </view>
 
@@ -99,10 +99,9 @@
           <PoemCreationMeta v-if="showCreationMeta" :post="post" :color="cardTextColor" />
 
           <PoemSignature v-if="canShowSignature" :key="post.isExpanded ? 1 : 0" :src="post.authorSignature"
-            :settings="post.isExpanded ? post.signatureLayout?.full : post.signatureLayout?.excerpt"
+            :settings="post.isExpanded ? signatureLayout?.full : signatureLayout?.excerpt"
             :small="!post.isExpanded" :vertical="post.poemVertical" :creation="showCreationMeta"
-            :editable="preview" :editing="editingSignature"
-            @select="$emit('signature-select', $event)" @change="$emit('signature-change', $event)" />
+            :editing="editingSignature" @change="$emit('signature-change', $event)" />
         </view>
       </view>
 
@@ -134,6 +133,7 @@ import { getPostLikeIcon } from '@/utils/postLikeIcon.js';
 import { getReadableTextColor, getThemedCardBackgroundColor } from '@/utils/uiHelpers.js';
 import PoemSignature from './PoemSignature.vue';
 import PoemCardHeading from './PoemCardHeading.vue';
+import { resolveSignatureLayout } from '@/utils/signatureLayout.js';
 import PoemCreationMeta from './PoemCreationMeta.vue';
 import { getCreationLabel } from '@/utils/poemCreation.js';
 import { getPoemFontVars } from '@/utils/poemTypography.js';
@@ -209,7 +209,6 @@ export default {
   // #endif
   emits: [
     'card-tap',
-    'signature-select',
     'signature-change',
     'vote',
     'comment',
@@ -276,6 +275,9 @@ export default {
     },
     highlightLines() {
       return Array.isArray(this.post.displayHighlightLines) ? this.post.displayHighlightLines : [];
+    },
+    signatureLayout() {
+      return this.preview ? this.post.signatureLayout : resolveSignatureLayout(this.post);
     },
     canShowSignature() {
       const signature = this.post.authorSignature;

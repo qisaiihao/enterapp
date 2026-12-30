@@ -187,6 +187,15 @@ async function main() {
         }
     }
 
+    for (const entry of ['add', 'preview']) {
+        requests.length = 0;
+        const data = { ...editor, signatureLayout: null, isEditMode: true, editingPostId: 'existing' };
+        if (entry === 'add') await add.methods.submitToDatabase.call(data, []);
+        else await preview.methods.submitToDatabase.call({ post: { signatureLayout }, publishSuccess() {}, publishFail(error) { throw error; } }, data, []);
+        assert.equal(requests.length, 1);
+        assert.ok(!('signatureLayout' in requests[0]), entry + ' preserves the original snapshot without writing the profile layout');
+    }
+
     const { expandFields } = require('../functions/_shared/posts/query');
     assert.equal(expandFields({ content: true }).poemFontSize, true, 'Feed projections retain typography');
     assert.equal(expandFields({ content: true }).poemTextStyles, true);

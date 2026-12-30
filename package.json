@@ -43,7 +43,7 @@
 		"test:layout": "node scripts/test-layout-responsive.cjs",
 		"test:layout:h5": "node scripts/test-responsive-layout-h5.cjs",
 		"test:overlays": "node scripts/test-app-overlays.cjs && node scripts/test-delete-modal.cjs && node scripts/test-sheet-motion.cjs && node scripts/test-dialog-motion.cjs && node scripts/test-publish-back.cjs && node scripts/test-login-native-modal.cjs",
-		"test:signature": "node scripts/test-signature-background.cjs",
+		"test:signature": "node scripts/test-signature-background.cjs && node scripts/test-profile-signatures.cjs",
 		"test:vote-profile": "node scripts/test-vote-consistency.cjs && node scripts/test-profile-pagination.cjs && node scripts/test-profile-original-filter.cjs && node scripts/test-collage-likes.cjs && node scripts/test-post-like-icons.cjs && node scripts/test-my-liked-posts.cjs",
 		"test:like-icons:h5": "node scripts/test-post-like-icons-h5.cjs",
 		"test:portfolio": "node scripts/test-portfolio-tables.cjs && node scripts/test-portfolio-cover.cjs && node scripts/test-list-optimistic.cjs",

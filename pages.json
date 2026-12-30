@@ -204,6 +204,12 @@
           }
         },
         {
+          "path": "signature-adjust/signature-adjust",
+          "style": {
+            "navigationBarTitleText": "签名调整"
+          }
+        },
+        {
           "path": "following/following",
           "style": {
             "navigationStyle": "custom",

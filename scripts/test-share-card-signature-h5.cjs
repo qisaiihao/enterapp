@@ -24,6 +24,7 @@ async function main() {
   try {
     browser = await puppeteer.launch({ executablePath, headless: true });
     const page = await browser.newPage();
+    page.on('pageerror', error => console.error(error.message));
     page.setDefaultTimeout(20000);
     await page.setViewport({ width: 430, height: 932, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
     await page.setRequestInterception(true);
@@ -32,9 +33,10 @@ async function main() {
       const isLocal = [appUrl.origin, imageOrigin].includes(url.origin) || ['data:', 'blob:'].includes(url.protocol);
       return isLocal ? request.continue() : request.abort();
     });
-    await page.goto(`${appUrl.href}#/pages/login/login`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${appUrl.href}#/pages/login/login`, { waitUntil: 'networkidle2' });
     await page.waitForFunction(() => typeof uni !== 'undefined' && getCurrentPages().at(-1)?.$vm);
     const signature = await page.evaluate(async origin => {
+      const globals = getCurrentPages().at(-1).$vm.$.appContext.config.globalProperties;
       const consent = await import('/utils/privacyConsent.js');
       consent.acceptPrivacyConsent();
       const auth = (await import('/utils/auth.js')).default;
@@ -54,9 +56,14 @@ async function main() {
       (await import('/utils/app-state.js')).setUserSession(user, user._openid);
       uni.$ensureTcbAuthenticated = async () => {};
       const tcb = { __skipAuth: true };
-      getCurrentPages().at(-1).$vm.$.appContext.config.globalProperties.$tcb = tcb;
+      globals.$tcb = tcb;
       uni.$tcb = getApp().$tcb = tcb;
       tcb.callFunction = async ({ name, data }) => {
+        if (name === 'updateUserProfile') {
+          window.savedProfile = JSON.parse(JSON.stringify(data));
+          user.signatureLayout = window.savedProfile.signatureLayout;
+          return { result: { success: true } };
+        }
         if (name === 'contentCheck') {
           window.published = { ...data, _id: 'allowed', _openid: 'viewer', authorSignature: user.signatureUrl };
           return { result: { success: true, code: 0, postId: 'allowed' } };
@@ -68,7 +75,8 @@ async function main() {
         }
         if (name === 'getPostDetail') return { result: { success: true, post: {
           ...window.published, _id: data.postId, authorName: '林夕',
-          signatureLayout: data.postId === 'allowed' ? window.published.signatureLayout :
+          _openid: 'another-author',
+          signatureLayout: data.postId === 'allowed' ? user.signatureLayout :
             data.postId === 'hidden' ? { full: { size: 100, visible: false, position: null } } : null,
           authorSignature: origin + '/' + data.postId + '.png'
         } } };
@@ -81,30 +89,23 @@ async function main() {
     const route = name => page.waitForFunction(path => getCurrentPages().at(-1)?.route === path && !!getCurrentPages().at(-1)?.$vm, {}, name);
     await page.evaluate(() => uni.switchTab({ url: '/pages/index/index' }));
     await route('pages/index/index');
-    await page.evaluate(() => uni.navigateTo({ url: '/pages-publish/add/add' }));
-    await route('pages-publish/add/add');
-    await page.waitForSelector('.floating-action-btn');
-    const preview = async () => {
-      await page.evaluate(() => getCurrentPages().at(-1).$vm.goToPreview());
-      await route('pages-publish/preview/preview');
-      await page.waitForSelector('.signature-edit', { visible: true });
-      await page.waitForSelector('.signature-image-small img');
-      await page.tap('.full-tab');
-      await page.waitForSelector('.signature-image img');
+    await page.evaluate(() => uni.navigateTo({ url: '/pages-user/profile-edit/profile-edit' }));
+    await route('pages-user/profile-edit/profile-edit');
+    await page.waitForSelector('.signature-remove-btn', { visible: true });
+    const adjust = async () => {
+      await page.tap('.signature-adjust-btn');
+      await route('pages-user/signature-adjust/signature-adjust');
+      await page.waitForSelector('.signature-full .signature-resize', { visible: true });
+      await page.waitForSelector('.signature-excerpt .signature-image-small', { visible: true });
     };
-    await page.evaluate(() => {
-      Object.assign(getCurrentPages().at(-1).$vm, {
-        title: '晚风', content: '月光落在院子里\n雨打在窗前\n一盏灯，留住了傍晚\n\n树梢微微摇晃\n晚风捎来一封信',
-        publishMode: 'poem', isOriginal: true, author: '林夕', highlightLines: ['月光落在院子里', '雨打在窗前']
-      });
-    });
-    const cardSettings = () => page.evaluate(() => JSON.parse(JSON.stringify(getCurrentPages().at(-1).$vm.post.signatureLayout)));
-    const handle = () => page.$eval('.signature-handle', el => {
+    const cardSettings = () => page.evaluate(() => JSON.parse(JSON.stringify(getCurrentPages().at(-1).$vm.layout)));
+    let cardSelector = '.signature-full';
+    const handle = () => page.$eval(cardSelector + ' .signature-handle', el => {
       const card = el.closest('.signature-plane').getBoundingClientRect();
       const rect = el.getBoundingClientRect();
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, width: rect.width, height: rect.height,
         relativeX: (rect.left - card.left) / (card.width - rect.width),
-        relativeY: (rect.top - card.top) / (card.height - rect.height) };
+        bottom: card.bottom - rect.bottom };
     });
     const drag = async (dx, dy) => {
       const start = await handle();
@@ -119,7 +120,7 @@ async function main() {
     };
     const resizeCorner = async (factor, mouse = false) => {
       const start = await handle();
-      const knob = await page.$eval('.signature-resize', el => {
+      const knob = await page.$eval(cardSelector + ' .signature-resize', el => {
         const rect = el.getBoundingClientRect();
         return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
       });
@@ -152,72 +153,127 @@ async function main() {
       assert.ok(Math.abs(end.width * 2 - width) < 2, 'Pinching scales the selected signature');
       assert.ok(Math.abs(end.x - x) < 2 && Math.abs(end.y - y) < 2, 'Pinching in place keeps the center fixed');
     };
-    await preview();
+    await adjust();
     const initial = await handle();
-    await page.tap('.signature-handle');
-    await page.waitForSelector('.signature-resize', { visible: true });
-    assert.deepEqual(await handle(), initial, 'Selecting does not move the card');
-    assert.match(await page.$eval('.signature-tools', el => getComputedStyle(el).fontFamily), /Huiwen-mincho/);
+    await page.tap('.signature-full .signature-handle');
+    assert.deepEqual(await handle(), initial, 'Tapping the handle does not move the card');
+    assert.match(await page.$eval('.signature-full .post-content', el => getComputedStyle(el).fontFamily), /Huiwen-mincho/);
     assert.equal(await page.$('.signature-slider, .signature-value'), null);
-    assert.doesNotMatch(await page.$eval('.signature-tools', el => el.textContent), /%/);
+    assert.doesNotMatch(await page.$eval('.signature-adjust', el => el.textContent), /%/);
     await resizeCorner(0.65);
     await resizeCorner(1.3, true);
-    await page.tap('.signature-reset');
+    await page.tap('.signature-full .signature-reset');
     await pinch();
     assert.ok(Math.abs((await handle()).width * 2 - initial.width) < 2);
-    await page.tap('.signature-switch');
-    await page.waitForSelector('.signature-handle', { hidden: true });
+    await page.tap('.signature-full .signature-toggle');
+    await page.waitForSelector('.signature-full .signature-handle', { hidden: true });
     assert.equal((await cardSettings()).full.visible, false);
-    await page.tap('.signature-switch');
+    await page.tap('.signature-full .signature-toggle');
     assert.equal((await cardSettings()).full.size, 50);
-    await page.waitForSelector('.signature-handle', { visible: true });
-    const beforeDeselect = await handle();
-    await page.tap('.signature-plane');
-    await page.waitForSelector('.signature-resize', { hidden: true });
-    assert.deepEqual(await handle(), beforeDeselect, 'Tapping outside clears selection without moving the signature');
+    await page.waitForSelector('.signature-full .signature-handle', { visible: true });
+    const beforeTap = await handle();
+    await page.tap('.signature-full .signature-plane');
+    assert.deepEqual(await handle(), beforeTap, 'Tapping outside keeps the placement');
     await drag(-8, -6);
-    await page.tap('.signature-reset');
+    await page.tap('.signature-full .signature-reset');
     assert.deepEqual((await cardSettings()).full, { size: 100, visible: true, position: null });
     await pinch();
     const full = await drag(-135, -36);
-    await page.tap('.excerpt-tab');
-    await page.waitForSelector('.signature-image-small');
-    assert.doesNotMatch(await page.$eval('.preview-poem', el => el.textContent), /晚风捎来/);
+    cardSelector = '.signature-excerpt';
     assert.equal((await cardSettings()).excerpt.size, 100);
     await resizeCorner(0.23);
     assert.equal((await cardSettings()).excerpt.size, 25);
     await drag(-16, 0);
     assert.equal((await cardSettings()).excerpt.size, 25, 'The smallest signature can still be moved independently');
     await resizeCorner(2);
-    await page.tap('.signature-reset');
+    await page.tap('.signature-excerpt .signature-reset');
     const excerpt = await drag(-185, -30);
     const layout = await cardSettings();
-    assert.deepEqual(await page.evaluate(() => uni.getStorageSync('publish_working_draft_v1').signatureLayout), layout);
-    await page.tap('.full-tab');
-    await page.waitForSelector('.signature-image');
+    assert.ok(layout.excerpt.position.bottom > 0 && layout.full.position.bottom > 0);
+    assert.notDeepEqual(layout.excerpt.position, layout.full.position);
+    cardSelector = '.signature-full';
     assert.deepEqual(await handle(), full);
+    await page.tap('.signature-save');
+    await route('pages-user/profile-edit/profile-edit');
+    assert.deepEqual(await page.evaluate(() => window.savedProfile.signatureLayout), layout);
+    assert.deepEqual(await page.evaluate(() => uni.getStorageSync('userInfo').signatureLayout), layout);
+    await adjust();
+    assert.deepEqual(await cardSettings(), layout, 'Reopening the settings restores both layouts');
+    await page.tap('.signature-full .signature-reset');
+    await page.evaluate(() => uni.navigateBack());
+    await route('pages-user/profile-edit/profile-edit');
+    assert.deepEqual(await page.evaluate(() => JSON.parse(JSON.stringify(getCurrentPages().at(-1).$vm.signatureLayout))), layout, 'Back discards unsaved changes');
+    await page.evaluate(() => uni.navigateBack());
+    await route('pages/index/index');
+    await page.evaluate(() => uni.navigateTo({ url: '/pages-publish/add/add' }));
+    await route('pages-publish/add/add');
+    await page.waitForSelector('.floating-action-btn');
+    await page.evaluate(() => {
+      Object.assign(getCurrentPages().at(-1).$vm, {
+        title: '晚风', content: '月光落在院子里\n雨打在窗前\n一盏灯，留住了傍晚\n\n树梢微微摇晃\n晚风捎来一封信',
+        publishMode: 'poem', isOriginal: true, author: '林夕', highlightLines: ['月光落在院子里', '雨打在窗前']
+      });
+    });
+    const checkPosition = async expected => {
+      const actual = await handle();
+      assert.ok(Math.abs(actual.relativeX - expected.relativeX) < 0.005, 'Horizontal placement matches settings');
+      assert.ok(Math.abs(actual.bottom - expected.bottom) < 1, 'Bottom offset matches settings');
+      assert.equal(actual.width, expected.width);
+    };
+    cardSelector = '.preview-poem';
+    const preview = async () => {
+      await page.evaluate(() => getCurrentPages().at(-1).$vm.goToPreview());
+      await route('pages-publish/preview/preview');
+      await page.waitForSelector('.preview-poem .signature-image-small img');
+      assert.equal(await page.$('.signature-tools, .signature-edit, .signature-views, .preview-poem .can-drag'), null);
+      assert.ok(await page.$eval('.preview-poem', el => el.getBoundingClientRect().top < 60), 'The removed toolbar leaves no gap');
+      assert.doesNotMatch(await page.$eval('.preview-poem', el => el.textContent), /晚风捎来/);
+      await checkPosition(excerpt);
+      await page.tap('.preview-poem .post-content');
+      await page.waitForSelector('.preview-poem .signature-image img');
+      await checkPosition(full);
+    };
+    await preview();
+    assert.equal(await page.evaluate(() => uni.getStorageSync('publish_working_draft_v1').signatureLayout ?? null), null);
     await page.evaluate(() => uni.navigateBack());
     await route('pages-publish/add/add');
     await preview();
-    assert.deepEqual(await cardSettings(), layout, 'Returning from composition keeps both layouts');
+    assert.deepEqual(await page.evaluate(() => JSON.parse(JSON.stringify(getCurrentPages().at(-1).$vm.previewPoemCard.signatureLayout))), layout);
     await page.tap('.bottom-buttons .button-item:last-child');
     await page.waitForFunction(() => !!window.published);
-    assert.deepEqual(await page.evaluate(() => window.published.signatureLayout), layout, 'Publishing includes both layouts');
+    assert.equal(await page.evaluate(() => window.published.signatureLayout ?? null), null, 'Publication does not freeze the profile settings');
     await route('pages/index/index');
     await page.evaluate(() => uni.switchTab({ url: '/pages/poem-square/poem-square' }));
     await route('pages/poem-square/poem-square');
     await page.waitForSelector('.poem-card .signature-image-small', { visible: true });
     assert.equal(await page.$('.poem-card .signature-resize'), null, 'Published signatures have no editing controls');
+    cardSelector = '.poem-card';
     for (const expected of [excerpt, full]) {
       if (expected === full) {
         await page.tap('.poem-card .post-content');
         await page.waitForSelector('.poem-card .signature-image', { visible: true });
         await page.$eval('.poem-card', el => Promise.all(el.getAnimations().map(animation => animation.finished.then(() => true))));
       }
-      const actual = await handle();
-      for (const axis of ['relativeX', 'relativeY']) assert.ok(Math.abs(actual[axis] - expected[axis]) < 0.005, axis + ' matches preview');
-      assert.equal(actual.width, expected.width);
+      await checkPosition(expected);
     }
+    await page.$eval('.poem-card .post-content', el => { el.style.minHeight = '1500px'; });
+    await checkPosition(full);
+    await page.$eval('.poem-card .post-content', el => { el.style.minHeight = ''; });
+    // 模拟同一页仍展示上一次读取的旧帖。作者再次保存时，已有卡片也应立即更新。
+    const setLayout = layout => page.evaluate(async next => {
+      const { setProfileSignatureLayout } = await import('/utils/signatureLayout.js');
+      setProfileSignatureLayout('viewer', next);
+      await getCurrentPages().at(-1).$vm.$nextTick();
+    }, layout);
+    await setLayout({ ...layout, full: { ...layout.full, position: { x: 1, bottom: 900 } } });
+    const clamped = await page.$eval('.poem-card .signature-handle', el => {
+      const plane = el.closest('.signature-plane').getBoundingClientRect();
+      const rect = el.getBoundingClientRect();
+      return Math.abs(plane.top - rect.top) < 1 && Math.abs(plane.right - rect.right) < 1;
+    });
+    assert.ok(clamped, 'An oversized bottom offset stops at the top edge on short cards');
+    await setLayout(layout);
+    await checkPosition(full);
     let original;
     let published;
     for (const postId of ['denied', 'allowed', 'hidden', 'allowed']) {
@@ -252,13 +308,13 @@ async function main() {
           }
         }
         window.lastExport = detail.shareImageFilePath;
-        return { signaturePixels, height: saved.height, sharedPreview: detail.shareImageUrl === detail.shareImageFilePath,
+        return { signaturePixels, width: saved.width, height: saved.height, sharedPreview: detail.shareImageUrl === detail.shareImageFilePath,
           signatureWidth: right - left + 1, signatureHeight: bottom - top + 1,
           centerX: (left + right + 1) / (2 * saved.width), centerY: (top + bottom + 1) / (2 * saved.height) };
       });
       const pixels = await readExport();
       assert.ok(pixels.sharedPreview, 'Preview and save must use the same generated image');
-      assert.equal(await page.$('.signature-btn'), null, 'Signature placement belongs to publication');
+      assert.equal(await page.$('.signature-btn'), null, 'Signature placement belongs to the profile');
       if (postId === 'hidden') {
         assert.equal(pixels.signaturePixels, 0);
       } else if (postId === 'denied') {
@@ -269,9 +325,9 @@ async function main() {
         assert.equal(pixels.signatureWidth, original.signatureWidth / 2);
         assert.equal(pixels.signatureHeight, original.signatureHeight / 2);
         assert.ok(pixels.height < original.height);
-        const { x, y } = layout.full.position;
+        const { x, bottom } = layout.full.position;
         assert.ok(Math.abs(pixels.centerX - (x * 630 + 60) / 750) < 0.005);
-        assert.ok(Math.abs(pixels.centerY - (y * (pixels.height - 80) + 40) / pixels.height) < 0.005);
+        assert.ok(Math.abs((1 - pixels.centerY) * pixels.height * 750 / pixels.width - (bottom + 20)) < 1, JSON.stringify({ pixels, bottom }));
         if (published) assert.deepEqual(pixels, published, 'Reopening restores the same signature size and placement');
         published = pixels;
       }
@@ -281,7 +337,7 @@ async function main() {
     for (const id of ['denied', 'allowed']) {
       assert.ok(requests.some(req => req.path === `/${id}.png` && req.origin === appUrl.origin), `${id} must try a browser CORS request`);
     }
-    console.log('[test-share-card-signature-h5] PASS: selection, corner resize, pinch, dragging, both layouts, drafts, publication, per-poem JPEG position, typeface, size, visibility, reset and CORS');
+    console.log('[test-share-card-signature-h5] PASS: profile save, resize, pinch, drag, bottom offsets, both cards, drafts, read-only preview, publication, JPEG, typeface, visibility, reset and CORS');
   } finally {
     if (browser) await browser.close();
     await new Promise(resolve => imageServer.close(resolve));

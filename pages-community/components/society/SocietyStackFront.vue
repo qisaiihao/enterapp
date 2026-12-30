@@ -8,8 +8,9 @@
       @tap.stop="$emit('author', card)"
     />
     <text class="stack-copy">{{ copy }}</text>
+    <PoemSignature v-if="showSignature && excerpt" class="stack-signature" :src="card.authorSignature" :settings="excerpt" small />
     <image
-      v-if="card.authorSignature && !card.isAnonymous && mediaSrc(card.authorSignature, 'optional')"
+      v-else-if="showSignature && mediaSrc(card.authorSignature, 'optional')"
       class="stack-signature"
       :src="mediaSrc(card.authorSignature, 'optional')"
       @load="mediaReady(card.authorSignature)"
@@ -20,8 +21,12 @@
   </view>
 </template>
 <script>
+import PoemSignature from '@/components/poem/PoemSignature.vue';
+import { resolveSignatureLayout } from '@/utils/signatureLayout.js';
+
 export default {
   name: 'SocietyStackFront',
+  components: { PoemSignature },
   props: {
     card: { type: Object, required: true },
     avatar: { type: String, required: true },
@@ -29,6 +34,12 @@ export default {
   },
   emits: ['author'],
   computed: {
+    showSignature() {
+      return !this.card.isAnonymous && this.card.isOriginal !== false && !!this.card.authorSignature;
+    },
+    excerpt() {
+      return resolveSignatureLayout(this.card)?.excerpt;
+    },
     copy() {
       const highlights = Array.isArray(this.card.displayHighlightLines)
         ? this.card.displayHighlightLines.filter(line => typeof line === 'string' && line.trim()) : [];

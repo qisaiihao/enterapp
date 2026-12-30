@@ -377,6 +377,67 @@ async function removeSignatureSaveTests() {
     assert.deepEqual(uploads, []);
 }
 
+async function signatureAdjustmentTests() {
+    const writes = [], synced = [], invalidated = [];
+    const flags = {};
+    const ui = { showLoading() {}, hideLoading() {}, showToast() {}, setStorageSync(key, value) { flags[key] = value; }, navigateBack() {} };
+    let owner = 'me', success = false, session = { _openid: owner, nickName: 'saved' };
+    const page = loadPage(null, ui, {
+        normalizeStickerAvatarPath: value => value, isStickerAvatar: () => false,
+        getActiveAccountId: () => owner, getAppState: () => ({ userInfo: session }),
+        setUserSession(user) { session = user; }, setProfileSignatureLayout(id, layout) { synced.push({ id, layout }); },
+        invalidateMyInfo() { invalidated.push('me'); }, invalidateMyProfile() { invalidated.push('profile'); },
+        invalidateUserInfo(id) { invalidated.push('user:' + id); }, invalidateWeeklyContent() { invalidated.push('weekly'); },
+        signatureCache: { clearUserSignature(id) { invalidated.push('signature:' + id); } },
+        writeLocalGrowthStatsVisibility() {}, emitAvatarUpdated() {}, getCurrentPages: () => [],
+        uploadFile: async () => 'cloud://new'
+    });
+    const layout = {
+        excerpt: { size: 80, visible: false, position: { x: 0.3, bottom: 32 } },
+        full: { size: 110, visible: true, position: { x: 0.6, bottom: 45 } }
+    };
+    Object.assign(page, { _profileOwnerId: owner, signatureUrl: 'saved.png', nickName: 'unsaved' });
+    page.originalData.signatureUrl = page.signatureUrl;
+    page.callCloudFunction = async (name, data) => {
+        assert.equal(name, 'updateUserProfile');
+        writes.push({ ...data });
+        return { result: { success } };
+    };
+    await assert.rejects(page.saveSignatureAdjustment(layout), /保存失败/);
+    assert.equal(page.signatureLayout, null);
+    assert.equal(synced.length + invalidated.length, 0, '失败不能影响其他页面');
+    success = true;
+    await page.saveSignatureAdjustment(layout);
+    assert.deepEqual(writes[1], { signatureLayout: layout }, '调整位置不提交资料页的其他修改');
+    assert.equal(session.nickName, 'saved');
+    assert.equal(page.nickName, 'unsaved');
+    assert.equal(session.signatureLayout, layout);
+    assert.deepEqual(synced, [{ id: owner, layout }]);
+    assert.deepEqual(invalidated, ['me', 'profile', 'user:me', 'weekly', 'signature:me']);
+
+    const next = { ...layout, full: { ...layout.full, position: null } };
+    page.signatureTempPath = 'local.png';
+    await page.saveSignatureAdjustment(next);
+    assert.equal(page.pendingSignatureLayout, next);
+    assert.equal(writes.length, 2, '新图等待资料页完成审核和上传');
+    page.onRemoveSignature();
+    assert.equal(page.pendingSignatureLayout, null, '删除新图也丢弃它的位置草稿');
+    assert.equal(session.signatureLayout, layout);
+    page.signatureTempPath = 'local.png';
+    await page.saveSignatureAdjustment(next);
+    page.moderateProfileContent = async () => ({ passed: true });
+    await page.onSaveChanges();
+    assert.equal(writes[2].signatureUrl, 'cloud://new');
+    assert.equal(writes[2].signatureLayout, next);
+    assert.equal(flags.shouldRefreshPoem, true, '上传后重新读取广场卡片的签名图片');
+    assert.equal(session.signatureUrl, 'cloud://new', '不能持久化本地临时路径');
+    assert.equal(session.signatureLayout, next);
+    assert.equal(synced[1].layout, next);
+    owner = 'other';
+    await assert.rejects(page.saveSignatureAdjustment(layout), /账号已切换/);
+    assert.equal(writes.length, 3);
+}
+
 async function shareTests() {
     const source = read('utils/shareCanvas.js').replace(/^import .*;\r?\n/gm, '')
         .replace(/^export \{[\s\S]*?\};\r?\n/gm, '').replace('export default shareCanvas;', 'module.exports = shareCanvas;');
@@ -399,6 +460,7 @@ async function shareTests() {
     await adapterTests();
     await lifecycleTests();
     await removeSignatureSaveTests();
+    await signatureAdjustmentTests();
     await shareTests();
-    console.log('[test-signature-background] PASS (matting, native canvas, cancellation, original preservation, clearing, sharing)');
+    console.log('[test-signature-background] PASS (matting, native canvas, cancellation, original preservation, clearing, profile layout, sharing)');
 })().catch(error => { console.error(error); process.exitCode = 1; });

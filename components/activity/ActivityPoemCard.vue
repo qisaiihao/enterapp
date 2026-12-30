@@ -19,18 +19,7 @@
 
               <view class="post-content expanded" :style="{ color: safeTextColor, whiteSpace: 'pre-wrap' }"><PoemRichText :text="currentSeriesPoem.content" :styles="currentSeriesPoem.poemTextStyles || []" :source-text="currentSeriesPoem.sourceContent || currentSeriesPoem.content" :base-font-size="item.poemFontSize" :vertical="item.poemVertical" /></view>
 
-              <view v-if="showSignature" :class="['user-signature', { 'user-signature--vertical': item.poemVertical }]">
-                <image
-                  v-if="mediaSrc(item.authorSignature, 'optional')"
-                  class="signature-image"
-                  :src="mediaSrc(item.authorSignature, 'optional')"
-                  @load="mediaReady(item.authorSignature)"
-                  @error="mediaError(item.authorSignature)"
-                  mode="aspectFit"
-                  :webp="true"
-                  :show-menu-by-longpress="false"
-                />
-              </view>
+              <PostSignature :post="item" series />
             </view>
           </view>
         </view>
@@ -86,31 +75,7 @@
                   class="highlight-line"
                 ><PoemRichText :text="highlightLine" :styles="item.poemTextStyles || []" :source-text="item.content" :base-font-size="item.poemFontSize" /></view></block><block v-else><PoemRichText :text="displayContent" :styles="item.poemTextStyles || []" :source-text="item.content" :base-font-size="item.poemFontSize" /></block></block></view>
 
-          <view v-if="expanded && showSignature" :class="['user-signature', { 'user-signature--vertical': item.poemVertical }]">
-            <image
-              v-if="mediaSrc(item.authorSignature, 'optional')"
-              class="signature-image"
-              :src="mediaSrc(item.authorSignature, 'optional')"
-              @load="mediaReady(item.authorSignature)"
-              @error="mediaError(item.authorSignature)"
-              mode="aspectFit"
-              :webp="true"
-              :show-menu-by-longpress="false"
-            />
-          </view>
-
-          <view v-if="!expanded && showSignature" :class="['user-signature-small', { 'user-signature-small--vertical': item.poemVertical }]">
-            <image
-              v-if="mediaSrc(item.authorSignature, 'optional')"
-              class="signature-image-small"
-              :src="mediaSrc(item.authorSignature, 'optional')"
-              @load="mediaReady(item.authorSignature)"
-              @error="mediaError(item.authorSignature)"
-              mode="aspectFit"
-              :webp="true"
-              :show-menu-by-longpress="false"
-            />
-          </view>
+          <PostSignature :post="item" :small="!expanded" />
         </view>
       </view>
 
@@ -144,10 +109,11 @@ import { replayBuiltinHuiwenFontReady } from '@/utils/builtinFontReady.js';
 import { getPoemFontVars } from '@/utils/poemTypography.js';
 import PoemRichText from '@/components/poem/PoemRichText.vue';
 import PoemCardHeading from '@/components/poem/PoemCardHeading.vue';
+import PostSignature from '@/components/poem/PostSignature.vue';
 
 export default {
   name: 'ActivityPoemCard',
-  components: { PoemRichText, PoemCardHeading },
+  components: { PoemRichText, PostSignature, PoemCardHeading },
   emits: ['vote', 'comment-click', 'longpress'],
   props: {
     item: {
@@ -253,13 +219,6 @@ export default {
     currentSeriesPoem() {
       if (!this.seriesPoems.length) return null;
       return this.seriesPoems[this.currentSeriesIndex] || this.seriesPoems[0];
-    },
-    showSignature() {
-      return !!(
-        this.item &&
-        !this.item.isAnonymous &&
-        this.item.authorSignature
-      );
     }
   },
   watch: {
@@ -445,54 +404,6 @@ export default {
 .like-icon--peach:not(.like-icon--voted) {
   filter: none;
   opacity: 1;
-}
-
-.user-signature {
-  position: absolute;
-  bottom: 10rpx;
-  right: 60rpx;
-  z-index: 10;
-  pointer-events: none;
-}
-
-.user-signature.user-signature--vertical {
-  left: 60rpx;
-  right: auto;
-}
-
-.signature-image {
-  width: 180rpx;
-  height: 90rpx;
-  opacity: 0.8;
-  filter: drop-shadow(0 2rpx 4rpx rgba(0, 0, 0, 0.1));
-  display: block;
-  background: transparent;
-}
-
-.series-single-card .user-signature {
-  bottom: 20rpx;
-}
-
-.user-signature-small {
-  position: absolute;
-  bottom: 30rpx;
-  right: 60rpx;
-  z-index: 10;
-  pointer-events: none;
-}
-
-.user-signature-small.user-signature-small--vertical {
-  left: 60rpx;
-  right: auto;
-}
-
-.signature-image-small {
-  width: 100rpx;
-  height: 50rpx;
-  opacity: 0.6;
-  filter: drop-shadow(0 1rpx 2rpx rgba(0, 0, 0, 0.1));
-  display: block;
-  background: transparent;
 }
 
 .series-page-indicator {

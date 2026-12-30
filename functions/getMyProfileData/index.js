@@ -1,4 +1,5 @@
 const { createPostsDatabase, withPostResponse } = require('./_lib/posts');
+const { isPoemCard, signatureFields } = require('./_lib/posts/signatures');
 // 修复后的 getMyProfileData 云函数
 // 主要修复了：
 // 1. 移除了重复的 formattedFavorites 变量声明
@@ -132,6 +133,7 @@ exports.main = async (event, context) => {
         region: 1,
         school: 1,
         signatureUrl: 1,
+        signatureLayout: 1,
         appBackgroundUrl: 1,
         appBackgroundMode: 1,
         poemId: 1,
@@ -160,6 +162,7 @@ exports.main = async (event, context) => {
       region: result.region,
       school: result.school,
       signatureUrl: result.signatureUrl,
+      signatureLayout: result.signatureLayout || null,
       appBackgroundUrl: result.appBackgroundUrl,
       appBackgroundMode: normalizeAppBackgroundMode(result.appBackgroundMode, result.appBackgroundUrl),
       poemId: result.poemId,
@@ -246,6 +249,7 @@ exports.main = async (event, context) => {
 
     posts = posts.map(post => ({
       ...post,
+      ...(isPoemCard(post) ? signatureFields(post, userInfo) : {}),
       authorName: post.authorName || post.authorNameSnapshot || userInfo.nickName || '匿名用户',
       authorAvatar: post.authorAvatar || post.authorAvatarSnapshot || userInfo.avatarUrl || ''
     }));

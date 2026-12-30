@@ -1,6 +1,7 @@
 'use strict';
 const { error, text, id, page, read, list, listAll, oneOf, pick, publicSociety, activeSociety, membership, hash, profileTextMatches } = require('./common');
 const { isRestricted } = require('../_lib/posts/visibility');
+const { applyAuthorSignatures } = require('../_lib/posts/signatures');
 
 async function publicMemberPage(db, societyId, pagination = { skip: 0, limit: 50 }) {
   const members = await list(db, 'society_members', { societyId, status: 'active' }, { ...pagination, order: 'joinedAt' });
@@ -57,16 +58,16 @@ async function presentWorks(db, relations, viewerId = '', userId = '', memberSoc
     seen.add(post._id);
     result.push({ ...pick(post, ['_id', '_openid', 'title', 'content', 'authorName', 'authorAvatar', 'authorSignature', 'signatureLayout',
       'createTime', 'backgroundColor', 'textColor', 'highlightLines', 'isSeries', 'seriesBlocks', 'votes', 'commentCount', 'isOriginal', 'visibility', 'hideAt']),
-      isPoem: true, displayContent: post.content || '', displayHighlightLines: post.highlightLines || [],
+      isPoem: true, isAnonymous: false, displayContent: post.content || '', displayHighlightLines: post.highlightLines || [],
       societyId: relation.societyId, societyPublishedAt: relation.publishedAt });
   });
   if (result.length) {
-    let votedIds = new Set();
-    if (viewerId) {
-      const votes = await db.collection('votes_log').where({ _openid: viewerId, postId: db.command.in(result.map(row => row._id)) })
-        .field({ postId: true }).limit(200).get();
-      votedIds = new Set(votes.data.map(row => row.postId));
-    }
+    const [votes] = await Promise.all([
+      viewerId ? db.collection('votes_log').where({ _openid: viewerId, postId: db.command.in(result.map(row => row._id)) })
+        .field({ postId: true }).limit(200).get() : { data: [] },
+      applyAuthorSignatures(db, result)
+    ]);
+    const votedIds = new Set(votes.data.map(row => row.postId));
     for (const row of result) row.isVoted = votedIds.has(row._id);
   }
   return result;

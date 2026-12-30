@@ -1,4 +1,5 @@
 const { createPostsDatabase, withPostResponse, isRestricted } = require('./_lib/posts');
+const { applyAuthorSignatures } = require('./_lib/posts/signatures')
 const cloud = require('wx-server-sdk')
 
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
@@ -96,9 +97,9 @@ function normalizeSnapshot(post = {}, index = 0) {
     highlightSentence: highlightLines[0] || '',
     authorName: post.authorName || post.author || '匿名用户',
     authorAvatar: post.authorAvatar || '',
-    authorSignature: post.isAnonymous ? '' : post.authorSignature || '',
+    authorSignature: post.isAnonymous || post.isOriginal === false ? '' : post.authorSignature || '',
     isAnonymous: !!post.isAnonymous,
-    signatureLayout: post.signatureLayout || null,
+    signatureLayout: post.isAnonymous || post.isOriginal === false ? null : post.signatureLayout || null,
     backgroundColor: post.backgroundColor || '',
     textColor: post.textColor || '',
     imageUrl: post.imageUrl || post.poemBgImage || imageUrls[0] || '',
@@ -324,6 +325,7 @@ async function getPostStatsMap(postIds = []) {
 
   const [sources, voteStats, commentStats, viewEventStats, viewLogStats] = await Promise.all([
     getSnapshotSources(ids, {
+      _openid: true, isAnonymous: true, isOriginal: true, authorSignature: true, signatureLayout: true,
       votes: true, comments: true, commentCount: true, views: true, viewCount: true, viewScore: true,
       imageUrl: true, imageUrls: true, originalImageUrl: true, originalImageUrls: true, poemBgImage: true
     }),
@@ -344,6 +346,7 @@ async function getPostStatsMap(postIds = []) {
     const hasViewLogs = viewLogStats.ok && viewLogStats.map.has(postId)
     const realViews = getMapNumber(viewEventStats.map, postId) + getMapNumber(viewLogStats.map, postId)
     statsMap.set(postId, {
+      source,
       votes: voteStats.ok ? safeNumber(voteStats.map.get(postId)) : safeNumber(cached.votes),
       comments: commentStats.ok ? safeNumber(commentStats.map.get(postId)) : safeNumber(cached.comments),
       views: hasViewEvents || hasViewLogs ? realViews : safeNumber(cached.views),
@@ -356,6 +359,26 @@ async function getPostStatsMap(postIds = []) {
   })
 
   return statsMap
+}
+
+// 用已核对可见性的原帖匹配作者，只查询将要显示的卡片。公开快照不带出作者账号。
+async function refreshSnapshotSignatures(snapshots, statsMap) {
+  const cards = snapshots.map(item => {
+    const stats = statsMap.get(getSnapshotPostId(item))
+    const source = stats && stats.source
+    return {
+      _openid: source && source._openid,
+      isPoem: true,
+      isAnonymous: !!(item.isAnonymous || (source && source.isAnonymous)),
+      isOriginal: item.isOriginal !== false && !(source && source.isOriginal === false),
+      authorSignature: (source && source.authorSignature) || item.authorSignature,
+      signatureLayout: (source && source.signatureLayout) || item.signatureLayout
+    }
+  })
+  await applyAuthorSignatures(db, cards)
+  cards.forEach(({ isAnonymous, isOriginal, authorSignature, signatureLayout }, index) => {
+    Object.assign(snapshots[index], { isAnonymous, isOriginal, authorSignature, signatureLayout })
+  })
 }
 
 function applyFreshStatsToSnapshots(snapshots = [], statsMap = new Map()) {
@@ -446,10 +469,12 @@ async function readPostStatsInBatches(ids) {
   return statsMap
 }
 
-async function computeRecentWeeklyRanking({ limit = WEEKLY_RANKING_LIMIT, now = new Date() } = {}) {
+async function computeRecentWeeklyRanking({ limit = WEEKLY_RANKING_LIMIT, now = new Date(), preview = false } = {}) {
   const posts = await recentRankingPosts(now)
   const statsMap = await readPostStatsInBatches(normalizePostIds(posts.map(post => post._id)))
-  return rankWeeklyPosts(posts, statsMap, limit)
+  const ranking = rankWeeklyPosts(posts, statsMap, limit)
+  if (!preview) await refreshSnapshotSignatures(ranking, statsMap)
+  return ranking
 }
 
 function rankWeeklyPosts(posts, statsMap, limit) {
@@ -973,7 +998,9 @@ exports.main = async (event = {}) => {
       }
       const issue = await getPublishedIssue(id)
       const issueViewCountMap = issue ? await getIssueViewCountMap([issue._id || id]) : new Map()
-      const freshIssue = issue ? await applyFreshIssueStats(issue, { issueViewCountMap }) : null
+      const sharedStats = issue ? await getPostStatsMap(getIssuePostIds(issue)) : null
+      const freshIssue = issue ? await applyFreshIssueStats(issue, { issueViewCountMap, sharedStats }) : null
+      if (freshIssue) await refreshSnapshotSignatures([...freshIssue.featuredSnapshots, ...freshIssue.rankingSnapshot], sharedStats)
       const detail = freshIssue ? await buildDetailFromIssue(freshIssue) : null
       await attachLikedStateToDetail(detail, getCallerOpenid(event))
       return {
@@ -994,7 +1021,9 @@ exports.main = async (event = {}) => {
 
     if (mode === 'topicDetail') {
       const topic = await getPublishedTopic(id)
-      const freshTopic = topic ? await applyFreshTopicStats(topic) : null
+      const sharedStats = topic ? await getPostStatsMap(getTopicPostIds(topic)) : null
+      const freshTopic = topic ? await applyFreshTopicStats(topic, sharedStats) : null
+      if (freshTopic) await refreshSnapshotSignatures(freshTopic.selectedSnapshots, sharedStats)
       const detail = freshTopic ? await buildDetailFromTopic(freshTopic) : null
       await attachLikedStateToDetail(detail, getCallerOpenid(event))
       return {
@@ -1009,7 +1038,7 @@ exports.main = async (event = {}) => {
     }
 
     if (mode === 'ranking' && event.homePreview === true) {
-      const rankingItems = await computeRecentWeeklyRanking({ limit: WEEKLY_RANKING_LIMIT })
+      const rankingItems = await computeRecentWeeklyRanking({ limit: WEEKLY_RANKING_LIMIT, preview: true })
       return {
         success: true,
         rankingItems: rankingItems.map(({ postId, rank, title }) => ({ postId, rank, title }))
@@ -1057,7 +1086,10 @@ exports.main = async (event = {}) => {
     const currentIssue = current ? buildIssueView(freshIssues[currentIndex], { includeDetail: true }) : null
     const ranked = Date.now()
     const likedIds = collectSnapshotPostIds([...detailPostLists(currentIssue), rankingItems])
-    const likedMap = await getLikedPostIdsMap(likedIds, getCallerOpenid(event))
+    const [likedMap] = await Promise.all([
+      getLikedPostIdsMap(likedIds, getCallerOpenid(event)),
+      refreshSnapshotSignatures([...rankingItems, ...detailPostLists(currentIssue).flat()], sharedStats)
+    ])
     applyDetailLikes(currentIssue, likedMap)
     const rankingItemsLiked = attachLikedToSnapshots(rankingItems, likedMap)
     console.log('[weekly-home]', {

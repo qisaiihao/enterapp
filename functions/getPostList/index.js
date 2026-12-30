@@ -1,6 +1,7 @@
 const initStarted = Date.now();
 const resolveFeedMedia = require('./_lib/posts/feed-media');
 const watchRead = require('./_lib/posts/slow-read');
+const { applyAuthorSignatures } = require('./_lib/posts/signatures');
 const { createPostsDatabase, withPostResponse } = require('./_lib/posts');
 const { originalPoems, randomPoems } = require('./lib/poem-selection');
 const { rankedHomePosts, mixedHomePosts, randomHomePosts } = require('./lib/home-posts');
@@ -149,23 +150,6 @@ async function getLikedPostIds(db, openid) {
     return { ids: ids.slice(0, limit), complete: ids.length <= limit };
   } catch (error) {
     return { ids: [], complete: false, failed: true };
-  }
-}
-
-async function readMissingSignatures(posts) {
-  const ids = [...new Set(posts
-    .filter(post => post && !post.isAnonymous && !post.authorSignature && post._openid)
-    .map(post => post._openid))];
-  if (!ids.length) return new Map();
-  try {
-    const res = await db.collection('users')
-      .where({ _openid: _.in(ids) })
-      .field({ _openid: true, signatureUrl: true })
-      .get();
-    return new Map((res.data || []).map(user => [user._openid, user.signatureUrl || '']));
-  } catch (error) {
-    console.error('❌ [getPostList] 批量查询作者签名失败:', error);
-    return new Map();
   }
 }
 
@@ -559,9 +543,9 @@ exports.main = async (event, context) => {
     timings.selectMs = Date.now() - queryStart;
     const enrichStart = Date.now();
     const missingVotes = knownVotes ? [] : posts.filter(post => !checkedIds.has(post._id));
-    const [authorSignatureMap, pageVotes] = await Promise.all([
-      watchRead('users.signatures', readMissingSignatures(posts)),
-      watchRead('votes.page', readPageVotes(openid, missingVotes))
+    const [pageVotes] = await Promise.all([
+      watchRead('votes.page', readPageVotes(openid, missingVotes)),
+      watchRead('users.signatures', applyAuthorSignatures(db, posts))
     ]);
     const voterMap = knownVotes || confirmedVotes;
     if (pageVotes) pageVotes.forEach(id => voterMap.add(id));
@@ -572,7 +556,6 @@ exports.main = async (event, context) => {
     let processedPosts = posts.map(post => {
       const authorName = post.authorName || post.authorNameSnapshot || '匿名用户';
       const authorAvatar = post.authorAvatar || post.authorAvatarSnapshot || '';
-      const authorSignature = post.isAnonymous ? '' : (post.authorSignature || authorSignatureMap.get(post._openid) || '');
       const commentCount = post.commentCount || 0;
       const isVoted = voterMap.has(post._id);
 
@@ -596,7 +579,6 @@ exports.main = async (event, context) => {
         seriesBlockCount,
         authorName,
         authorAvatar,
-        authorSignature,
         commentCount,
         isVoted,
         tags: Array.isArray(post.tags) ? post.tags : []

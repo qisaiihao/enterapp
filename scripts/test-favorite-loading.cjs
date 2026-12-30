@@ -60,6 +60,7 @@ function backend() {
   });
   const globals = { exports: {}, console: quiet, require(name) {
     if (name === './_lib/posts') return require('../functions/_shared/posts');
+    if (name === './_lib/posts/signatures') return require('../functions/getMyProfileData/_lib/posts/signatures');
     if (name === 'wx-server-sdk') return cloud;
     if (name.includes('handlers/favorites')) return favorites;
     if (name.includes('handlers/drafts')) return { createDraftHandlers: () => ({}) };

@@ -1291,7 +1291,8 @@ export default {
                             publishMode: editPublishMode,
                             isOriginal: post.isOriginal || false,
                             ...getCreationFields(post),
-                            signatureLayout: post.signatureLayout || null,
+                            // 详情返回的是作者当前的展示布局，仅供预览。旧草稿仍可恢复原有的单篇设置。
+                            signatureLayout: null,
                             ...getPoemTypographyFields(post),
                             maxImageCount: isPoemPost ? 1 : 9,
                             editingPost: post,
@@ -1957,7 +1958,7 @@ export default {
                     isPoem: normalizedIsPoem,
                     isOriginal: normalizedIsOriginal,
                     ...getCreationFields(this),
-                    signatureLayout: this.signatureLayout || null,
+                    ...(this.signatureLayout ? { signatureLayout: this.signatureLayout } : {}),
                     ...typographyData,
                     isDiscussion: normalizedIsDiscussion,
                     isSeries: normalizedIsSeries,

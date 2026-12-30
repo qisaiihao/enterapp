@@ -1,11 +1,11 @@
 <template>
   <view v-if="settings.visible !== false" class="signature-space"
     :style="{ height: creation ? (height + 12) + 'rpx' : '0' }">
-    <view class="signature-plane" :class="{ 'is-editing': editing }" @tap.stop="$emit('select', false)"
+    <view class="signature-plane" :class="{ 'is-editing': editing }" :style="{ inset: inset + 'rpx' }"
       @touchstart="startPinch" @touchmove="moveDrag" @touchend="finishDrag" @touchcancel="cancelDrag">
-      <view :class="[small ? 'user-signature-small' : 'user-signature', { 'can-drag': editable, 'show-frame': editing }]"
+      <view :class="[small ? 'user-signature-small' : 'user-signature', { 'can-drag': editing }]"
         class="signature-handle" :style="handleStyle"
-        @tap.stop="$emit('select', true)" @touchstart.stop="startDrag($event, 'move')" @touchmove.stop.prevent="moveDrag"
+        @touchstart.stop="startDrag($event, 'move')" @touchmove.stop.prevent="moveDrag"
         @mousedown.stop.prevent="startMouseDrag($event, 'move')">
         <image v-if="mediaSrc(src, 'optional')" :class="small ? 'signature-image-small' : 'signature-image'"
           :src="mediaSrc(src, 'optional')" @load="mediaReady(src)" @error="mediaError(src)"
@@ -20,6 +20,10 @@
 </template>
 
 <script>
+// #ifdef H5
+import { getWindowInfoCompat } from '@/utils/system-info.js';
+// #endif
+
 function pinch(touches) {
   const [a, b] = touches;
   return {
@@ -31,7 +35,7 @@ function pinch(touches) {
 
 export default {
   name: 'PoemSignature',
-  emits: ['select', 'change'],
+  emits: ['change'],
   props: {
     src: String,
     settings: { type: Object, default: () => ({}) },
@@ -39,11 +43,10 @@ export default {
     vertical: Boolean,
     creation: Boolean,
     series: Boolean,
-    editable: Boolean,
     editing: Boolean
   },
   data() {
-    return { pending: null };
+    return { pending: null, inset: 10 };
   },
   computed: {
     height() {
@@ -56,10 +59,16 @@ export default {
         style[this.vertical ? 'left' : 'right'] = '50rpx';
         style.bottom = this.creation ? (this.series ? '50rpx' : '16rpx') : this.small ? '20rpx' : this.series ? '10rpx' : '0';
       } else {
-        // 同时按卡片和签名自身的尺寸偏移，0 和 1 分别对齐两侧边缘。
+        // 横向按可移动宽度定位。纵向固定距卡底的 rpx，短卡片最多移到上边缘。
         style.left = point.x * 100 + '%';
-        style.top = point.y * 100 + '%';
-        style.transform = `translate(${-point.x * 100}%, ${-point.y * 100}%)`;
+        if (Number.isFinite(point.bottom)) {
+          style.bottom = `clamp(0px, ${Math.max(0, point.bottom - this.inset)}rpx, 100% - ${this.height}rpx)`;
+          style.transform = `translateX(${-point.x * 100}%)`;
+        } else {
+          // 没有个人设置的旧帖仍使用原来按高度保存的坐标。
+          style.top = point.y * 100 + '%';
+          style.transform = `translate(${-point.x * 100}%, ${-point.y * 100}%)`;
+        }
       }
       return style;
     }
@@ -70,13 +79,13 @@ export default {
       if (event.touches.length === 2) this.startDrag(event, 'pinch');
     },
     startDrag(event, mode) {
-      if (!this.editable) return;
-      if (!this.editing) this.$emit('select', true);
+      if (!this.editing) return;
       if (event.touches?.length === 2) mode = 'pinch';
       const start = mode === 'pinch' ? pinch(event.touches) : event.touches?.[0] || event;
       const drag = this._drag = {
         mode, x: start.clientX, y: start.clientY, distance: start.distance,
-        size: this.pending?.size || this.settings.size || 100
+        size: this.pending?.size || this.settings.size || 100,
+        pxPerRpx: uni.upx2px(500) / 500
       };
       const query = uni.createSelectorQuery().in(this);
       query.select('.signature-plane').boundingClientRect();
@@ -110,12 +119,15 @@ export default {
         x += dx + (handle.width - width) / 2;
         y += dy + (handle.height - height) / 2;
       }
-      const fraction = (value, room) => room > 0 ? Math.max(0, Math.min(1, value / room)) : 0;
+      const roomX = plane.width - width;
+      // 有创作信息时，签名占位随缩放一起变高，可移动高度不变。
+      const roomY = Math.max(0, plane.height - (this.creation ? handle.height : height));
+      const bottom = Math.max(0, Math.min(roomY, roomY - y));
       this.pending = {
         size,
         position: {
-          x: fraction(x, plane.width - width),
-          y: fraction(y, plane.height - (this.creation ? handle.height : height))
+          x: roomX > 0 ? Math.max(0, Math.min(1, x / roomX)) : 0,
+          bottom: this.inset + Math.round(bottom / drag.pxPerRpx)
         }
       };
     },
@@ -123,14 +135,19 @@ export default {
       const drag = this._drag;
       if (!drag) return;
       if (drag.mode === 'pinch' && event.touches.length < 2) return;
-      const point = drag.mode === 'pinch' ? pinch(event.touches) : event.touches?.[0] || event;
+      let point = drag.mode === 'pinch' ? pinch(event.touches) : event.touches?.[0] || event;
+      // H5 的 mousedown 已扣除导航栏高度，window 上的原生移动和松开事件也需对齐。
+      if (drag.windowTop) point = { clientX: point.clientX, clientY: point.clientY - drag.windowTop };
+      // 轻触时起止坐标可能有亚像素差，不要因此把默认位置变成自定义位置。
+      if (!drag.latest && drag.mode !== 'pinch' && Math.hypot(point.clientX - drag.x, point.clientY - drag.y) < 1) return;
       drag.latest = point;
       if (drag.plane) this.transformSignature(drag, point);
     },
     startMouseDrag(event, mode) {
       // #ifdef H5
-      if (!this.editable) return;
+      if (!this.editing) return;
       this.startDrag(event, mode);
+      this._drag.windowTop = getWindowInfoCompat().windowTop || 0;
       window.addEventListener('mousemove', this.moveDrag);
       window.addEventListener('mouseup', this.finishDrag);
       // #endif
@@ -169,7 +186,6 @@ export default {
 .signature-space { pointer-events: none; }
 .signature-plane {
   position: absolute;
-  inset: 10rpx;
   z-index: 10;
   pointer-events: none;
 }
@@ -177,7 +193,7 @@ export default {
 .signature-plane.is-editing { pointer-events: auto; touch-action: pan-y; }
 .signature-handle.can-drag { pointer-events: auto; touch-action: none; cursor: grab; user-select: none; }
 .signature-handle.can-drag::before { content: ''; position: absolute; inset: -10px; }
-.signature-handle.show-frame {
+.signature-handle.can-drag {
   outline: 1.5px solid #28705c;
   box-shadow: 0 0 0 2px rgba(255,255,255,.8);
   border-radius: 4px;

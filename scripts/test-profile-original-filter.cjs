@@ -72,6 +72,7 @@ function loadBackend({ rows = posts, fileRequests = [], showNonOriginalPoems } =
     exports: {}, console: quiet,
     require(name) {
       if (name === './_lib/posts') return require('../functions/_shared/posts');
+      if (name === './_lib/posts/signatures') return require('../functions/getMyProfileData/_lib/posts/signatures');
       if (name === 'wx-server-sdk') return {
         init() {}, database: () => db, getWXContext: () => ({ OPENID: 'me' }),
         async getTempFileURL({ fileList }) {

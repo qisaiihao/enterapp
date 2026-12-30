@@ -152,15 +152,89 @@ const puppeteer = require('puppeteer-core');
         const remove = '#signature-preview-review .signature-remove-btn';
         const save = '#signature-preview-review .enter-key-btn';
         await page.waitForSelector(remove, { visible: true });
+        await page.$eval(remove, el => el.scrollIntoView({ block: 'center' }));
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        const controls = await page.$eval('#signature-preview-review .signature-section', section => {
+            const title = section.querySelector('.signature-title').getBoundingClientRect();
+            const buttons = ['.signature-options', '.signature-upload-btn', '.signature-adjust-btn', '.signature-remove-btn']
+                .map(selector => section.querySelector(selector));
+            const rects = buttons.map(el => el.getBoundingClientRect());
+            return {
+                label: buttons[2].textContent.trim(),
+                onNextLine: rects.every(rect => rect.top > title.bottom),
+                inOneRow: rects.every(rect => rect.top < rects[0].bottom && rect.bottom > rects[0].top),
+                fits: rects.every((rect, i) => rect.left >= (rects[i - 1]?.right || 0) && rect.right <= innerWidth &&
+                    buttons[i].scrollWidth <= buttons[i].clientWidth + 1)
+            };
+        });
+        assert.deepEqual(controls, { label: '签名调整', onNextLine: true, inOneRow: true, fits: true });
+        const icon = '#signature-preview-review .signature-upload-btn';
+        const area = '#signature-preview-review .signature-container';
+        assert.equal(await page.$eval(icon, el => el.textContent.trim()), '', '上传按钮只显示图标');
+        await page.waitForSelector(icon + ' .upload-icon', { visible: true });
+        await page.screenshot({ path: path.join(output, 'controls-narrow.png') });
         assert.equal(await page.$eval(remove, el => el.textContent.trim()), '删除签名');
         assert.equal(await page.$eval(save, el => el.classList.contains('disabled')), true);
         await page.waitForSelector('uni-toast .uni-mask', { hidden: true });
+        const chooseAndCancel = async selector => {
+            const [chooser] = await Promise.all([page.waitForFileChooser({ timeout: 5000 }), page.tap(selector)]);
+            assert.equal(chooser.isMultiple(), false);
+            await chooser.cancel();
+        };
+        await chooseAndCancel(icon);
+        await chooseAndCancel(area + ' .signature-preview');
+        assert.equal(await page.$eval(save, el => el.classList.contains('disabled')), true, '取消换图时保留已有签名');
         await page.click(remove);
         await page.waitForSelector(remove, { hidden: true });
         assert.equal(await page.$('#signature-preview-review .signature-preview'), null);
+        assert.ok(await page.$eval(area, el => el.getBoundingClientRect().height > 80), '删除后仍能点击整块区域');
+        await chooseAndCancel(area);
         assert.equal(await page.$eval(save, el => el.classList.contains('disabled')), false);
         assert.equal(await page.evaluate(() => window.__signaturePreviewReview.remoteCalls), 0);
-        console.log('[test-signature-preview-h5] PASS (real page processing, comparison, confirm/cancel/back, themes, upload gate, clearing)');
+        // 已确认但未保存的新图走真实路由，调整完成后只回填草稿，不能提前提交资料。
+        await page.evaluate(async () => {
+            document.querySelector('#signature-preview-review').remove();
+            document.querySelector('uni-app').style.display = '';
+            await window.__signaturePreviewReview.setTheme('light');
+            const user = { _openid: 'signature-review', nickName: '测试用户', poemId: '12345' };
+            (await import('/utils/auth.js')).default.getOpenId = async () => user._openid;
+            (await import('/utils/app-state.js')).setUserSession(user, user._openid);
+            uni.$ensureTcbAuthenticated = async () => {};
+            const tcb = { __skipAuth: true, callFunction: async ({ name }) => {
+                if (name === 'updateUserProfile') window.__signaturePreviewReview.remoteCalls++;
+                return { result: { success: true, userInfo: user } };
+            }};
+            getCurrentPages().at(-1).$vm.$.appContext.config.globalProperties.$tcb = tcb;
+            uni.$tcb = getApp().$tcb = tcb;
+            uni.switchTab({ url: '/pages/index/index' });
+        });
+        await page.waitForFunction(() => getCurrentPages().at(-1)?.route === 'pages/index/index');
+        await page.evaluate(() => uni.navigateTo({ url: '/pages-user/profile-edit/profile-edit' }));
+        await page.waitForFunction(() => getCurrentPages().at(-1)?.$vm?.originalData?.nickName === '测试用户');
+        await page.evaluate(() => {
+            const { source, accepted } = window.__signaturePreviewReview;
+            const editor = getCurrentPages().at(-1).$vm;
+            editor.nickName = '未提交的昵称';
+            editor.signatureCandidate = { filePath: accepted, originalPath: source, removeBackground: true };
+            editor.confirmSignaturePreview();
+        });
+        await page.waitForSelector('.signature-remove-btn', { visible: true });
+        await page.$eval('.signature-adjust-btn', el => el.scrollIntoView({ block: 'center' }));
+        await page.screenshot({ path: path.join(output, 'adjust-entry.png') });
+        await page.tap('.signature-adjust-btn');
+        await page.waitForSelector('.signature-full .signature-image', { visible: true });
+        assert.equal(await page.$eval('.signature-save', el => el.textContent.trim()), '完成');
+        await page.screenshot({ path: path.join(output, 'adjust-new.png') });
+        await page.tap('.signature-excerpt .signature-toggle');
+        await page.tap('.signature-save');
+        await page.waitForFunction(() => getCurrentPages().at(-1).$vm?.pendingSignatureLayout);
+        assert.equal(await page.evaluate(() => {
+            const editor = getCurrentPages().at(-1).$vm;
+            const { accepted, remoteCalls } = window.__signaturePreviewReview;
+            return !editor.pendingSignatureLayout.excerpt.visible && editor.pendingSignatureLayout.full.visible &&
+                editor.signatureTempPath === accepted && editor.nickName === '未提交的昵称' && !remoteCalls;
+        }), true);
+        console.log('[test-signature-preview-h5] PASS (processing, comparison, confirm/cancel/back, themes, icon, filled and empty upload areas, narrow controls, upload gate, clearing, pending adjustment)');
     } finally {
         await browser.close();
     }

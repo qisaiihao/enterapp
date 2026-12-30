@@ -5,6 +5,9 @@ const shared = path.join(root, 'functions/_shared/posts');
 const consumers = require('../functions/_shared/posts/consumers.json');
 const files = ['index.js', 'schema.js', 'query.js', 'visibility.js'];
 const feeds = new Set(['functions/getPostList', 'functions/getFollowingPosts']);
+const signatureReaders = new Set([...feeds, 'functions/getPostDetail', 'functions/getMyProfileData',
+  'functions/getUserProfile', 'functions/getPortfolioItems', 'functions/getOtherPortfolioItems',
+  'functions/getPoemContentFeed', 'functions/getWeeklyContent', 'functions/societyManager']);
 const check = process.argv.includes('--check');
 let failed = false;
 // Catch new direct readers/writers that otherwise escape the deployment inventory.
@@ -33,6 +36,7 @@ for (const consumer of consumers) {
   const required = [...files];
   if (feeds.has(consumer) || consumer === 'functions/getUserProfile') required.push('slow-read.js');
   if (feeds.has(consumer)) required.push('feed-media.js');
+  if (signatureReaders.has(consumer)) required.push('signatures.js');
   if (['functions/getUserProfile', 'functions/searchPosts'].includes(consumer)) required.push('page-stats.js');
   for (const name of required) {
     const content = fs.readFileSync(path.join(shared, name));

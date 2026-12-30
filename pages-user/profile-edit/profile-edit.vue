@@ -104,21 +104,22 @@
 
             <!-- 签名区域 -->
             <view class="signature-section">
+                <text class="signature-title">签个名吧~</text>
                 <view class="signature-header">
-                    <text class="signature-title">签个名吧~</text>
                     <view class="signature-options">
                         <text class="signature-option-label">自动去白底</text>
                         <switch class="signature-option-switch" :checked="signaturePendingRemoveBg === null ? autoRemoveSignatureBg : signaturePendingRemoveBg" @change="onToggleSignatureBg" />
                     </view>
-                    <view class="signature-upload-btn" @tap="onChooseSignature">
+                    <button class="signature-upload-btn" aria-label="上传签名" :disabled="signatureBusy" @tap="onChooseSignature">
                         <image class="upload-icon" src="/pages-user/static/images/upload.png" mode="aspectFit"></image>
-                    </view>
-                    <button v-if="signatureUrl || signatureTempPath" class="signature-remove-btn"
-                        :disabled="isSaving || isProcessingSignature || !!signatureCandidate" @tap="onRemoveSignature">删除签名</button>
+                    </button>
+                    <button class="signature-adjust-btn" :disabled="signatureBusy || !signaturePreview" @tap="openSignatureAdjustment">签名调整</button>
+                    <button v-if="signatureUrl || signatureTempPath" class="signature-remove-btn" :disabled="signatureBusy" @tap="onRemoveSignature">删除签名</button>
                 </view>
-                <view class="signature-container">
-                    <image v-if="mediaSrc(signaturePreview, 'optional')" class="signature-preview" :src="mediaSrc(signaturePreview, 'optional')" @load="mediaReady(signaturePreview)" @error="mediaError(signaturePreview)" mode="aspectFit"></image>
-                </view>
+                <button class="signature-container" :aria-label="signaturePreview ? '更换签名' : '选择签名图片'"
+                    :disabled="signatureBusy" @tap="onChooseSignature">
+                    <image v-if="mediaSrc(signaturePreview, 'optional')" class="signature-preview" :src="mediaSrc(signaturePreview, 'optional')" @load="mediaReady(signaturePreview)" @error="mediaError(signaturePreview)" mode="aspectFit" :show-menu-by-longpress="false"></image>
+                </button>
                 <canvas
                     id="signatureCanvas"
                     canvas-id="signatureCanvas"
@@ -292,6 +293,12 @@ import { emitAvatarUpdated } from '@/utils/events.js';
 import { getActiveAccountId, getAppState, setUserSession, waitForLoginReady } from '@/utils/app-state.js';
 import { dismissCurrentOverlay } from '@/utils/appOverlay.js';
 import { syncSavedProfileAvatar } from '@/utils/profileAvatarUpdate.js';
+import { setProfileSignatureLayout } from '@/utils/signatureLayout.js';
+import { invalidateMyInfo } from '@/api-cache/my.js';
+import { invalidateMyProfile } from '@/api-cache/profile.js';
+import { invalidateUserInfo } from '@/api-cache/user-profile.js';
+import { invalidateWeeklyContent } from '@/api-cache/weekly.js';
+import signatureCache from '@/cache/stores/signature.js';
 import { resolveGrowthStatsVisibility, writeLocalGrowthStatsVisibility } from '@/utils/profileGrowthStatsVisibility.js';
 // pages/profile-edit/profile-edit.js
 
@@ -318,6 +325,8 @@ export default {
             defaultAvatarOptions: STICKER_AVATAR_PATHS,
             currentUserSeed: '',
             signatureUrl: '',
+            signatureLayout: null,
+            pendingSignatureLayout: null,
             signaturePreview: '',
             signatureTempPath: null,
             signatureOriginalPath: '',
@@ -364,6 +373,9 @@ export default {
         };
     },
     computed: {
+        signatureBusy() {
+            return this.isSaving || this.isProcessingSignature || !!this.signatureCandidate;
+        },
         hasChanges() {
             // 检查是否有任何修改
             return (
@@ -491,6 +503,7 @@ export default {
                         }
                         if ('signatureUrl' in patch) patch.signaturePreview = patch.signatureUrl;
                         this.setData({
+                            signatureLayout: user.signatureLayout || null,
                             ...patch, originalData: original, phoneNumber: user.phoneNumber || '',
                             currentUserSeed: profileOpenid || user.poemId || user.nickName || ''
                         });
@@ -667,6 +680,48 @@ export default {
             }
         },
 
+        openSignatureAdjustment() {
+            if (this.signatureBusy || this._checkingProfile || !this.signaturePreview) return;
+            if (!this._profileOwnerId || this._profileOwnerId !== getActiveAccountId()) {
+                uni.showToast({ title: '账号已切换，请重新打开资料页', icon: 'none' });
+                return;
+            }
+            uni.navigateTo({ url: '/pages-user/signature-adjust/signature-adjust' });
+        },
+
+        async saveSignatureAdjustment(layout) {
+            const owner = this._profileOwnerId;
+            const current = () => !this._profileDisposed && owner && owner === getActiveAccountId();
+            if (!current()) throw new Error('账号已切换，请重新打开资料页');
+            if (this.signatureTempPath) {
+                // 新图尚未审核上传，位置随图片一起提交。放弃编辑资料时两者一起丢弃。
+                this.pendingSignatureLayout = layout;
+                return;
+            }
+            const res = await this.callCloudFunction('updateUserProfile', { signatureLayout: layout });
+            if (!current()) throw new Error('账号已切换，请重新打开资料页');
+            if (!res.result?.success) throw new Error(res.result?.message || '签名位置保存失败');
+            this.signatureLayout = layout;
+            this.syncSavedSignature(owner, { signatureLayout: layout });
+        },
+
+        syncSavedSignature(owner, changes) {
+            try {
+                if (changes.signatureLayout) setProfileSignatureLayout(owner, changes.signatureLayout);
+                const user = getAppState().userInfo;
+                if (user) setUserSession({ ...user, ...changes }, owner);
+                invalidateMyInfo();
+                invalidateMyProfile();
+                invalidateUserInfo(owner);
+                invalidateWeeklyContent();
+                signatureCache.clearUserSignature(owner);
+                uni.setStorageSync('shouldRefreshProfile', true);
+                if ('signatureUrl' in changes) uni.setStorageSync('shouldRefreshPoem', true);
+            } catch (error) {
+                console.warn('[profile-edit] 保存成功后的签名同步失败', error);
+            }
+        },
+
         onRemoveSignature() {
             if (this.isSaving || this.isProcessingSignature || this.signatureCandidate || this._signatureDisposed) return;
             if (!this.signatureUrl && !this.signatureTempPath) return;
@@ -678,6 +733,7 @@ export default {
             this.setData({
                 signatureUrl: '',
                 signaturePreview: '',
+                pendingSignatureLayout: null,
                 signatureTempPath: null,
                 signatureOriginalPath: ''
             });
@@ -1237,6 +1293,7 @@ export default {
                 ? uploadFile(`user_signatures/${Date.now()}_${Math.floor(Math.random() * 1000)}.png`, this.signatureTempPath)
                 : Promise.resolve(null);
             let savedAvatarUrl = '';
+            let signatureChanges;
             return Promise.all([avatarUpload, signatureUpload])
                 .then(([avatarFileID, signatureFileID]) => {
                     if (!current()) return;
@@ -1252,7 +1309,11 @@ export default {
                         savedAvatarUrl = resolvedAvatarUrl;
                     }
                     if (shouldUpdateSignature) {
-                        updateData.signatureUrl = this.signatureTempPath ? signatureFileID : (this.signatureUrl || '');
+                        signatureChanges = { signatureUrl: this.signatureTempPath ? signatureFileID : (this.signatureUrl || '') };
+                        if (this.signatureTempPath && this.pendingSignatureLayout) {
+                            signatureChanges.signatureLayout = this.pendingSignatureLayout;
+                        }
+                        Object.assign(updateData, signatureChanges);
                     }
                     return this.callCloudFunction('updateUserProfile', updateData);
                 })
@@ -1260,6 +1321,7 @@ export default {
                     if (!current()) return;
                     if (res.result.success) {
                         uni.hideLoading();
+                        if (signatureChanges) this.syncSavedSignature(savingUserId, signatureChanges);
                         uni.showToast({
                             title: '保存成功'
                         });
@@ -1640,14 +1702,16 @@ export default {
 
 .signature-header {
     display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-start;
+    justify-content: space-between;
     align-items: center;
     margin-bottom: 20rpx;
-    gap: 20rpx;
+    gap: 8rpx;
+    white-space: nowrap;
 }
 
 .signature-title {
+    display: block;
+    margin-bottom: 12rpx;
     font-size: 30rpx;
     color: var(--app-muted-text, #999999);
 }
@@ -1655,7 +1719,7 @@ export default {
 .signature-options {
     display: flex;
     align-items: center;
-    gap: 10rpx;
+    gap: 6rpx;
 }
 
 .signature-option-label {
@@ -1668,11 +1732,11 @@ export default {
 }
 
 .signature-container {
+    box-sizing: border-box;
     display: flex;
-    flex-direction: column;
-    gap: 20rpx;
     width: 100%;
-    align-items: flex-start;
+    min-height: 220rpx;
+    align-items: center;
     padding: 10rpx;
     border-radius: 12rpx;
     background-color: var(--app-surface-bg, #ffffff);
@@ -1685,48 +1749,57 @@ export default {
     background-position: 0 0, 0 12rpx, 12rpx -12rpx, -12rpx 0px;
 }
 
+.signature-upload-btn,
+.signature-adjust-btn,
+.signature-remove-btn {
+    margin: 0;
+    padding: 0 6rpx;
+    min-height: 72rpx;
+    line-height: 72rpx;
+    white-space: nowrap;
+    background: transparent;
+    font-size: 26rpx;
+}
+
 .signature-upload-btn {
-    background-color: transparent !important;
-    background: none !important;
-    border: none !important;
-    padding: 4rpx;
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 50rpx;
-    height: 50rpx;
-    box-shadow: none !important;
-    outline: none !important;
+    min-width: 72rpx;
+    color: var(--app-primary-text, #222);
+}
+
+.signature-adjust-btn {
+    color: #28705c;
+}
+
+.profile-edit-page[data-app-theme="dark"] .signature-adjust-btn {
+    color: #8cc9b9;
 }
 
 .signature-remove-btn {
-    margin: 0 0 0 auto;
-    padding: 0 12rpx;
-    min-height: 64rpx;
-    line-height: 64rpx;
-    white-space: nowrap;
-    background: transparent;
-    font-size: 24rpx;
     color: var(--app-danger-text, #c45a5a);
 }
 
-.signature-remove-btn::after {
+.signature-header button::after,
+.signature-container::after {
     border: none;
 }
 
-.signature-remove-btn[disabled] {
+.signature-header button[disabled] {
     opacity: 0.5;
 }
 
 .upload-icon {
-    width: 50rpx;
-    height: 50rpx;
+    width: 44rpx;
+    height: 44rpx;
     filter: var(--app-icon-filter, none);
 }
 
 .signature-preview {
     width: 100%;
-    max-height: 200rpx;
+    height: 200rpx;
+    pointer-events: none;
     border-radius: 12rpx;
     object-fit: contain;
 }

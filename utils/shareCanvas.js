@@ -740,7 +740,7 @@ async function calculateShareCardHeight(options) {
     };
 }
 
-// 坐标按签名可移动的宽高保存，换字号或缩放签名后仍能贴近原来的边缘。
+// 个人设置使用距底边的 rpx，旧诗仍可使用按高度保存的 y 坐标。
 function getSignaturePoint(layer, position) {
     const { canvasWidth, canvasHeight, width, height, defaultX, defaultY } = layer;
     if (!position) return { x: defaultX, y: defaultY };
@@ -748,11 +748,13 @@ function getSignaturePoint(layer, position) {
     const maxX = canvasWidth - width;
     const maxY = canvasHeight - height;
     let x = Math.max(gap, Math.min(maxX - gap, position.x * maxX));
-    let y = Math.max(gap, Math.min(maxY - gap, position.y * maxY));
+    const anchored = Number.isFinite(position.bottom);
+    const top = anchored ? maxY - position.bottom * canvasWidth / 750 : position.y * maxY;
+    let y = Math.max(gap, Math.min(maxY - gap, top));
     const left = maxX - WATERMARK_WIDTH - WATERMARK_MARGIN - gap;
     const above = maxY - WATERMARK_HEIGHT - WATERMARK_MARGIN - gap;
     if (x > left && y > above) {
-        if (x - left < y - above) x = left;
+        if (!anchored && x - left < y - above) x = left;
         else y = above;
     }
     return { x: Math.round(x), y: Math.round(y) };

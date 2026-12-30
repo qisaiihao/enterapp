@@ -1,6 +1,7 @@
 const initStarted = Date.now();
 const resolveFeedMedia = require('./_lib/posts/feed-media');
 const { createPostsDatabase, withPostResponse } = require('./_lib/posts');
+const { signatureFields } = require('./_lib/posts/signatures');
 const watchRead = require('./_lib/posts/slow-read');
 const cloud = require('wx-server-sdk');
 
@@ -102,7 +103,7 @@ async function readAuthors(ids) {
   const profiles = new Map();
   for (const page of batches(ids)) {
     const result = await db.collection('users').where({ _openid: _.in(page) })
-      .field({ _openid: true, nickName: true, avatarUrl: true, signatureUrl: true })
+      .field({ _openid: true, nickName: true, avatarUrl: true, signatureUrl: true, signatureLayout: true })
       .limit(FOLLOW_BATCH).get();
     for (const row of result.data) profiles.set(row._openid, row);
   }
@@ -188,7 +189,7 @@ exports.main = async (event, context) => {
         ...post,
         authorName: author.nickName || '微信用户',
         authorAvatar: author.avatarUrl || '',
-        authorSignature: post.isAnonymous ? '' : (author.signatureUrl || ''),
+        ...signatureFields(post, author),
         isAnonymous: post.isAnonymous || false,
         isVoted: votedIds.has(post._id)
       };

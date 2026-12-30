@@ -104,7 +104,12 @@ async function main() {
 async function checkWeeklySignatureSettings() {
   const clock = fakeClock();
   let account = 'reader';
+  const profile = { _sessionVersion: 1 };
+  const layouts = loadModule('utils/signatureLayout.js', {
+    getActiveAccountId: () => account, getAppState: () => profile, shallowRef: value => ({ value })
+  }, ['resolveSignatureLayout', 'setProfileSignatureLayout', 'defaultSignatureLayout']);
   const settings = loadModule('utils/shareSignatureSettings.js', {
+    ...layouts,
     getActiveAccountId: () => account,
     uni: { getStorageSync: key => key === 'share-signature:reader:poem' ? { signatureSize: 50, signatureVisible: false } : null }
   }, ['readShareSignature']);
@@ -150,6 +155,16 @@ async function checkWeeklySignatureSettings() {
     }
     assert.equal(generated.at(-1).fontSize, 44);
   }
+  const current = layouts.defaultSignatureLayout();
+  current.full.position = { x: 0.4, bottom: 72 };
+  const oldPost = { ...detail.post, _openid: account };
+  layouts.setProfileSignatureLayout(account, current);
+  assert.deepEqual(plain(settings.readShareSignature(oldPost).signaturePosition), current.full.position);
+  assert.equal(layouts.resolveSignatureLayout({ ...oldPost, isAnonymous: true }), null);
+  assert.equal(layouts.resolveSignatureLayout({ ...oldPost, isOriginal: false }), null);
+  assert.equal(layouts.resolveSignatureLayout({ ...oldPost, _openid: 'another-author' }), layout);
+  profile._sessionVersion++;
+  assert.equal(layouts.resolveSignatureLayout(oldPost), layout, 'Do not carry an override between sessions');
 }
 
 async function checkPendingFontPreview() {
@@ -389,6 +404,15 @@ async function checkPaintedSignature(platform) {
   await drawPost();
   assert.ok(signatureBottom <= originalHeight - 180 - 24 && signaturePoint.x + 240 <= 750,
     'A drag into the lower right corner keeps the image inside the card and clear of the watermark');
+  page.shareConfig.signaturePosition = { x: 0.25, bottom: 76 };
+  for (const length of [1, 35]) {
+    await drawPost({ content: '春风又绿江南岸\n'.repeat(length) });
+    assert.equal(signaturePoint.x, Math.round((750 - 240) * 0.25));
+    assert.equal(exports[0][1] - signatureBottom, 76, 'Short and long poems keep the same bottom offset');
+  }
+  page.shareConfig.signaturePosition = { x: 1, bottom: 20 };
+  await drawPost();
+  assert.ok(signatureBottom <= originalHeight - 180 - 24, 'Keep the bottom-anchored signature clear of the watermark');
   page.shareConfig.signaturePosition = null;
   await drawPost();
   assert.deepEqual(signaturePoint, originalPoint);

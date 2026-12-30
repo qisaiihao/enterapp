@@ -1,4 +1,5 @@
 const { createPostsDatabase, withPostResponse, resolveOwner, canViewPost } = require('./_lib/posts');
+const { isPoemCard, signatureFields } = require('./_lib/posts/signatures');
 const { URL } = require('url');
 // 云函数入口文件
 const cloud = require('wx-server-sdk');
@@ -69,17 +70,19 @@ async function readPost(postId) {
 async function readAuthor(post) {
   if (post.isAnonymous || !post._openid) return {};
   const result = await db.collection('users').where({ _openid: post._openid })
-    .field({ nickName: true, avatarUrl: true, signatureUrl: true }).limit(1).get();
+    .field({ nickName: true, avatarUrl: true, signatureUrl: true, signatureLayout: true }).limit(1).get();
   return result.data[0] || {};
 }
 
 async function prepareDisplayPost(post) {
-  const author = post.authorName && post.authorAvatar && post.authorSignature ? {} : await readAuthor(post);
+  const needsAuthor = !post.authorName || !post.authorAvatar || !post.authorSignature ||
+    (isPoemCard(post) && post.isOriginal);
+  const author = needsAuthor ? await readAuthor(post) : {};
   const display = {
     ...post,
     authorName: post.authorName || author.nickName || '匿名用户',
     authorAvatar: post.authorAvatar || author.avatarUrl || '',
-    authorSignature: post.isAnonymous ? '' : (post.authorSignature || author.signatureUrl || '')
+    ...signatureFields(post, author)
   };
 
   // toPostView 已补齐新旧格式及原图数组。同一图片常同时用于首图、背景和原图，只换链一次。
@@ -147,7 +150,8 @@ exports.main = async (event, context) => {
 
     if (signatureOnly) {
       if (!post.isPoem || !post.isOriginal || post.isAnonymous) return { success: true, signatureDataUrl: '' };
-      return await getCardSignature(post.authorSignature || (await readAuthor(post)).signatureUrl);
+      if (post.authorSignature && !getSignatureFileId(post.authorSignature)) return { success: true, signatureDataUrl: '' };
+      return await getCardSignature(signatureFields(post, await readAuthor(post)).authorSignature);
     }
 
     // 鉴权通过后，作者及图片处理、当前用户点赞、旧帖评论计数互不依赖。

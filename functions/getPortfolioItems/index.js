@@ -1,4 +1,5 @@
 const { createPostsDatabase, withPostResponse } = require('./_lib/posts');
+const { signatureFields } = require('./_lib/posts/signatures');
 // 获取指定作品集中的项目列表的云函数
 // 基于getFavoritesByFolder逻辑修改
 const cloud = require('wx-server-sdk');
@@ -131,6 +132,7 @@ exports.main = async (event, context) => {
     const completePortfolioItems = portfolioItems.map(portfolioItem => {
       const post = postsMap.get(portfolioItem.postId);
       if (!post) return null;
+      const signature = signatureFields(post, user);
 
       // 确保图片URLs是数组
       if (!Array.isArray(post.imageUrls)) {
@@ -151,7 +153,7 @@ exports.main = async (event, context) => {
         postCreateTime: post.createTime,
         postAuthorName: (user && user.nickName) || post.authorName || post.authorNameSnapshot || '我',
         postAuthorAvatar: (user && user.avatarUrl) || post.authorAvatar || post.authorAvatarSnapshot || '',
-        postAuthorSignature: post.authorSignature || '', // 签名URL
+        postAuthorSignature: signature.authorSignature,
         postAuthorOpenid: post._openid,
         postTags: post.tags || [],
         postIsPoem: post.isPoem || false,
@@ -167,7 +169,8 @@ exports.main = async (event, context) => {
         votes: post.votes || 0,
         authorName: (user && user.nickName) || post.authorName || post.authorNameSnapshot || '我',
         authorAvatar: (user && user.avatarUrl) || post.authorAvatar || post.authorAvatarSnapshot || '',
-        authorSignature: post.authorSignature || '', // 签名URL
+        ...signature,
+        isAnonymous: post.isAnonymous,
         _openid: post._openid,
         tags: post.tags || [],
         isPoem: post.isPoem || false,
@@ -181,7 +184,6 @@ exports.main = async (event, context) => {
         textColor: post.textColor || null,
         poemFontSize: post.poemFontSize,
         poemVertical: post.poemVertical,
-        signatureLayout: post.signatureLayout,
         poemTextStyles: post.poemTextStyles || [],
         // 高光行信息
         highlightLines: post.highlightLines || []

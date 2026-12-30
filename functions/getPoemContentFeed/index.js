@@ -1,4 +1,5 @@
 const { createPostsDatabase, withPostResponse } = require('./_lib/posts');
+const { applyAuthorSignatures } = require('./_lib/posts/signatures');
 // TODO: AI推荐算法暂时停用
 // 诗歌内容驱动的推荐（不依赖标签）
 // 复用前后端分离：前端通过 cloudCall 访问本函数
@@ -492,6 +493,7 @@ async function fetchCandidatePosts({ excludePostIds, blockedUserIds, limit, time
 async function processPostsData(posts) {
   if (!posts || !posts.length) return [];
 
+  await applyAuthorSignatures(db, posts);
   const fileIDs = new Set();
   posts.forEach((post) => {
     if (!Array.isArray(post.imageUrls)) post.imageUrls = post.imageUrls ? [post.imageUrls] : [];

@@ -1,4 +1,5 @@
 const { createPostsDatabase, withPostResponse, publicVisibilityWhere } = require('./_lib/posts');
+const { isPoemCard, signatureFields } = require('./_lib/posts/signatures');
 const watchRead = require('./_lib/posts/slow-read');
 // 云函数入口文件
 const cloud = require('wx-server-sdk');
@@ -167,6 +168,7 @@ exports.main = async (event, context) => {
           region: 1,
           school: 1,
           signatureUrl: 1,
+          signatureLayout: 1,
           appBackgroundUrl: 1,
           appBackgroundMode: 1,
           poemId: 1,
@@ -236,6 +238,7 @@ exports.main = async (event, context) => {
           region: 1,
           school: 1,
           signatureUrl: 1,
+          signatureLayout: 1,
           appBackgroundUrl: 1,
           appBackgroundMode: 1,
           poemId: 1,
@@ -293,6 +296,7 @@ exports.main = async (event, context) => {
       watchRead('media.urls', resolveImages(userInfo, posts, onlyProfile))
     ]);
     posts.forEach(post => {
+      if (isPoemCard(post)) Object.assign(post, signatureFields(post, userInfo));
       post.commentCount = commentCounts.get(post._id) || 0;
       post.isVoted = votedIds.has(post._id);
     });
@@ -312,6 +316,7 @@ exports.main = async (event, context) => {
         school: userInfo.school || '',
         bio: userInfo.bio || '这个人很懒，什么都没有写...',
         signatureUrl: userInfo.signatureUrl || '',
+        signatureLayout: userInfo.signatureLayout || null,
         appBackgroundUrl: userInfo.appBackgroundUrl || '',
         appBackgroundMode: userInfo.appBackgroundMode || '',
         poemId: userInfo.poemId || '',
