@@ -61,6 +61,13 @@ async function main() {
       await page.waitForSelector(selector, { visible: true });
       await page.click(selector);
     };
+    const replayHint = '可在「我 → 设置 → 新手引导」重看';
+    async function expectReplayHint() {
+      await page.waitForFunction(title => [...document.querySelectorAll('.app-toast__title')]
+        .some(node => node.offsetWidth && node.textContent === title), {}, replayHint);
+      assert.equal(await page.$('.app-toast--masked'), null);
+      await page.waitForSelector('.app-toast', { hidden: true });
+    }
     async function step(title, selector = '.guide-body') {
       await page.waitForFunction(t => [...document.querySelectorAll('.guide-title')].some(node =>
         node.offsetWidth && node.innerText === t), {}, title);
@@ -96,21 +103,28 @@ async function main() {
     await step('轮到你了', wide ? '.guide-secondary' : '.guide-primary');
     if (wide) {
       await page.waitForFunction(() => reader.newUserGuide === 'write');
+      assert.equal(await page.evaluate(title => document.body.innerText.includes(title), replayHint), false, '先看原创不提示重看');
       await click('.poem-square .tab-bar-action-btn--compose');
     }
-    await step('借你一首小诗');
-    await step('发布模式');
-    await step('文字排版');
-    await step('行距和字距');
-    await step('卡片排版', '.guide-focus');
-    await click(wide ? '.guide-secondary' : '.guide-primary');
-    await step('组诗');
-    await step('标签和图片');
-    await step('选高光', '.guide-focus');
-    await click('.highlight-content-line:nth-child(3)');
-    await click('.highlight-content-line:nth-child(4)');
-    await click('.highlight-action-btn');
-    await step('诗卡配色', '.guide-focus');
+    async function openHighlights() {
+      await step('借你一首小诗');
+      await step('发布模式');
+      await step('文字排版');
+      await step('行距和字距');
+      await step('卡片排版', '.guide-focus');
+      await click(wide ? '.guide-secondary' : '.guide-primary');
+      await step('组诗');
+      await step('标签和图片');
+      await step('选高光', '.guide-focus');
+    }
+    async function openColors() {
+      await openHighlights();
+      await click('.highlight-content-line:nth-child(3)');
+      await click('.highlight-content-line:nth-child(4)');
+      await click('.highlight-action-btn');
+      await step('诗卡配色', '.guide-focus');
+    }
+    await openColors();
     await click('.palette-card');
     await click('.color-option');
     await step('看看效果', '.guide-focus');
@@ -125,6 +139,7 @@ async function main() {
     for (const title of ['标题和作者', '创作落款', '谁能读到', '存草稿', '发布']) await step(title);
     await step('练习完成', '.guide-primary');
     await page.waitForSelector('.writing-practice', { hidden: true });
+    assert.equal(await page.evaluate(title => document.body.innerText.includes(title), replayHint), false, '完成练习不提示重看');
     assert.deepEqual(await page.evaluate(() => [
       getCurrentPages().at(-1).$vm.content, reader.newUserGuide, !!uni.getStorageSync('publish_working_draft_v1'),
       !!uni.getStorageSync('preview_post'), calls.filter(n => /saveDraft|publishPost|createPost/.test(n))
@@ -143,6 +158,7 @@ async function main() {
     await click('.guide-practice');
     await step('借你一首小诗', '.guide-skip');
     await page.waitForSelector('.writing-practice', { hidden: true });
+    await expectReplayHint();
     assert.deepEqual(await page.evaluate(() => {
       const vm = getCurrentPages().at(-1).$vm;
       return [vm.content, vm.poemVertical, uni.getStorageSync('publish_working_draft_v1').content];
@@ -152,6 +168,7 @@ async function main() {
     await click('.guide-replay');
     await step('原创', '.guide-skip');
     await page.waitForSelector('.guide-layer', { hidden: true });
+    await expectReplayHint();
     await page.evaluate(() => {
       uni.removeStorageSync('publish_working_draft_v1');
       reader.newUserGuide = 'invite';
@@ -159,7 +176,9 @@ async function main() {
       uni.navigateTo({ url: '/pages-publish/add/add' });
     });
     await click('.practice-invite uni-text');
-    await step('借你一首小诗', '.guide-skip');
+    await openHighlights();
+    await click('.practice-lines .practice-skip');
+    await expectReplayHint();
     await page.evaluate(() => uni.navigateBack());
     await page.waitForSelector('.poem-square', { visible: true });
     await page.evaluate(() => {
@@ -167,9 +186,11 @@ async function main() {
       getApp().globalData.userInfo.newUserGuide = 'write';
       uni.navigateTo({ url: '/pages-publish/add/add' });
     });
-    await step('借你一首小诗', '.guide-skip');
+    await openColors();
+    await click('.color-picker .practice-skip');
+    await expectReplayHint();
     assert.deepEqual(errors, []);
-    console.log('导览、排版、高光、配色与草稿隔离通过');
+    console.log('导览、跳过后的重看提示、排版、高光、配色与草稿隔离通过');
   } catch (err) {
     console.log(await page.evaluate(() => [location.hash, document.body.innerText.slice(-340), window.calls?.slice(-6)]));
     await page.screenshot({ path: path.join(os.tmpdir(), 'guide-fail.png') });

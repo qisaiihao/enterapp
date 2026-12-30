@@ -2,6 +2,10 @@ import { getActiveAccountId, getAppState } from './app-state.js';
 import { cloudCall } from './cloudCall.js';
 import { needsProfileSetup } from './profileSetup.js';
 
+export function showGuideReplayHint() {
+    uni.showToast({ title: '可在「我 → 设置 → 新手引导」重看', icon: 'none', duration: 2500 });
+}
+
 export function guideStage() {
     const user = getAppState().userInfo;
     return user && getActiveAccountId() && !needsProfileSetup(user) ? user.newUserGuide : '';

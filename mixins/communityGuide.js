@@ -1,6 +1,6 @@
 import { shallowRef } from 'vue';
 import { getActiveAccountId } from '@/utils/app-state.js';
-import { advanceGuide, guideStage } from '@/utils/guideProgress.js';
+import { advanceGuide, guideStage, showGuideReplayHint } from '@/utils/guideProgress.js';
 import { getNativeTabBar } from '@/utils/tabBarCompatibility.js';
 
 const routes = ['/pages/index/index', '/pages/poem-square/poem-square', '/pages/activity/activity', '/pages/profile/profile'];
@@ -111,6 +111,7 @@ export default {
         dismissCommunity(later = false) {
             if (later && tour.value?.automatic) advanceGuide('later');
             tour.value = null;
+            if (!later) showGuideReplayHint();
         }
     }
 };

@@ -36,10 +36,10 @@
       </view>
     </view>
     <HighlightSelectorModal :show="selecting" practice :content-lines="lines" :selected-line-indices="selected"
-      :is-dark="isDark" @close="index--" @skip="$emit('done')" @confirm="chooseHighlights" />
-    <ColorPickerModal :show="colorsOpen" :color-palettes="palettes" :poem-lines="lines" practice @skip="$emit('done')"
+      :is-dark="isDark" @close="index--" @skip="skipPractice" @confirm="chooseHighlights" />
+    <ColorPickerModal :show="colorsOpen" :color-palettes="palettes" :poem-lines="lines" practice @skip="skipPractice"
       :selected-color-combination="palette" :is-dark="isDark" @close="colorsOpen = false" @select="chooseColor" />
-    <GuideSpot v-if="!selecting && !colorsOpen" :step="step" @next="next" @later="selectLayout(false)" @skip="$emit('done')" />
+    <GuideSpot v-if="!selecting && !colorsOpen" :step="step" @next="next" @later="selectLayout(false)" @skip="skipPractice" />
   </view>
 </template>
 
@@ -52,6 +52,7 @@ import PoemRichText from '@/components/poem/PoemRichText.vue';
 import ColorPickerModal from '@/components/ColorPickerModal.vue';
 import HighlightSelectorModal from '@/components/HighlightSelectorModal.vue';
 import { colorPalettes } from '@/utils/colorPalettes.js';
+import { showGuideReplayHint } from '@/utils/guideProgress.js';
 
 const steps = [
   { title: '借你一首小诗', target: '.sample-lines', text: '这首借你玩。随便试，练完我就带走，草稿箱里也不会多出一首诗。' },
@@ -100,6 +101,10 @@ export default {
     displayLines() { return (this.index === 11 ? this.selected.map(i => this.lines[i]) : this.lines).join('\n'); }
   },
   methods: {
+    skipPractice() {
+      this.$emit('done');
+      showGuideReplayHint();
+    },
     selectLayout(vertical) {
       this.vertical = vertical;
       if (!vertical) this.index++;
