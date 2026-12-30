@@ -295,7 +295,9 @@ export default {
 .poem-native-editor { margin-top: 16rpx; width: 100%; height: 766rpx; min-height: 260rpx; padding: 48rpx; box-sizing: border-box; border-radius: 20rpx; background: var(--app-input-bg, #e8e8e8); color: var(--app-primary-text, #333); line-height: 1.36; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif; }
 .poem-native-editor .ql-container { font-size: inherit; font-family: inherit; }
 .poem-native-editor .ql-editor { padding: 0 0 2px; line-height: 1.36; white-space: pre-wrap; font-family: inherit; }
+/* #ifndef MP-WEIXIN */
 .poem-native-editor .ql-editor p { margin: 0; white-space: pre-wrap; }
+/* #endif */
 .poem-horizontal .poem-native-editor {
     padding-left: max(0px, (100% - var(--poem-line-width)) / 2);
     padding-right: max(0px, (100% - var(--poem-line-width)) / 2);

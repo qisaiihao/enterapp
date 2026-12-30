@@ -1024,12 +1024,19 @@ export default {
     -webkit-user-select: none;
 }
 
-.image-swiper .post-image,
+.image-swiper .post-image {
+    -webkit-user-drag: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+/* #ifndef MP-WEIXIN */
 .image-swiper :deep(img) {
     -webkit-user-drag: none;
     user-select: none;
     -webkit-user-select: none;
 }
+/* #endif */
 
 .swiper-item {
     width: 100%;
