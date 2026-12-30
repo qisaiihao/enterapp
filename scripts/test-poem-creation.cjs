@@ -59,7 +59,7 @@ async function main() {
 
     const card = load('components/poem/PoemCard.vue', creation);
     const cardState = { post: { ...poem }, enableSeries: true, hideCreationMetaWhenCollapsed: true };
-    for (const name of ['isSeries', 'seriesExpanded']) {
+    for (const name of ['isSeries', 'seriesExpanded', 'cardExpanded']) {
         Object.defineProperty(cardState, name, { get: () => card.computed[name].call(cardState) });
     }
     const showCreationMeta = () => card.computed.showCreationMeta.call(cardState);

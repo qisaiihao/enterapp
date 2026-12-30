@@ -34,6 +34,7 @@
                   :data-postid="entry.item._id"
                 >
                   <view class="post-item">
+                    <PoemCardHeading v-if="entry.item.isExpanded" :title="entry.item.title" :color="entry.item.textColor" />
                     <view :class="'post-content ' + (entry.item.isExpanded ? 'expanded' : 'collapsed') + (!entry.item.isExpanded && (!entry.item.displayHighlightLines || entry.item.displayHighlightLines.length === 0) ? ' no-highlight' : '')" v-if="entry.item.displayContent" :style="{ color: entry.item.textColor, whiteSpace: 'pre-wrap' }">
                       <block v-if="entry.item.isExpanded">
                         {{ entry.item.displayContent }}
@@ -86,6 +87,7 @@
                   :data-postid="entry.item._id"
                 >
                   <view class="post-item">
+                    <PoemCardHeading v-if="entry.item.isExpanded" :title="entry.item.title" :color="entry.item.textColor" />
                     <view :class="'post-content ' + (entry.item.isExpanded ? 'expanded' : 'collapsed') + (!entry.item.isExpanded && (!entry.item.displayHighlightLines || entry.item.displayHighlightLines.length === 0) ? ' no-highlight' : '')" v-if="entry.item.displayContent" :style="{ color: entry.item.textColor, whiteSpace: 'pre-wrap' }">
                       <block v-if="entry.item.isExpanded">
                         {{ entry.item.displayContent }}
@@ -134,6 +136,7 @@
               :data-postid="item._id"
             >
                 <view class="post-item">
+                  <PoemCardHeading v-if="item.isExpanded" :title="item.title" :color="item.textColor" />
                   <view :class="'post-content ' + (item.isExpanded ? 'expanded' : 'collapsed') + (!item.isExpanded && (!item.displayHighlightLines || item.displayHighlightLines.length === 0) ? ' no-highlight' : '')" v-if="item.displayContent" :style="{ color: item.textColor, whiteSpace: 'pre-wrap' }">
                     <block v-if="item.isExpanded">
                       {{ item.displayContent }}
@@ -236,6 +239,7 @@ import AppMotion from '@/components/overlay/AppMotion.vue';
 import PoemSelectionItem from '@/components/poem/PoemSelectionItem.vue';
 import skeleton from '@/components/skeleton/skeleton';
 import dualActionTopBar from '@/components/dual-action-top-bar/dual-action-top-bar.vue';
+import PoemCardHeading from '@/components/poem/PoemCardHeading.vue';
 import { cloudCall } from '@/utils/cloudCall.js';
 import likeIcon from '@/utils/likeIcon.js';
 import { togglePostLike } from '../../utils/likeService.js';
@@ -249,9 +253,12 @@ import { getWindowInfoCompat } from '@/utils/system-info.js';
 const PAGE_SIZE = 10;
 
 export default {
+  // 作品集路由参数由 onLoad 读取，无需透传给页面和弹窗宿主。
+  inheritAttrs: false,
   components: { AppMotion, PoemSelectionItem,
     skeleton,
-    dualActionTopBar
+    dualActionTopBar,
+    PoemCardHeading
   },
   data() {
     return {

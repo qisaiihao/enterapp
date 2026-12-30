@@ -24,7 +24,41 @@
               </view>
             </view>
           </view>
-          <text class="settings-row-desc">调整诗歌正文、详情正文等阅读文字的大小，行高会同步适配。</text>
+        </view>
+      </view>
+
+      <view class="settings-section poem-title-settings">
+        <view class="settings-section-title">诗歌卡片</view>
+        <view class="settings-card">
+          <view class="settings-row">
+            <text class="settings-row-label">展开时显示标题</text>
+            <switch
+              :key="titleSwitchKey"
+              class="settings-switch"
+              aria-label="展开诗歌卡片时显示标题"
+              :checked="poemTitleSettings.enabled"
+              @change="onTitleSettingChange('enabled', $event.detail.value)"
+            />
+          </view>
+          <block v-if="poemTitleSettings.enabled">
+            <view v-for="field in titleFields" :key="field.key" class="settings-row">
+              <text class="settings-row-label">{{ field.label }}</text>
+              <view :class="['font-size-options', 'title-' + field.key + '-options']" role="radiogroup" :aria-label="field.label">
+                <view
+                  v-for="item in field.options"
+                  :key="item.value"
+                  :class="['font-size-option', { active: poemTitleSettings[field.key] === item.value }]"
+                  role="radio"
+                  :aria-checked="poemTitleSettings[field.key] === item.value"
+                  @tap="onTitleSettingChange(field.key, item.value)"
+                >{{ item.label }}</view>
+              </view>
+            </view>
+          </block>
+          <view class="poem-title-preview">
+            <text class="settings-row-desc">展开效果预览</text>
+            <PoemCard :post="titlePreviewPost" preview />
+          </view>
         </view>
       </view>
 
@@ -186,6 +220,13 @@
 import { replayCommunity } from '@/mixins/communityGuide.js';
 import { versionName } from '@/manifest.json';
 import AppDialog from '@/components/overlay/AppDialog.vue';
+import PoemCard from '@/components/poem/PoemCard.vue';
+import {
+  TITLE_ALIGN_OPTIONS,
+  TITLE_SIZE_OPTIONS,
+  getPoemCardTitleSettings,
+  setPoemCardTitleSetting
+} from '@/utils/poemCardTitle.js';
 import { openPrivacyPolicy, openUserAgreement } from '@/utils/privacyConsent.js';
 // #ifdef APP-PLUS
 import { checkAndUpdate, getAppVersionInfo } from '@/utils/appUpdate.js';
@@ -209,7 +250,7 @@ import {
 } from '@/utils/fontSize.js';
 
 export default {
-  components: { AppDialog },
+  components: { AppDialog, PoemCard },
   data() {
     return {
       appVersion: versionName,
@@ -222,6 +263,17 @@ export default {
       cancelling: false,
       showNonOriginalPoems: false,
       savingProfileVisibility: false,
+      titleSwitchKey: 0,
+      titleFields: [
+        { key: 'align', label: '标题对齐', options: TITLE_ALIGN_OPTIONS },
+        { key: 'size', label: '标题字号', options: TITLE_SIZE_OPTIONS }
+      ],
+      titlePreviewPost: {
+        title: '午后',
+        isExpanded: true,
+        displayContent: '风翻开旧书\n一枚银杏叶醒了',
+        backgroundColor: '#a4c4bd'
+      },
       // #ifdef H5 || APP-PLUS || APP-HARMONY
       likeIconOptions: [
         { value: 'classic', label: '经典生长', before: '/static/images/leaf.png', after: '/static/images/leafplus.png' },
@@ -236,6 +288,7 @@ export default {
     };
   },
   computed: {
+    poemTitleSettings() { return getPoemCardTitleSettings(); },
     settingsAccountId() {
       return getActiveAccountId();
     },
@@ -371,6 +424,14 @@ export default {
     onFontSizeChange(value) {
       this.activeFontSize = setReadFontSize(value);
       uni.showToast({ title: `已切换为${READ_FONT_LEVELS[value].label}字号`, icon: 'none' });
+    },
+
+    onTitleSettingChange(key, value) {
+      if (!setPoemCardTitleSetting(key, value)) {
+        // 原生开关已经切换，重建以恢复上次保存的状态。
+        if (key === 'enabled') this.titleSwitchKey++;
+        uni.showToast({ title: '设置保存失败，请重试', icon: 'none' });
+      }
     },
 
     navigateToUserAgreement() {
@@ -702,6 +763,9 @@ export default {
   background: var(--app-control-accent-bg, #111111);
   color: var(--app-control-accent-text, #ffffff);
 }
+
+.poem-title-preview { padding-bottom: 20rpx; }
+.poem-title-preview .settings-row-desc { padding-bottom: 14rpx; }
 
 /* #ifdef H5 || APP-PLUS || APP-HARMONY */
 .like-style {

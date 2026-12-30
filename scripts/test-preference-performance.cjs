@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { computed, shallowRef } = require('vue');
 const { load } = require('./test-splash-startup.cjs');
 
 function runtime() {
@@ -28,6 +29,50 @@ function runtime() {
   ]);
   const font = load('utils/fontSize.js', { uni, document });
   return { uni, storage, listeners, reads, document, element, theme, font, nativeCalls, cssWrites: () => cssWrites };
+}
+
+function testPoemCardTitle() {
+  const { uni, reads, storage } = runtime();
+  const key = 'poementerPoemCardTitle';
+  const start = () => load('utils/poemCardTitle.js', { uni, shallowRef },
+    ['getPoemCardTitleSettings', 'setPoemCardTitleSetting']);
+  const { getPoemCardTitleSettings, setPoemCardTitleSetting } = start();
+  const card = load('components/poem/PoemCard.vue');
+  const heading = load('components/poem/PoemCardHeading.vue', { getPoemCardTitleSettings });
+  const post = Object.freeze({ title: '  晚风  ', textColor: '#433127', isExpanded: true });
+  const readTitle = (state = {}) => {
+    const props = { post, ...state };
+    if (!card.computed.cardExpanded.call(props)) return '';
+    return heading.computed.cardTitle.call({ title: props.post.title, settings: heading.computed.settings() });
+  };
+  const title = computed(() => readTitle());
+  const portfolioSettings = computed(heading.computed.settings);
+  assert.equal(title.value, '', '默认隐藏标题');
+  assert.equal(portfolioSettings.value.enabled, false);
+  assert.equal(storage.has(key), false, '浏览诗歌不写入设置');
+  setPoemCardTitleSetting('enabled', true);
+  assert.equal(title.value, '晚风', '已展开的卡片同步更新');
+  assert.equal(readTitle({ post: { ...post, isExpanded: false } }), '', '收起的卡片始终隐藏标题');
+  assert.equal(readTitle({ isSeries: true, seriesExpanded: false }), '', '组诗封面忽略单首展开标记');
+  assert.equal(readTitle({ post: { ...post, isExpanded: false }, isSeries: true, seriesExpanded: true }),
+    '晚风', '展开组诗后显示总标题');
+  assert.equal(portfolioSettings.value.enabled, true, '作品集和诗歌列表自动共享开关');
+  assert.equal(readTitle({ post: { ...post, title: '　 ' } }), '', '空白标题不占位');
+  setPoemCardTitleSetting('align', 'left');
+  setPoemCardTitleSetting('size', 38);
+  assert.deepEqual({ ...portfolioSettings.value }, { enabled: true, align: 'left', size: 38 });
+  setPoemCardTitleSetting('enabled', false);
+  assert.equal(portfolioSettings.value.enabled, false);
+  assert.equal(title.value, '');
+  assert.equal(readTitle({ isSeries: true, seriesExpanded: true }), '', '关闭设置后展开组诗也隐藏总标题');
+  assert.equal(reads.get(key), 1, '预览和列表共用一次本地读取');
+  assert.deepEqual({ ...start().getPoemCardTitleSettings() }, { enabled: false, align: 'left', size: 38 },
+    '关闭后重启仍保留字号和对齐方式');
+  uni.setStorageSync = () => { throw new Error('storage full'); };
+  assert.equal(setPoemCardTitleSetting('enabled', true), false);
+  assert.equal(title.value, '', '写入失败不改变当前显示');
+  storage.set(key, { enabled: 'false', align: 'invalid', size: -1 });
+  assert.deepEqual({ ...start().getPoemCardTitleSettings() }, { enabled: false, align: 'center', size: 32 });
 }
 
 function testCachedReadsAndExternalEvents() {
@@ -156,7 +201,7 @@ function testGlobalMixinFanout() {
   assert.equal(app.cssWrites(), afterThemeCss);
 }
 
-for (const test of [testCachedReadsAndExternalEvents, testDocumentTargets, testAppWebviewBackground, testGlobalMixinFanout]) {
+for (const test of [testPoemCardTitle, testCachedReadsAndExternalEvents, testDocumentTargets, testAppWebviewBackground, testGlobalMixinFanout]) {
   test();
   console.log('PASS ' + test.name);
 }

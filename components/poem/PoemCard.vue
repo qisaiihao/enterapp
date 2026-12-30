@@ -22,13 +22,7 @@
           <!-- #endif -->
         >
           <view class="post-item" :class="{ 'post-item--creation': showCreationMeta }">
-            <view
-              v-if="currentSeriesPoem.subtitle"
-              class="series-subtitle"
-              :style="{ color: cardTextColor }"
-            >
-              {{ currentSeriesPoem.subtitle }}
-            </view>
+            <PoemCardHeading :title="post.title" :color="cardTextColor" series :subtitle="currentSeriesPoem.subtitle" />
 
             <view
               class="post-content expanded"
@@ -77,6 +71,7 @@
         <!-- #endif -->
       >
         <view class="post-item" :class="{ 'post-item--creation': showCreationMeta }">
+          <PoemCardHeading v-if="cardExpanded" :title="post.title" :color="cardTextColor" />
           <view v-if="post.poemVertical && post.displayContent" class="post-content" :style="{ color: cardTextColor }">
             <PoemRichText
               :text="post.isExpanded || !highlightLines.length ? post.displayContent : highlightLines.join('\n')"
@@ -138,6 +133,7 @@
 import { getPostLikeIcon } from '@/utils/postLikeIcon.js';
 import { getReadableTextColor, getThemedCardBackgroundColor } from '@/utils/uiHelpers.js';
 import PoemSignature from './PoemSignature.vue';
+import PoemCardHeading from './PoemCardHeading.vue';
 import PoemCreationMeta from './PoemCreationMeta.vue';
 import { getCreationLabel } from '@/utils/poemCreation.js';
 import { getPoemFontVars } from '@/utils/poemTypography.js';
@@ -207,7 +203,7 @@ const mouseLongpress = {
 
 export default {
   name: 'PoemCard',
-  components: { PoemRichText, PoemCreationMeta, PoemSignature },
+  components: { PoemRichText, PoemCreationMeta, PoemSignature, PoemCardHeading },
   // #ifdef H5
   directives: { mouseLongpress },
   // #endif
@@ -244,11 +240,11 @@ export default {
     }
   },
   computed: {
+    cardExpanded() { return this.isSeries ? this.seriesExpanded : !!this.post.isExpanded; },
     postLikeIcon() { return getPostLikeIcon(this.post); },
     poemFontVars() { return getPoemFontVars(this.post, this.readFontVars); },
     showCreationMeta() {
-      const expanded = this.isSeries ? this.seriesExpanded : !!this.post.isExpanded;
-      return (!this.hideCreationMetaWhenCollapsed || expanded) && !!getCreationLabel(this.post);
+      return (!this.hideCreationMetaWhenCollapsed || this.cardExpanded) && !!getCreationLabel(this.post);
     },
     cardBackgroundColor() {
       return getThemedCardBackgroundColor(this.post.backgroundColor, this.appThemeMode);
@@ -396,14 +392,6 @@ export default {
 }
 
 .series-single-card .post-content { margin: 20rpx 0; }
-
-.series-subtitle {
-  font-family: 'Huiwen-mincho', '汇文明朝', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
-  font-size: 24rpx;
-  font-weight: 600;
-  margin-bottom: 20rpx;
-  opacity: 0.8;
-}
 
 .post-content.collapsed {
   overflow: hidden;

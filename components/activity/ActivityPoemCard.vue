@@ -15,13 +15,7 @@
         <view class="series-single-card" @tap="toggleCard" @longpress="onLongPress">
           <view class="post-content-navigator">
             <view class="post-item">
-              <view
-                v-if="currentSeriesPoem.subtitle"
-                class="series-subtitle"
-                :style="{ color: safeTextColor }"
-              >
-                {{ currentSeriesPoem.subtitle }}
-              </view>
+              <PoemCardHeading :title="item.title" :color="safeTextColor" series :subtitle="currentSeriesPoem.subtitle" />
 
               <view class="post-content expanded" :style="{ color: safeTextColor, whiteSpace: 'pre-wrap' }"><PoemRichText :text="currentSeriesPoem.content" :styles="currentSeriesPoem.poemTextStyles || []" :source-text="currentSeriesPoem.sourceContent || currentSeriesPoem.content" :base-font-size="item.poemFontSize" :vertical="item.poemVertical" /></view>
 
@@ -67,6 +61,7 @@
         @longpress="onLongPress"
       >
         <view class="post-item">
+          <PoemCardHeading v-if="expanded && !isSeries" :title="item.title" :color="safeTextColor" />
           <view v-if="item.poemVertical && displayContent" class="post-content" :style="{ color: safeTextColor }">
             <PoemRichText
               :text="verticalPreviewLines.length ? verticalPreviewLines.join('\n') : displayContent"
@@ -148,10 +143,11 @@ import {
 import { replayBuiltinHuiwenFontReady } from '@/utils/builtinFontReady.js';
 import { getPoemFontVars } from '@/utils/poemTypography.js';
 import PoemRichText from '@/components/poem/PoemRichText.vue';
+import PoemCardHeading from '@/components/poem/PoemCardHeading.vue';
 
 export default {
   name: 'ActivityPoemCard',
-  components: { PoemRichText },
+  components: { PoemRichText, PoemCardHeading },
   emits: ['vote', 'comment-click', 'longpress'],
   props: {
     item: {
@@ -412,14 +408,6 @@ export default {
 
 .series-single-card .post-content {
   margin: 20rpx 0 20rpx 0;
-}
-
-.series-subtitle {
-  font-family: 'Huiwen-mincho', '汇文明朝', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
-  font-size: 24rpx;
-  font-weight: 600;
-  margin-bottom: 20rpx;
-  opacity: 0.8;
 }
 
 .post-content.collapsed {

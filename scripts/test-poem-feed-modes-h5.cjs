@@ -51,7 +51,7 @@ async function checkReadingCardGestures(page) {
   console.log('PASS H5 reading card mouse and touch longpress, short click, and drag');
 }
 
-async function main() {
+async function withPoemFeed(check) {
   const base = new URL(process.env.H5_URL || 'http://127.0.0.1:8081/');
   const output = path.resolve(__dirname, '../output/poem-feed-modes');
   fs.mkdirSync(output, { recursive: true });
@@ -123,6 +123,15 @@ async function main() {
       getApp().$tcb = tcb;
       uni.switchTab({ url: '/pages/poem-square/poem-square' });
     });
+    await page.waitForFunction(() => getCurrentPages().at(-1)?.$vm?.postList?.[0]?._id === 'original-0');
+    await check(page, output);
+  } finally { await browser.close(); }
+}
+
+module.exports = { withPoemFeed };
+
+if (require.main === module) {
+  withPoemFeed(async (page, output) => {
     const current = () => page.evaluate(() => ({ route: getCurrentPages().at(-1).route, mode: getCurrentPages().at(-1).$vm.poemMode }));
     const selectFilter = async (label, expectedLabels, activeLabel) => {
       await page.click('.poem-filter-trigger');
@@ -140,7 +149,6 @@ async function main() {
       await page.click(`.poem-filter-option:nth-child(${labels.indexOf(label) + 1})`);
       await page.waitForSelector('.poem-filter-option', { hidden: true });
     };
-    await page.waitForFunction(() => getCurrentPages().at(-1)?.$vm?.postList?.[0]?._id === 'original-0');
     await page.waitForSelector('.custom-top-bar .poem-mode-tabs');
     await page.waitForFunction(() => document.querySelector('.activity-entry-icon img')?.src.endsWith('/static/images/icons/activities.png'));
     const originalLayout = await page.evaluate(() => {
@@ -208,7 +216,5 @@ async function main() {
     await page.click('.activity-entry-btn');
     await page.waitForFunction(() => getCurrentPages().at(-1)?.route === 'pages/activity/activity');
     console.log(`PASS H5 poem modes: real APIs with local fixtures, button, poet filter, layout, activity tab and return. Screenshots: ${output}`);
-  } finally { await browser.close(); }
+  }).catch(error => { console.error(error); process.exitCode = 1; });
 }
-
-main().catch(error => { console.error(error); process.exitCode = 1; });

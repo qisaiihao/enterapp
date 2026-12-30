@@ -42,6 +42,8 @@ async function main() {
         postItem: '/components/PostItem.vue'
       };
       const fontSize = await import('/utils/fontSize.js');
+      const { setPoemCardTitleSetting } = await import('/utils/poemCardTitle.js');
+      setPoemCardTitleSetting('enabled', true);
       const names = Object.keys(fontSize.getReadFontVars('standard'));
       const context = getCurrentPages().at(-1).$vm.$.appContext;
       const container = document.createElement('div');
@@ -76,7 +78,7 @@ async function main() {
       const fixture = state => {
         const blocks = state === 'series' ? [{ content: '组诗第一首\n第二行诗歌', subtitle: '第一首' }] : [];
         return {
-          _id: 'typography-fixture', isPoem: true, publishMode: 'poem',
+          _id: 'typography-fixture', isPoem: true, publishMode: 'poem', title: '山间',
           content: '第一行诗歌\n第二行诗歌', displayContent: '第一行诗歌\n第二行诗歌',
           displayHighlightLines: state === 'highlighted' ? ['第一行诗歌', '第二行诗歌'] : [],
           backgroundColor: '#a4c4bd', textColor: '#222', imageUrls: [],
@@ -102,6 +104,7 @@ async function main() {
           cardLine: css.getPropertyValue('--app-read-post-line').trim(),
           background: css.backgroundColor,
           series: !!root.querySelector('.series-single-card'),
+          titles: [...root.querySelectorAll('.poem-card-title')].map(node => node.textContent.trim()),
           nodes: [...root.querySelectorAll('.post-content, .highlight-line')].map(node => {
             const textStyle = getComputedStyle(node);
             return { fontSize: textStyle.fontSize, lineHeight: textStyle.lineHeight };
@@ -152,6 +155,8 @@ async function main() {
       const reference = entries.square;
       for (const [name, entry] of Object.entries(entries)) {
         const expectedCount = state === 'highlighted' && !['tag', 'postItem'].includes(name) ? 3 : 1;
+        const showTitle = ['expanded', 'series'].includes(state) && !['tag', 'postItem'].includes(name);
+        assert.deepEqual(entry.titles, showTitle ? ['山间'] : [], `${label}/${name}: only expanded poem cards show the shared title`);
         assert.equal(entry.nodes.length, expectedCount, `${label}/${name}: expected text nodes`);
         assert.notEqual(entry.ownFont, '', `${label}/${name}: card owns its reading size`);
         assert.notEqual(entry.ownLine, '', `${label}/${name}: card owns its line height`);

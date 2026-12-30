@@ -35,6 +35,7 @@
                   :data-postid="entry.item._id"
                 >
                   <view class="post-item">
+                    <PoemCardHeading v-if="entry.item.isExpanded" :title="entry.item.title" :color="entry.item.textColor" />
                     <view :class="'post-content ' + (entry.item.isExpanded ? 'expanded' : 'collapsed') + (!entry.item.isExpanded && (!entry.item.displayHighlightLines || entry.item.displayHighlightLines.length === 0) ? ' no-highlight' : '')" v-if="entry.item.displayContent" :style="{ color: entry.item.textColor, whiteSpace: 'pre-wrap' }">
                       <block v-if="entry.item.isExpanded">
                         {{ entry.item.displayContent }}
@@ -89,6 +90,7 @@
                   :data-postid="entry.item._id"
                 >
                   <view class="post-item">
+                    <PoemCardHeading v-if="entry.item.isExpanded" :title="entry.item.title" :color="entry.item.textColor" />
                     <view :class="'post-content ' + (entry.item.isExpanded ? 'expanded' : 'collapsed') + (!entry.item.isExpanded && (!entry.item.displayHighlightLines || entry.item.displayHighlightLines.length === 0) ? ' no-highlight' : '')" v-if="entry.item.displayContent" :style="{ color: entry.item.textColor, whiteSpace: 'pre-wrap' }">
                       <block v-if="entry.item.isExpanded">
                         {{ entry.item.displayContent }}
@@ -132,6 +134,7 @@
             <view v-for="(item, index) in postList" :key="item && (item.portfolioId || item._id) ? (item.portfolioId || item._id) : index" class="post-item-wrapper" :style="{ backgroundColor: item.backgroundColor }">
               <view class="post-content-navigator" :class="{ 'has-vote-section': item.isExpanded }" @tap="togglePostExpansion" @longpress="onLongPressCard" :data-index="index" :data-postid="item._id">
                 <view class="post-item">
+                  <PoemCardHeading v-if="item.isExpanded" :title="item.title" :color="item.textColor" />
                   <view :class="'post-content ' + (item.isExpanded ? 'expanded' : 'collapsed') + (!item.isExpanded && (!item.displayHighlightLines || item.displayHighlightLines.length === 0) ? ' no-highlight' : '')" v-if="item.displayContent" :style="{ color: item.textColor, whiteSpace: 'pre-wrap' }">
                     <block v-if="item.isExpanded">
                       {{ item.displayContent }}
@@ -194,6 +197,7 @@
 <script>
 import { getPostLikeIcon } from '@/utils/postLikeIcon.js';
 import dualActionTopBar from '@/components/dual-action-top-bar/dual-action-top-bar.vue';
+import PoemCardHeading from '@/components/poem/PoemCardHeading.vue';
 import { cloudCall } from '../../utils/cloudCall.js';
 import { formatRelativeTime } from '../../utils/time.js';
 import { previewImage } from '../../utils/imagePreview.js';
@@ -205,8 +209,11 @@ import { getLatestLikeStatus } from '../../utils/likeStatusSync.js';
 const hydrateTempUrls = async (posts) => posts;
 
 export default {
+  // 作品集路由参数由 onLoad 读取，无需透传给页面和弹窗宿主。
+  inheritAttrs: false,
   components: {
-    dualActionTopBar
+    dualActionTopBar,
+    PoemCardHeading
   },
   data() {
     return {
